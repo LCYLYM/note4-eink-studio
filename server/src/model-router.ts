@@ -475,7 +475,6 @@ export class ModelRouter {
             model: userModelName,
             context_tokens: 131072,
             max_output_tokens: 16384,
-            thinking: /reasoner|v4-pro/i.test(userModelName) ? 'omit' : 'disabled',
           }]
         : this.backends();
       const roundRobin = !userRuntime && this.routingMode() === 'round_robin';
