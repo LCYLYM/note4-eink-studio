@@ -2041,7 +2041,7 @@ static JSValue JS_MakeUniqueString(JSContext *ctx, JSValue val)
         }
     }
     
-    arr = JS_VALUE_TO_PTR( ctx->unique_strings);
+    arr = JS_VALUE_TO_PTR(ctx->unique_strings);
     val1 = find_atom(ctx, &a, arr, ctx->unique_strings_len, val); 
     if (!JS_IsNull(val1))
         return val1;
@@ -2051,6 +2051,24 @@ static JSValue JS_MakeUniqueString(JSContext *ctx, JSValue val)
     JS_POP_VALUE(ctx, val);
     if (is_numeric < 0)
         return JS_EXCEPTION;
+
+    /* if it is a ROM string, we must move it to RAM to set
+       'is_unique' to 1. XXX: make more or all ROM strings unique ? */
+    if (JS_IS_ROM_PTR(ctx, JS_VALUE_TO_PTR(val))) {
+        JSString *p1;
+        JS_PUSH_VALUE(ctx, val);
+        p1 = js_malloc(ctx, sizeof(JSString) + p->len + 1, JS_MTAG_STRING);
+        JS_POP_VALUE(ctx, val);
+        if (!p1)
+            return JS_EXCEPTION;
+        p = JS_VALUE_TO_PTR(val);
+        p1->is_unique = FALSE; /* set later */
+        p1->is_numeric = FALSE; /* set later */
+        p1->is_ascii = p->is_ascii;
+        p1->len = p->len;
+        memcpy(p1->buf, p->buf, p->len + 1);
+        val = JS_VALUE_FROM_PTR(p1);
+    }
     
     /* not found: add it in the table */
     JS_PUSH_VALUE(ctx, val);
@@ -2061,6 +2079,10 @@ static JSValue JS_MakeUniqueString(JSContext *ctx, JSValue val)
         return JS_EXCEPTION;
     ctx->unique_strings = new_tab;
     arr = JS_VALUE_TO_PTR( ctx->unique_strings);
+    /* 'a' may be modified if the GC removes entries in
+       ctx->unique_strings */
+    val1 = find_atom(ctx, &a, arr, ctx->unique_strings_len, val); 
+    assert(JS_IsNull(val1));
     memmove(&arr->arr[a + 1], &arr->arr[a],
             sizeof(arr->arr[0]) * (ctx->unique_strings_len - a));
     arr->arr[a] = val;
@@ -2579,11 +2601,15 @@ static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValue obj, JSValue prop,
 
     for(;;) {
         if (p->class_id == JS_CLASS_ARRAY) {
+            /* in stricter mode, numeric properties are never
+               forwarded to the prototype */
             if (JS_IsInt(prop)) {
                 uint32_t idx = JS_VALUE_GET_INT(prop);
                 if (idx < p->u.array.len) {
                     JSValueArray *arr = JS_VALUE_TO_PTR(p->u.array.tab);
                     return arr->arr[idx];
+                } else {
+                    return JS_UNDEFINED;
                 }
             } else if (JS_IsNumericProperty(ctx, prop)) {
                 return JS_UNDEFINED;
@@ -2618,6 +2644,8 @@ static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValue obj, JSValue prop,
                     case JS_CLASS_FLOAT64_ARRAY:
                         return JS_NewFloat64(ctx, *((double *)arr->buf + idx));
                     }
+                } else {
+                    return JS_UNDEFINED;
                 }
             } else if (JS_IsNumericProperty(ctx, prop)) {
                 return JS_UNDEFINED;
@@ -2710,6 +2738,24 @@ static BOOL JS_HasProperty(JSContext *ctx, JSValue obj, JSValue prop)
     if (p->mtag != JS_MTAG_OBJECT)
         return FALSE;
     for(;;) {
+        if (p->class_id == JS_CLASS_ARRAY) {
+            /* in stricter mode, numeric properties are never
+               forwarded to the prototype */
+            if (JS_IsInt(prop)) {
+                uint32_t idx = JS_VALUE_GET_INT(prop);
+                return (idx < p->u.array.len);
+            } else if (JS_IsNumericProperty(ctx, prop)) {
+                return FALSE;
+            }
+        } else if (p->class_id >= JS_CLASS_UINT8C_ARRAY &&
+                   p->class_id <= JS_CLASS_FLOAT64_ARRAY) {
+            if (JS_IsInt(prop)) {
+                uint32_t idx = JS_VALUE_GET_INT(prop);
+                return (idx < p->u.typed_array.len);
+            } else if (JS_IsNumericProperty(ctx, prop)) {
+                return FALSE;
+            }
+        }
         pr = find_own_property(ctx, p, prop);
         if (pr)
             return TRUE;
@@ -4020,7 +4066,7 @@ static void build_backtrace(JSContext *ctx, JSValue error_obj,
                             const char *filename, int line_num, int col_num, int skip_level)
 {
     JSObject *p1;
-    char buf[128], *p, *buf_end, *line_start;
+    char buf[256], *p, *buf_end, *line_start;
     const char *str;
     JSValue *fp, stack_str;
     JSCStringBuf str_buf;
@@ -4239,15 +4285,50 @@ static JSValue JS_ToPropertyKey(JSContext *ctx, JSValue val)
         return JS_MakeUniqueString(ctx, val);
 }
 
-static int skip_spaces(const char *p1)
+/* c < 128 */
+static force_inline BOOL unicode_is_space_ascii(uint32_t c)
+{
+    return (c >= 0x0009 && c <= 0x000D) || (c == 0x0020);
+}
+
+static BOOL unicode_is_space_non_ascii(uint32_t c)
+{
+    return (c == 0x00A0 ||
+            c == 0x1680 ||
+            (c >= 0x2000 && c <= 0x200A) ||
+            (c >= 0x2028 && c <= 0x2029) ||
+            c == 0x202F ||
+            c == 0x205F ||
+            c == 0x3000 ||
+            c == 0xFEFF);
+}
+
+static force_inline BOOL unicode_is_space(uint32_t c)
+{
+    if (likely(c < 128)) {
+        return unicode_is_space_ascii(c);
+    } else {
+        return unicode_is_space_non_ascii(c);
+    }
+}
+
+static size_t skip_spaces(const char *p1)
 {
     const char *p = p1;
     int c;
     for(;;) {
-        c = *p;
-        if (!((c >= 0x09 && c <= 0x0d) || (c == 0x20)))
-            break;
-        p++;
+        c = (uint8_t)*p;
+        if (c < 0x80) {
+            if (!unicode_is_space_ascii(c))
+                break;
+            p++;
+        } else {
+            size_t clen;
+            c = __utf8_get((const uint8_t *)p, &clen);
+            if (!unicode_is_space_non_ascii(c))
+                break;
+            p += clen;
+        }
     }
     return p - p1;
 }
@@ -8782,6 +8863,8 @@ static void js_emit_push_const(JSParseState *s, JSValue val)
         || JS_IsShortFloat(val)
 #endif
         ) {
+        /* XXX: could make unique at least the small strings to save
+           memory */
         /* We use a constant pool to avoid scanning the bytecode
            during the GC. XXX: is it a good choice ? */
         idx = cpool_add(s, val);
@@ -13674,33 +13757,6 @@ JSValue js_string_toLowerCase(JSContext *ctx, JSValue *this_val,
         string_buffer_putc(ctx, b, c);
     }
     return string_buffer_pop(ctx, b);
-}
-
-/* c < 128 */
-static force_inline BOOL unicode_is_space_ascii(uint32_t c)
-{
-    return (c >= 0x0009 && c <= 0x000D) || (c == 0x0020);
-}
-
-static BOOL unicode_is_space_non_ascii(uint32_t c)
-{
-    return (c == 0x00A0 ||
-            c == 0x1680 ||
-            (c >= 0x2000 && c <= 0x200A) ||
-            (c >= 0x2028 && c <= 0x2029) ||
-            c == 0x202F ||
-            c == 0x205F ||
-            c == 0x3000 ||
-            c == 0xFEFF);
-}
-
-static force_inline BOOL unicode_is_space(uint32_t c)
-{
-    if (likely(c < 128)) {
-        return unicode_is_space_ascii(c);
-    } else {
-        return unicode_is_space_non_ascii(c);
-    }
 }
 
 JSValue js_string_trim(JSContext *ctx, JSValue *this_val,
