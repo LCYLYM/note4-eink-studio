@@ -94,6 +94,7 @@ async function consumeSSE(
   const dec = new TextDecoder();
   let buf = '';
   let content = '';
+  let reasoning = '';
   let finishReason: string | null = null;
   let returnedModel = 'unknown';
   let usage: any = null;
@@ -153,6 +154,9 @@ async function consumeSSE(
     if (typeof delta.content === 'string' && delta.content) {
       content += delta.content;
       changed = true;
+    }
+    if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
+      reasoning += delta.reasoning_content;
     }
     if (Array.isArray(delta.tool_calls)) {
       for (const tc of delta.tool_calls) {
@@ -228,6 +232,7 @@ async function consumeSSE(
         message: {
           role: 'assistant',
           content,
+          ...(reasoning ? {reasoning_content: reasoning} : {}),
           ...(tool_calls.length ? {tool_calls} : {}),
         },
       },
@@ -475,6 +480,7 @@ export class ModelRouter {
             model: userModelName,
             context_tokens: 131072,
             max_output_tokens: 16384,
+            thinking: 'omit',
           }]
         : this.backends();
       const roundRobin = !userRuntime && this.routingMode() === 'round_robin';
