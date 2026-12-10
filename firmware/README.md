@@ -1,59 +1,94 @@
-# v1.1.3 current status
+# NOTE4 firmware — ESP32-S3 / ESP-IDF 5.5.2
 
-The current fixes, build profiles and observed hardware results are in [the USB acceptance report](../docs/v1.1.3-交付.md). USB lab is installed on the device; production was compiled only. The operational notes below describe the production profile.
+当前源码的固件工程版本为 **2.0.0**（`CMakeLists.txt` 中的 `PROJECT_VER`）。本文描述当前源码树；早期 v1.x 验收记录不作为当前硬件状态证明。
 
-# NOTE4 firmware 1.1.0 — ESP32-S3 / ESP-IDF 5.5.2
+> **验证边界**：仓库中的 WASM/host 检查可以验证协议、布局和应用逻辑，但不能证明真实屏幕波形、无线链路、声学、NFC、温度、断电恢复或 OTA 回滚。涉及这些能力时仍需 NOTE4 实机验收。
 
-**HARDWARE_UNVERIFIED. No device was flashed.** This is a fresh build, not the baseline v1.0 binary. Review original flash layout and recoverable backups before local initial installation. `OTA.md` and the two distinct artifact manifests are authoritative for addresses and upgrade boundaries.
+## 当前固件能力
 
-## Build
-Install official ESP-IDF tag `v5.5.2`, target `esp32s3`. All task dependencies/cache are local, not global skills.
+- `.nd4a` 应用安装包校验、双文件交替激活与损坏包拒绝；普通应用安装不改写系统 OTA 槽位。
+- ABI 1：`runner` / `cards`；ABI 2：`reader` / `quiz`；ABI 3：MicroQuickJS `js` 应用。
+- JS 应用运行时：64KiB 源码、512KiB heap、400×300 16 灰画布、本地 KV、异步网络、`ui.frame` 逐帧资源流。
+- 端侧语音 Agent：麦克风采集、PTT/长录、ASR/LLM/TTS 链路、播报打断、工具调用事件回灌 JS。
+- 输入：三键、超声波挥手、NFC field-present 事件；当前 JS 层将 NFC bit 映射为 `ok`，没有独立的 `nfc` 键名。
+- 网络队列：`keep:true` 请求可持久化并在离线/重启后重试；普通请求按 key 合并。
+- 安全停止：下键长按触发全局停止，停止当前工作、静音音频并切断/锁定显示高压；USB 调试仍保留。
+
+## 构建
+
+安装官方 ESP-IDF `v5.5.2`，目标芯片 `esp32s3`：
+
 ```sh
-export IDF_TOOLS_PATH=/tmp/note4-sdk/tools # replace with your tools directory
-export XDG_CACHE_HOME="$PWD/.build-cache"
-. /tmp/note4-sdk/esp-idf/export.sh
+cd firmware
+. /path/to/esp-idf/export.sh
 python tools/generate_protocol.py
+idf.py set-target esp32s3   # 如果当前 checkout 还没有 target 配置
 idf.py build
-python tools/package_release.py --build build --out artifacts --url https://YOUR_SERVICE/api/releases/note4-1.1.0/artifact
 ```
-A clean checkout must `idf.py set-target esp32s3` before building if its config is absent. Use actual published same-origin HTTPS URL only when authorized; shipped URL is explicitly UNDEPLOYED. Source ZIPs may have future mtimes; normalize only working-copy mtimes if Ninja repeatedly reconfigures.
 
-## F1/F2/F3 fixes
-- `main/protocol.hpp` is generated from `../shared/protocol.json`. Production receipt enqueue and direct OTA acknowledgements use it. `created` is accepted end-to-end; `completed` is an explicit observed runtime state. The host `tests/protocol_dump.cpp` consumes the actual production header.
-- Receipt spool: two bounded 64 KiB files, at most eight sends per pass; malformed/non-retryable 4xx (except 408/429) go to bounded 8 KiB diagnostics, and later valid messages continue. Network failures/5xx/408/429 retry with backoff. Overflow counts are exposed, not silently called delivered. OTA acknowledgements require HTTP success **and** `accepted:true, late:false`.
-- Official `components/zectrix_epd` is unchanged. `power_guard.cpp` wraps only GPIO6 set/hold at the linker boundary. STOP atomically releases hold, drives low, re-holds low, and rejects subsequent high writes by an already-running official driver. Stale display authorization is refused. Custom entry/exit explicitly transfers hold ownership. Readback and blocked-write counts are observable; software values are not a voltage measurement.
+生成交付物元数据（不会自动刷机）：
 
-## Independent STOP and resource policy
-- **Hold DOWN 800 ms**: stop work, mute PA/capture, cut/lock panel power, cancel work/OTA downloads, clear residual input/local-retry eligibility. CPU, GPIO17 system latch, USB and lightweight Wi-Fi remain alive. No deep sleep or USB shutdown. OK long also stops; **UP long 2 s** is Wi-Fi setup. Short events are released after 30 ms debounce, mutually exclusive with long events.
-- Stop generation cancels in-flight downloads; pending ID and stop latch/cutoff persist. Commands created before local STOP are refused, including previously unseen queued commands. If device clock was unset, it fails closed until verified gateway hello supplies server time; a later explicit command is required. New commands cannot silently resurrect an interrupted old ID. Reboot never auto-runs runner, or a stopped card.
-- Game physics stays deterministic at 50 ms. Drawing skips while display has no budget; planner sleeps on notifications when no frame/pulses remain. There is no optical FPS claim. Static pages refresh only when changed. Game-over accepts the selected retry source: physical short press, wave, or both. Selected gesture retry retains capture until the bounded lease; STOP cannot be undone by either source.
-- Acoustic capture is enabled only for running works configured with wave, not static/button-only/stopped/OTA; completed rounds retain capture only when gesture retry is selected. Temperature sampled 1 Hz; >=50°C derates draw submission and disables audio, <=47°C restores eligible load, >=55°C or sensor failure stops high load. These are provisional MCU-temperature policies, not panel-temperature or safety measurements.
-- Idle polling nominal 15 s, active/pending 2 s, failures/reconnect exponential to 60 s; HTTP keepalive avoids intentionally reopening TLS each request. Telemetry sampled 1 Hz, reported about 30 s/state changes: temperature/derating, heap/min heap, reporting-task stack margin, display drops, receipt drops, panel readback, stop cause. STOP responsiveness does not wait for this cadence.
+```sh
+python tools/package_release.py \
+  --build build \
+  --out artifacts \
+  --url https://YOUR_SERVICE/api/releases/note4-2.0.0/artifact
+```
 
-## First installation and per-device identity (maintainer only)
-No production credentials are generated or supplied in this handoff. Initial stock devices still require audited local installation/preconfiguration; OTA cannot retrofit the v1.0 factory partition table.
+输出包括：
 
-Preferred independent enrollment:
-1. Maintainer uses service `POST /api/enrollments` for one `device_id` and independently generated short-lived >=24-character code.
-2. During audited device preparation, USB JSON:
+- `ota-release.json`：系统 OTA 应用镜像元数据；
+- `initial-install-manifest.json`：首次安装清单；
+- `works-initial-only.bin`：空白 works 初始镜像。
+
+`works-initial-only.bin` 会覆盖既有应用数据，**不是**普通 OTA 包。`initial-install-manifest.json` 也不是“允许直接擦写”的证明：首次安装前必须备份原 flash/NVS/works 并确认分区布局。
+
+## Web USB 刷机 artifacts 边界
+
+仓库不提交编译好的固件二进制。根目录下也不保证存在 `artifacts/usb-production-v2.0.0/`；而 Web USB 首次刷机接口会从该目录（或旧 fallback 目录）读取 manifest 与镜像。
+
+因此 fresh clone 可以先完成网页创作、WASM 模拟和 `.nd4a` 构建，但不能把“首次刷机”视为开箱即用的生产能力。维护者需要先构建固件、审计 manifest/地址/摘要、按服务端预期位置准备 artifacts，再做实机备份和安装。
+
+## 常用 USB JSON 操作
+
+通过 USB 串行 JSON 可进行维护操作。常用命令：
+
 ```json
-{"op":"enroll","base_url":"https://YOUR_SERVICE","device_id":"YOUR_DEVICE_ID","enrollment_code":"ONE_DEVICE_SHORT_LIVED_CODE"}
+{"op":"status"}
+{"op":"stop"}
+{"op":"run","command_id":"new-id","build_id":"active-build","run_id":"new-run"}
+{"op":"wifi_setup"}
+{"op":"wifi_setup_stop"}
+{"op":"nfc_url","url":"https://YOUR_PUBLIC_WEB/device/ID"}
+{"op":"nfc_restore"}
+{"op":"sync"}
+{"op":"set_sync","sync_minutes":60}
 ```
-3. Device generates its own 64-hex token once and commits it before registration; restart, connect Wi-Fi, then verified TLS `/api/device/register` retries idempotently with that token. Successful registration erases enrollment code. Do not repeatedly issue enroll for a registered device. Explicit maintenance reprovisioning is separate.
 
-Legacy explicit per-device provision remains available (`op:provision`, SSID/password/base_url/device_token/device_id), never a shared fleet token. NVS is not encrypted by default: production physical-security provisioning requires a separately audited secure-boot/flash-encryption plan; no eFuse changes are made here.
+设备身份有两种准备方式：
 
-## Recipient phone flow — no routine USB
-A prepared device with no Wi-Fi enters WPA2 setup automatically. At any later time hold **UP 2 seconds**. The 400×300 screen displays AP name, a fresh random 16-character password, and **http://192.168.4.1**. Connect the phone to that AP and open the address manually if no automatic portal opens. The real AP-only form changes Wi-Fi SSID/password, not identity/service secrets. Nonce-protected submission; AP expires after five minutes, or one minute after save. After gateway registration/hello, the screen shows the short-lived one-use pairing code for the existing phone web binding page. Actual iOS/Android/NFC behavior remains unverified. Captive DNS/automatic portal launch is not assumed.
+1. 独立 enrollment：服务端先创建一次性 enrollment，再通过 USB `op=enroll` 写入 base URL、device id 和短期 code，设备自行生成长期 token 并注册。
+2. 显式 provisioning：USB `op=provision` 写入 Wi-Fi、base URL、device token 和 device id。不要把共享 fleet token 写入多台设备。
 
-USB equivalents: `{"op":"wifi_setup"}`, `{"op":"wifi_setup_stop"}`. USB debug `{"op":"status"}` exposes actual runtime telemetry; `{"op":"stop"}` is always global emergency stop. `{"op":"run","command_id":"new-id","build_id":"active-build","run_id":"new-run"}` explicitly restarts an installed work.
+NVS 默认不等于加密存储。批量生产或失窃威胁模型下，需要单独审计 secure boot / flash encryption；不要因本文而假设这些保护已经启用。
 
-NFC commissioning only: `{"op":"nfc_url","url":"https://YOUR_PUBLIC_WEB/device/ID"}` first preserves all 880 bytes under `/data/nfc-backup.bin`; `{"op":"nfc_restore"}` restores. No URL write on boot, no secret in tag. Shared I²C lock and NFC/codec power coordination remain intact.
+## OTA 与数据区
 
-## Work install vs system OTA
-ND4A works remain data in alternating SPIFFS files, checked before NVS active-pointer commit. Old valid work remains until staged validation; activation failure resumes old state only if no intervening STOP. HTTPS chunks check cancellation (2 s transport timeout). System OTA is separate, uses inactive app slot, rejects incompatible model/layout/ABI/non-newer version/size/hash and never writes works/NVS/bootloader/partition table. OTA and high-load work are mutually exclusive; new image must report ready to the actual gateway before confirmation. See `OTA.md`.
+- 系统 OTA 使用 ESP-IDF 双 app slot，与应用 `works` 数据区分离。
+- 普通系统 OTA 不应改写 bootloader、partition table、NVS、works 或 NFC backup。
+- 新版本必须向实际 gateway 报告 ready 后才可确认；未确认路径应回滚或保持管理态，不能伪造成功。
+- 真实 Wi-Fi OTA、断电恢复、flash 耐久和 rollback 仍必须以实机测试为准。
 
-`works-initial-only.bin` is a blank initial filesystem. Writing it destroys existing works/NFC backup. It is **never** an ordinary OTA payload. Mount failure does not auto-format.
+权威 wire-state 列表是 `../shared/protocol.json`，分区布局以 `partitions.csv` 为准。`PROTOCOL.md` 与 `OTA.md` 保留了协议/OTA 设计细节，但其中版本号和历史验收表述不代表现状；与当前源码冲突时，以源码、`CMakeLists.txt` 和 `partitions.csv` 为准。
 
-## Minimal local hardware acceptance
-Audit original partition/whole-flash/NVS/works recovery first. Then short white/static refresh, static→native4→static hold readback, DOWN during each official phase, buttons, phone AP/code binding, NFC backup/tap/restore, buttons-only short runner then acoustics, STOP during download/OTA/offline and USB after STOP, invalid package/storage exhaustion, compatible OTA success→ready→confirmed, cancelled/invalid image, unconfirmed reboot rollback, and finally bounded joint thermal/load runs. See the current report for the completed USB subset. Wi-Fi, actual system OTA/rollback and the remaining peripheral acceptance are still unverified; host simulations do not prove chip execution or optical quality.
+## 最小实机验收建议
+
+在任何“已验证”表述前，至少覆盖：
+
+1. 首次备份、分区确认、恢复路径；
+2. 静态页、JS 应用、字体、帧资源和 STOP 键；
+3. Wi-Fi 配网、hello、应用安装、离线重试、Relay；
+4. 语音 PTT/长录/打断、麦克风和功放热状态；
+5. NFC backup/write/tap/restore；
+6. 兼容 OTA 成功、取消、损坏镜像、未确认 rollback；
+7. 温度降额、断电恢复和长时间运行。
