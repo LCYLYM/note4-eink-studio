@@ -21,7 +21,12 @@ function inspect(text: string) {
     const scopes = (parents: Node[]) => parents.filter(node =>
       ['FunctionDeclaration', 'FunctionExpression', 'CatchClause'].includes(node.type));
     const recordWrite = (node: Node & {name?: string}, parents: Node[]) => {
-      if (node.type === 'Identifier' && node.name) writes.push({name: node.name, scopes: scopes(parents)});
+      if (node.type !== 'Identifier' || !node.name) return;
+      const binding = {name: node.name, scopes: scopes(parents)};
+      writes.push(binding);
+      if (parents.at(-1)?.type !== 'UpdateExpression') {
+        refs.push({...binding, line: node.loc?.start.line ?? 1, start: node.start, end: node.end, called: false});
+      }
     };
     const declare = (scope: Node | undefined, id?: SymbolNode | null, value?: string) => {
       if (!id?.name) return;

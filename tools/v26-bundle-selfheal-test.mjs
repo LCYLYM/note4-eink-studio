@@ -50,11 +50,13 @@ try {
       "export {runAgent} from './server/src/agent.ts';",
       "export {buildAgentRound, projectWiki, boundToolResult} from './server/src/agent-round.ts';",
       "export {checkProjectContracts} from './server/src/agent-symbols.ts';",
+      "export {prepareRenameRepair} from './server/src/agent-changeset.ts';",
       "export {defaults, compile} from './server/src/compiler.ts';",
     ].join('\n')}}),
     build({...opts, outfile: join(temp, 'vm-check-worker.mjs'), entryPoints: [join(root, 'server/src/vm-check-worker.ts')]}),
   ]);
-  const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkProjectContracts} = await import(pathToFileURL(outfile));
+  const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkProjectContracts,
+    prepareRenameRepair} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
   const auth = {id: 'dev-user', works: null};
   async function request(path, method = 'GET', body) {
@@ -378,6 +380,17 @@ try {
     'logic.js': 'function redraw() { paint(); }', 'ui.js': 'function paint() {}',
   }));
   console.log('ok review: same-file dangling calls are rejected without rejecting moved or shadowed helpers');
+
+  const rename = {path: 'logic.js', old: 'paint', new: 'draw'};
+  const renameBase = {'logic.js': 'function paint() {}', 'ui.js': 'function redraw() { paint(); }'};
+  const localAssignment = {...renameBase, 'setup.js': 'function setup(paint) { paint = function() {}; }'};
+  assert.equal(prepareRenameRepair(localAssignment, rename, 1)?.files['ui.js'], 'function redraw() { draw(); }');
+  const globalAssignment = {...renameBase, 'setup.js': 'function setup() { paint = function() {}; }'};
+  assert.equal(prepareRenameRepair(globalAssignment, rename, 1), undefined);
+  assert.throws(() => checkProjectContracts(globalAssignment, {...globalAssignment,
+    'logic.js': 'function draw() {}', 'ui.js': 'function redraw() { draw(); }',
+  }), /setup\.js:1: still references removed project symbol paint/);
+  console.log('ok review: rename repair refuses global reassignments but allows shadowed local assignments');
 
   const storeBefore = {
     'keys.js': 'var SCORE_KEY = "score";',
