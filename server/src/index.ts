@@ -10,7 +10,8 @@ import {taskSkills} from './skills';
 import {Hosted,SERVICE_TEMPLATES} from './hosted';
 import {CAPABILITIES} from './capabilities';
 import {checkJs,runPlaytest} from './vm-check';
-import {lockedRegressionCases,parsePlaytestSuite,playtestCaseId} from './playtest';
+import {lockedRegressionCases,mergeRecordedPlaytest,parsePlaytestSuite,playtestCaseId} from './playtest';
+import benchmarks from '../../examples/benchmarks.generated.json';
 import {ModelRouter,AGENT_LIMITS} from './model-router';
 import {RelayHub} from './relay';
 import {runAgent} from './agent';
@@ -108,11 +109,30 @@ export class Platform {
  if(p[1]==='operations'&&p[3]==='cancel'&&method==='POST'){const op=this.get('operation',p[2]);if(!op||op.owner!==uid||op.op!=='ota')fail('OTA operation unavailable',403);if(['rebooting','ready','confirmed','rolled_back'].includes(op.state))fail('Boot selection already started; cancellation unsafe/too late',409);if(['failed','cancelled'].includes(op.state))return json(op);op.cancel_requested=true;op.cancel_requested_at=now();this.put('operation',op,op.command_id);return json(op);}
  if(p[1]==='templates'&&method==='GET')return json(p[2]?(JS_TEMPLATES[p[2]]?{id:p[2],...JS_TEMPLATES[p[2]]}:fail('Unknown template',404)):{templates:galleryIndex()});
  if(p[1]==='public-apis'&&method==='GET')return json(lookupPublicApis(u.searchParams.get('q')??undefined,u.searchParams.get('category')??undefined));
+ if(p[1]==='benchmarks'){
+  if(method!=='GET')return fail('只支持读取基准项目',405);
+  if(p.length===2)return json({benchmarks:benchmarks.map(({id,title})=>({id,title}))});
+  const benchmark=p.length===3?benchmarks.find(({id})=>id===p[2]):undefined;
+  return benchmark?json(benchmark):fail('找不到基准项目',404);
+ }
  if(!auth.works){const aiCredRes=await handleAiCredRoute(this,r,uid);if(aiCredRes)return aiCredRes;const relayOwner=await this.relay.ownerRoute(r,uid);if(relayOwner)return relayOwner;}
  if(p[1]==='works'){if(p.length===2){if(method==='GET')return json({works:this.owned('work',uid).filter(w=>(u.searchParams.get('archived')==='1'?w.archived:!w.archived)&&(!auth.works||auth.works.includes(w.id))).map(w=>w.spec?.js?{...w,has_secret:!!w.spec.js.secret,has_relay:!!w.spec.js.relay_url,spec:{...w.spec,js:{...w.spec.js,photos:undefined,secret:undefined,relay_url:undefined}}}:w)});if(method==='POST'){const b=await body();if(b===null||typeof b!=='object'||Array.isArray(b))fail('Work body must be an object',400);let created=this.save(uid,b.template?templateSpec(b.template,b.photos):b.spec??defaults(b.kind),undefined,undefined,auth.works);if(!auth.works&&created.spec?.js?.conn_mode==='relay'){await this.relay.ensure(uid,created.id,u.origin,false);created=this.work(uid,created.id);}return json(created,201);}}const w=this.work(uid,p[2],auth.works);if(p.length===3){if(method==='DELETE'){if(auth.works)fail('Owner action required',403);return json(archiveWork(this,uid,w.id));}if(method==='GET'){if(auth.works&&w.spec?.js){const c=structuredClone(w);delete c.spec.js.secret;delete c.spec.js.relay_url;return json(c);}return json(w);}if(method==='PATCH'){const b=await body();if(auth.works&&b.spec?.js){if(w.spec?.js?.secret)b.spec.js.secret=w.spec.js.secret;if(w.spec?.js?.relay_url)b.spec.js.relay_url=w.spec.js.relay_url;}return json(this.save(uid,b.spec,w.id,b.base_rev,auth.works));}}
  if(p[3]==='unarchive'&&method==='POST'){if(auth.works)fail('Owner action required',403);return json(archiveWork(this,uid,w.id,true));}
  if(p[3]==='cleanup'&&method==='POST'){if(auth.works)fail('Owner action required',403);const b=await body();return json(cleanupWork(this,uid,w.id,b.base_rev??w.rev,b.confirm===true));}
  if(p[3]==='context'&&p[4]==='reset'&&method==='POST'){if(auth.works)fail('Owner action required',403);this.ctx.storage.sql.exec("DELETE FROM records WHERE type='work_context' AND id=?",w.id);return json({ok:true,reset:true,work_id:w.id});}
+ if(p.length===5&&p[3]==='playtest'&&p[4]==='recording'&&method==='POST'){
+  const b=await body();
+  if(w.rev!==b?.base_rev)fail('Revision conflict (current_rev='+w.rev+')',409);
+  const files=w.spec.js?.files;
+  if(!files||!w.spec.js)return fail('只有虚拟项目可录制回放用例',400);
+  let merged:ReturnType<typeof mergeRecordedPlaytest>;
+  try{merged=mergeRecordedPlaytest(files['tests/playtest.json'],b.steps);}catch(err){return json({error:(err as Error).message},400);}
+  if(b.save===true){
+   const spec={...w.spec,js:{...w.spec.js,files:{...files,'tests/playtest.json':merged.source}}};
+   return json({...merged,work:this.save(uid,spec,w.id,w.rev,auth.works)});
+  }
+  return json(merged);
+ }
  if(p.length===4&&p[3]==='playtest'&&method==='POST'){
   const b=await body();
   if(w.rev!==b?.base_rev)fail('Revision conflict (current_rev='+w.rev+')',409);

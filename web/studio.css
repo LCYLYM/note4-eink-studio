@@ -428,6 +428,9 @@ canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
 }
 .playtest-steps { max-height: 12rem; overflow: auto; padding-inline-start: 2rem; }
 .playtest-steps li { margin-block: 3px; }
+.recording-touch { touch-action: none; }
+.recorder-controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-block: 6px; }
+.recording-source { width: 100%; min-height: 12rem; }
 
 .hw-bar {
   display: flex;

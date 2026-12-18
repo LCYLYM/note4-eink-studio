@@ -373,7 +373,7 @@ function afterRun(code, where) {
     : off.count
       ? `画面超出 400x300 边界（约 x=${off.x}, y=${off.y}，共 ${off.count} 像素），点右侧「让 AI 修复」即可`
       : '';
-  S.store = vm.store();
+  if (!currentRecording()?.active) S.store = vm.store();
   paint();
   renderLive();
 }
@@ -454,18 +454,27 @@ async function runHero(id = S.heroId, keepStore = false) {
   animateLoop();
 }
 
-async function run(keepStore) {
+async function run(keepStore, recording) {
   if (S.work?.spec.kind !== 'js') return;
+  const work = S.work;
+  if (!recording && currentRecording()?.active) {
+    S.recording = null;
+    drawRecorder();
+  }
   await engine();
   const store = keepStore ? S.store : {};
   if (!keepStore) S.netLogs = [];
-  const j = S.work.spec.js;
+  const j = work.spec.js;
   await attachFrames(j);
-  vm.onNet = q => pump(q);
-  const code = vm.start(buildPreamble(j) + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
+  if (S.work !== work || (recording && currentRecording() !== recording)) return;
+  vm.setClock(recording ? Date.UTC(2026, 0, 1) : undefined);
+  vm.onNet = recording ? null : q => pump(q);
+  const preamble = buildPreamble(recording ? {...j, secret: undefined, relay_url: undefined} : j);
+  const code = vm.start(preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
   afterRun(code, '启动');
   vm.dirty();
-  animateLoop();
+  if (recording) clearTimeout(tickTimer);
+  else animateLoop();
 }
 
 function animateLoop() {
@@ -489,7 +498,9 @@ function press(k) {
   if (!vm) return;
   if (S.view === 'app') {
     if (k === 'wave' && !S.work?.spec.js.wave) return;
-    afterRun(vm.key(k), '按键 ' + k);
+    const code = ['up', 'down', 'ok', 'back', 'long_ok'].includes(k)
+      ? recordPreviewInput({type: 'key', key: k}, () => vm.key(k)) : currentRecording()?.active ? 0 : vm.key(k);
+    afterRun(code, '按键 ' + k);
     vm.dirty();
   } else if (S.view === 'home') {
     vm.key(k);
@@ -549,6 +560,7 @@ async function openWork(id, known) {
   S.revisions = [];
   S.tasks = [];
   S.inspectorFile = '';
+  S.recording = null;
   S.relay = null;
   S.openDet = {settings: false, code: false};
   S.liveDraftRev = S.work.rev;
@@ -1297,6 +1309,7 @@ function homeHtml() {
         <span class="small num">${(S.templates ?? []).length} 款模板，点开即可改装</span>
       </div>
       <div class="filter-row">
+        <button type="button" class="btn sm" data-act="benchmarks">复杂应用示例</button>
         <div class="clip-tabs" id="catTabs" role="tablist">
           ${cats.map(c => `<button type="button" class="clip-tab" role="tab" data-act="catFilter" data-cat="${esc(c)}" aria-selected="${S.catFilter === c}">${esc(c)}</button>`).join('')}
         </div>
@@ -1578,6 +1591,62 @@ function currentPlaytest() {
   return replay?.workId === S.work?.id && replay?.revision === S.work?.rev ? replay : null;
 }
 
+const MAX_RECORDED_STEPS = 32;
+function currentRecording() {
+  const record = S.recording;
+  return S.view === 'app' && record?.workId === S.work?.id && record?.revision === S.work?.rev ? record : null;
+}
+
+function recordPreviewInput(step, execute) {
+  const record = currentRecording();
+  if (!record?.active) return execute();
+  if (!record.ready || record.steps.length >= MAX_RECORDED_STEPS) return 0;
+  const before = vm.pixels(false);
+  const code = execute();
+  if (code === 0 && !vm.oob().count) {
+    const changed = vm.dirty() && vm.pixels(false).some((pixel, index) => pixel !== before[index]);
+    record.steps.push({...step, expect: {changed}});
+    drawRecorder();
+  } else {
+    record.ready = false;
+  }
+  return code;
+}
+
+function recorderHtml(record) {
+  const count = record?.steps.length ?? 0;
+  return `<div class="recorder-controls">
+    <button type="button" class="btn sm" data-act="toggleRecording" aria-pressed="${!!record?.active}">${record?.active ? '停止录制' : '录制剧本'}</button>
+    <button type="button" class="btn sm" data-act="generateRecording"${count ? '' : ' disabled'}>生成用例</button>
+    <span class="small">${count}/${MAX_RECORDED_STEPS} 步</span>
+    </div>${record?.active ? '<p class="small">从空存档开始，录制时暂停联网和定时刷新；画面可点按、拖动。退格撤销，Shift + 回车模拟长按。</p>' : ''}`;
+}
+
+function drawRecorder() {
+  const panel = $('#recorderMount');
+  if (panel) panel.innerHTML = recorderHtml(currentRecording());
+  $('#screen')?.classList.toggle('recording-touch', !!currentRecording()?.active);
+}
+
+async function stopRecording(record) {
+  record.active = false;
+  drawRecorder();
+  await run(true);
+}
+
+function playtestTouchInput(start, end) {
+  return Math.hypot(end.x - start.x, end.y - start.y) >= 12
+    ? {type: 'touch', gesture: 'drag', ...start, end_x: end.x, end_y: end.y}
+    : {type: 'touch', gesture: 'tap', ...start};
+}
+
+function playtestPoint(event, canvas) {
+  const {left, top, width, height} = canvas.getBoundingClientRect();
+  if (!width || !height) return null;
+  return {x: Math.max(0, Math.min(399, Math.floor((event.clientX - left) * 400 / width))),
+    y: Math.max(0, Math.min(299, Math.floor((event.clientY - top) * 300 / height)))};
+}
+
 function playtestResultsHtml(replay) {
   if (!replay) return '';
   if (replay.pending) return '<p>正在回放…</p>';
@@ -1634,6 +1703,7 @@ function appHtml() {
   const chips = smartFollowupChips();
   const suggestions = nextSuggestions();
   const playtests = playtestCaseIds(w), replay = currentPlaytest();
+  const recording = currentRecording();
   const dirtyStyle = playtestDirtyStyle(replay?.result?.steps[replay.selected]?.eink?.dirtyRect);
 
   return `<main class="shell">
@@ -1676,7 +1746,7 @@ function appHtml() {
         <div class="bezel">
           <div class="screen-well">
             <div class="playtest-surface">
-              <canvas id="screen" class="eink" width="400" height="300" aria-label="设备实时预览"></canvas>
+              <canvas id="screen" class="eink${recording?.active ? ' recording-touch' : ''}" width="400" height="300" aria-label="设备实时预览"></canvas>
               <div id="playtestDirty" class="playtest-dirty" aria-hidden="true" ${dirtyStyle ? `style="${dirtyStyle}"` : 'hidden'}></div>
             </div>
           </div>
@@ -1709,11 +1779,12 @@ function appHtml() {
         </div>
 
         <div class="quiet-panel">
-          ${playtests.length ? `<details${replay ? ' open' : ''}>
+          ${j.files ? `<details${replay || recording ? ' open' : ''}>
             <summary>回放 Playtest</summary>
             <div class="quiet-body">
-              <select id="playtestCase" aria-label="回放用例">${playtests.map(id => `<option${replay?.caseId === id ? ' selected' : ''}>${esc(id)}</option>`).join('')}</select>
-              <button type="button" id="playtestRun" class="btn sm" data-act="replayPlaytest"${replay?.pending ? ' disabled' : ''}>运行</button>
+              ${playtests.length ? `<select id="playtestCase" aria-label="回放用例">${playtests.map(id => `<option${replay?.caseId === id ? ' selected' : ''}>${esc(id)}</option>`).join('')}</select>
+              <button type="button" id="playtestRun" class="btn sm" data-act="replayPlaytest"${replay?.pending ? ' disabled' : ''}>运行</button>` : ''}
+              <div id="recorderMount">${recorderHtml(recording)}</div>
               <div id="playtestResults" aria-live="polite">${playtestResultsHtml(replay)}</div>
             </div></details>` : ''}
           <details id="detSettings"${S.openDet.settings ? ' open' : ''}>
@@ -1898,6 +1969,57 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
+  toggleRecording: async () => {
+    if (!S.work?.spec?.js?.files) return;
+    const current = currentRecording();
+    if (current?.active) return stopRecording(current);
+    interruptSimulatorVoice();
+    clearTimeout(tickTimer);
+    const record = S.recording = {workId: S.work.id, revision: S.work.rev, steps: [], active: true};
+    drawRecorder();
+    await run(false, record);
+    if (currentRecording() === record && !S.error) record.ready = true;
+    else if (currentRecording() === record) await stopRecording(record);
+  },
+  generateRecording: async () => {
+    const record = currentRecording();
+    if (!record?.steps.length) return;
+    if (record.active) await stopRecording(record);
+    const generated = await api(`/works/${encodeURIComponent(record.workId)}/playtest/recording`, 'POST',
+      {base_rev: record.revision, steps: record.steps});
+    if (currentRecording() !== record) return;
+    openModal('录制用例', `<textarea id="recordingSource" class="recording-source" readonly aria-label="tests/playtest.json">${esc(generated.source)}</textarea>
+      <button type="button" class="btn sm" data-act="copyRecording">复制 JSON</button>
+      <button type="button" class="btn sm solid" data-act="saveRecording">保存用例</button>`);
+  },
+  copyRecording: () => copyText($('#recordingSource')?.value ?? ''),
+  saveRecording: async () => {
+    const record = currentRecording();
+    if (!record?.steps.length || record.active) return;
+    const response = await api(`/works/${encodeURIComponent(record.workId)}/playtest/recording`, 'POST',
+      {base_rev: record.revision, steps: record.steps, save: true});
+    if (currentRecording() !== record) return;
+    S.recording = null;
+    S.work = response.work;
+    S.liveDraftRev = response.work.rev;
+    $('#dialog')?.close();
+    await history();
+    render();
+    tell('已保存回归用例 ' + response.case_id);
+  },
+  benchmarks: async () => {
+    const {benchmarks} = await api('/benchmarks');
+    openModal('复杂应用示例', benchmarks.map(item =>
+      `<button type="button" class="btn" data-act="loadBenchmark" data-id="${esc(item.id)}">试玩${esc(item.title)}</button>`).join(' '));
+  },
+  loadBenchmark: async button => {
+    const {files, title} = await api('/benchmarks/' + encodeURIComponent(button.dataset.id));
+    const {runtime, ...manifest} = JSON.parse(files['manifest.json']);
+    const work = await api('/works', 'POST', {spec: {...manifest, title,
+      js: {...manifest.js, app_id: crypto.randomUUID().slice(0, 8), files}}});
+    $('#dialog')?.close();
+    await openWork(work.id, work);
+  },
   replayPlaytest,
   playtestStep: button => {
     const replay = currentPlaytest(), index = Number(button.dataset.index);
@@ -2293,15 +2415,39 @@ document.addEventListener('toggle', e => {
   }
 }, true);
 
+let recorderPointer;
 document.addEventListener('pointerdown', e => {
+  const record = currentRecording();
+  if (record?.active && record.ready && e.target.id === 'screen' && e.isPrimary && e.button === 0) {
+    const start = playtestPoint(e, e.target);
+    if (start) {
+      recorderPointer = {id: e.pointerId, record, start, canvas: e.target};
+      e.target.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    }
+    return;
+  }
   const ok = e.target.closest('[data-hw-ok]');
   if (ok) {
     e.preventDefault();
     simHwVoice.onOkDown(e);
   }
 });
-document.addEventListener('pointerup', () => simHwVoice.onOkUp());
-document.addEventListener('pointercancel', () => simHwVoice.onOkCancel());
+document.addEventListener('pointerup', e => {
+  if (recorderPointer?.id === e.pointerId) {
+    const {record, start, canvas} = recorderPointer;
+    recorderPointer = null;
+    const end = playtestPoint(e, canvas);
+    if (end && currentRecording() === record && record.active) {
+      const step = playtestTouchInput(start, end);
+      afterRun(recordPreviewInput(step, () => vm.playtestTouch(step.gesture, step.x, step.y, step.end_x ?? step.x, step.end_y ?? step.y)), '触摸');
+      vm.dirty();
+    }
+    return;
+  }
+  simHwVoice.onOkUp();
+});
+document.addEventListener('pointercancel', () => { recorderPointer = null; simHwVoice.onOkCancel(); });
 window.addEventListener('blur', () => {
   kbEnterDown = false;
   simHwVoice.onOkCancel();
@@ -2430,6 +2576,11 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.target.blur(); return; }
   }
   if ($('#dialog')?.open || e.target.matches('input,textarea,select') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (currentRecording()?.active && !e.target.closest('button') && ['Backspace', 'Enter'].includes(e.key)) {
+    e.preventDefault();
+    if (!e.repeat) press(e.key === 'Backspace' ? 'back' : e.shiftKey ? 'long_ok' : 'ok');
+    return;
+  }
   if (e.key === 'Enter' && S.view === 'app' && !e.target.closest('button')) {
     e.preventDefault();
     if (!e.repeat && !kbEnterDown) {

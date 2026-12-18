@@ -4,7 +4,7 @@ import {fontData} from './font';
 import {ensureVoiceComponentSource, buildFontPreamble} from './compiler';
 import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual-project.mjs';
 import {lockedRegressionCases, playtestSteps, type PlaytestStep} from './playtest';
-import {measureEinkFrame, summarizeEink} from './playtest-eink';
+import {lintEinkContrast, measureEinkFrame, summarizeEink} from './playtest-eink';
 import {existsSync, readFileSync} from 'node:fs';
 
 // wasm takes about 8 ms on the benchmark the device runs in 292 ms.
@@ -83,7 +83,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   let elapsed_ms = 0, callbackMs = 0, previous: Uint8Array, index = -1;
   let network: Extract<PlaytestStep, {type: 'net_mock'}> | undefined;
   let initial;
-  const evidence = [];
+  const contrastFrames: ReturnType<typeof lintEinkContrast>[] = [];
   const invoke = (where: string, fn: () => number) => {
     v.clearLog();
     const start = performance.now();
@@ -102,6 +102,8 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     const eink = previous ? measureEinkFrame(previous, pixels, presented) : undefined;
     const changed = eink ? eink.changedPixelRatio > 0 : presented;
     if (!pixels) throw Error('Blank Playtest frame');
+    const contrast = presented ? lintEinkContrast(pixels) : contrastFrames.at(-1);
+    if (presented && contrast) contrastFrames.push(contrast);
     const non_blank = pixels.some(pixel => pixel !== pixels[0]);
     previous = pixels;
     const frame_ms = callbackMs;
@@ -115,11 +117,13 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     }
     return {
       elapsed_ms, changed, non_blank, frame_ms, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
-      memory: v.playtestMemory(), ...(json ? {state} : {}), ...(eink ? {eink} : {}),
+      memory: v.playtestMemory(), contrast, ...(json ? {state} : {}), ...(eink ? {eink} : {}),
       ...((step?.sketch ?? (!step || step.type === 'key' || step.type === 'touch')) ? {sketch: sketch(pixels)} : {}),
     };
   };
 
+  const evidence: ({index: number; type: PlaytestStep['type']} & ReturnType<typeof frame>)[] = [];
+  const summary = () => summarizeEink(evidence.flatMap(step => step.eink ? [step.eink] : []), contrastFrames);
   try {
     v.setClock(PLAYTEST_EPOCH_MS);
     invoke('on_start', () => v.start(src, {}, spec.js.refresh ?? 'fast', spec.js.asset ? 64 : (spec.js.photos?.length ?? 0)));
@@ -162,9 +166,9 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
         }
       }
     }
-    return {ok: true as const, initial, steps: evidence, einkSummary: summarizeEink(evidence.flatMap(step => step.eink ? [step.eink] : []))};
+    return {ok: true as const, initial, steps: evidence, einkSummary: summary()};
   } catch (e) {
-    return {ok: false as const, initial, steps: evidence, einkSummary: summarizeEink(evidence.flatMap(step => step.eink ? [step.eink] : [])),
+    return {ok: false as const, initial, steps: evidence, einkSummary: summary(),
       failed_step: index + 1, error: (e as Error).message};
   } finally {
     v.setClock(undefined);
