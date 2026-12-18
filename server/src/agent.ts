@@ -252,6 +252,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const remaining = Math.min(AGENT_LIMITS.total_tokens, task.token_budget ?? AGENT_LIMITS.total_tokens) - tokens;
       const budget = Math.min(threshold, remaining - 1);
       const focused = malformedRetries + truncatedRetries >= 2;
+      const planningStarter = !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
       const focusTools = work.spec.js?.files ? ['read_file', 'apply_changeset', 'check_work']
          : ['get_work', 'check_work', work.spec.kind === 'js' ? 'edit_source' : 'patch_fields',
             ...(!task.layout_spec && work.spec.js?.source === STARTER_JS ? [APP_LAYOUT_TOOL.name] : [])];
@@ -261,10 +262,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         : undefined;
       const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
         requirements: canonical.requirements, originalRequest: task.original_request,
-        hints: {...hints, reference_template: calls ? undefined : hints.reference_template},
+        hints: {...hints, reference_template: calls || planningStarter ? undefined : hints.reference_template},
         layoutSpec: task.layout_spec,
-        generationStage: !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files
-          ? 'Submit layout_spec before writing this starter app.' : undefined,
+        generationStage: planningStarter ? 'Only submit layout_spec now: one small board per screen and only the keys the user needs. Do not write code or add optional tap actions unless requested.' : undefined,
         plan: task.plan, services: serviceIds, budget, tools: offered, restart, correctionHint});
       if (restart) {
         task.started_from_project_checkpoint = true;
