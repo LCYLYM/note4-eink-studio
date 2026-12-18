@@ -1,7 +1,7 @@
 # Studio Agent state
 
 Read optional `task.agent_state` from `GET /api/ai/tasks/:id` or the
-`task` SSE events at `GET /api/ai/tasks/:id/events`. It becomes available
+SSE `message` events at `GET /api/ai/tasks/:id/events`. It becomes available
 as soon as the server Agent checkpoints.
 It is a snapshot, not a separate event stream. Older tasks and local/offline
 adapters may omit it; keep the current UI fallback.
@@ -9,9 +9,9 @@ adapters may omit it; keep the current UI fallback.
 | Field | Meaning |
 | --- | --- |
 | `round` | Current model call number (0 before the first call). |
-| `context.{used,limit,compactions}` | Estimated input usage and limit in tokens for the round, and cumulative compactions during this run. |
+| `context.{used_tokens,budget_tokens,compactions,pinned}` | Estimated input usage and limit in tokens for the round, cumulative compactions, and whether project memory was pinned. |
 | `wiki.{revision,files,has_notes}` | Revision represented by the pinned wiki, manifest file count, and whether project notes exist. |
-| `project_wiki` | Durable wiki snapshot: `revision`, `purpose`, `notes` (project.md), `files[]` with `path,role,bytes,hash,last_changed_round?`, and `last_green_rev?`. For a virtual project without an active task, use `project_wiki` on `GET /api/works/:id`. |
+| `project_wiki` | Durable wiki snapshot: `revision`, `purpose` (work title), `documents[]` with `path,bytes`, `files[]` with `path,role,bytes,hash,last_changed_round?`, and `last_green_rev?`. For a virtual project without an active task, use `project_wiki` on `GET /api/works/:id`. |
 | `plan[]` | Same step objects as existing `task.plan`: `id,title,verify_case,status,verified_rev?`, plus optional human-readable `acceptance`. Use `verify_case` when `acceptance` is absent. |
 | `changeset.{base_rev,revision,status,files}` | Latest atomic operation, its resulting revision if saved, and manifest of `{path,action}` entries. Status: `checking`, `applied`, `rejected`, or `rolled_back`. |
 | `checkpoint.{revision,at}` | Persisted work revision and Unix time in milliseconds. |
@@ -23,3 +23,5 @@ Event kinds: `context_compacted`, `model_retry`, `tool_failed`,
 completed and failed. See [AgentState](../server/src/agent-state.ts) for types.
 File hashes are opaque content fingerprints. An absent `last_changed_round`
 means the file change wasn't attributed to an Agent round.
+The snapshot has at most 12 files/documents and 12 recovery events. It does not
+include prompts, project file bodies, tool arguments, or credentials.

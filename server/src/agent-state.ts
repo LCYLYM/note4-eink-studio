@@ -3,7 +3,7 @@ import type {PlanStep} from './project-agent';
 export type AgentWiki = {
   revision: number;
   purpose: string;
-  notes: string;
+  documents: {path: string; bytes: number}[];
   files: {path: string; role: string; bytes: number; hash: string; last_changed_round?: number}[];
   last_green_rev?: number;
 };
@@ -25,7 +25,7 @@ export type AgentRecoveryEvent = {
 
 export type AgentState = {
   round: number;
-  context?: {used: number; limit: number; compactions: number};
+  context?: {used_tokens: number; budget_tokens: number; compactions: number; pinned: boolean};
   wiki?: {revision: number; files: number; has_notes: boolean};
   project_wiki?: AgentWiki;
   plan?: (PlanStep & {acceptance?: string})[];
