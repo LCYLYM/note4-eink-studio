@@ -105,6 +105,10 @@ try {
   assert.notEqual(dropped.body.spec.js.app_id, pasted.body.spec.js.app_id);
   assert.equal(dropped.body.spec.js.source, source);
   assert.deepEqual(dropped.body.lineage, {kind: 'nd4a', digest: createHash('sha256').update(artifact.bytes).digest('hex'), artifactId: pasted.body.spec.js.app_id});
+  const importedWiki = (await request('/works/' + dropped.body.id)).body.project_wiki;
+  assert.equal(importedWiki.sdk.source_abi, dropped.body.spec.js.sdk_abi);
+  assert.deepEqual(importedWiki.lineage, dropped.body.lineage);
+  assert.deepEqual(importedWiki.files.map(({path}) => path), ['source']);
   const invalid = await request('/project-bundles', 'POST', {source: source.replace('ui.refresh()', 'ui["refreshh"]()')});
   assert.equal(invalid.status, 400);
   assert.match(invalid.body.error, /Unknown NOTE4 SDK API ui\.refreshh.*ui\.present|Unknown NOTE4 SDK API ui\.refreshh.*present\(mode\)/);
@@ -324,24 +328,90 @@ try {
     if (++repairRound === 1) message = toolTurn('break-sdk', 'edit_source', {
       work_id: repair.id, base_rev: repair.rev, edits: [{old_text: 'ui.refresh()', new_text: 'ui.refreshh()'}],
     });
-    else if (repairRound === 2 || repairRound === 4) message = textTurn('已完成。');
-    else if (repairRound === 3 || repairRound === 5) {
-      const hint = payload.messages.map(item => {
-        try { return JSON.parse(item.content); } catch { return null; }
-      }).findLast(item => item?.source === 'deterministic-final-check')?.fix_hints?.[0];
-      assert.equal(hint?.code, repairRound === 3 ? 'SDK_UNKNOWN_API' : 'SDK_DEPRECATED_API');
+    else if (repairRound === 2) {
+      assert.equal(platform.work(auth.id, repair.id).rev, repair.rev);
+      const receipt = JSON.parse(payload.messages.findLast(item => item.role === 'tool').content);
+      assert.equal(receipt.fix_hints[0].code, 'SDK_UNKNOWN_API');
+      assert.match(receipt.fix_hints[0].fix, /present/);
+      message = toolTurn('keep-compatible-sdk', 'edit_source', {
+        work_id: repair.id, base_rev: repair.rev, edits: [{old_text: 'ui.rect(25,', new_text: 'ui.rect(26,'}],
+      });
+    } else if (repairRound === 3) message = toolTurn('check-compatible-sdk', 'check_work', {
+      work_id: repair.id, base_rev: repair.rev + 1,
+    });
+    else if (repairRound === 4) {
+      const receipt = JSON.parse(payload.messages.findLast(item => item.role === 'tool').content);
+      const hint = receipt.js?.fix_hints?.[0] ?? receipt.fix_hints?.[0];
+      assert.equal(hint?.code, 'SDK_DEPRECATED_API');
       assert.match(hint.fix, /present/);
       message = toolTurn('repair-sdk-' + repairRound, 'edit_source', {
         work_id: repair.id, base_rev: platform.work(auth.id, repair.id).rev,
-        edits: [{old_text: hint.subject + '()', new_text: repairRound === 3 ? 'ui.refresh()' : 'ui.present()'}],
+        edits: [{old_text: hint.subject + '()', new_text: 'ui.present()'}],
       });
     } else message = textTurn('已修复并验证。');
     return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
   };
   await runAgent(platform, repairTask, auth);
   assert.equal(repairTask.state, 'completed', repairTask.error);
-  assert.equal(repairRound, 6);
+  assert.equal(repairRound, 5);
   assert.match(platform.work(auth.id, repair.id).spec.js.source, /ui\.present\(\)/);
+  const digest = char => char.repeat(64);
+  const remixed = {
+    ...dropped.body,
+    lineage: {...dropped.body.lineage, lineageId: digest('a'), rootId: digest('b'), parentId: digest('c'),
+      generation: 3, ancestorIds: [digest('b')], source_abi: 3, remix_receipt: 'private-remix-fixture'},
+    sdk_migration: {source_rev: 1, from_abi: 3, to_abi: 4, diagnostics_digest: digest('d'),
+      applied_fixes: [{path: 'source', api: 'ui.refresh', replacement: 'ui.present', line: 1}]},
+  };
+  const remixedWiki = await projectWiki(remixed, importedWiki);
+  assert.equal(remixedWiki.lineage.rootId, digest('b'));
+  assert.equal(remixedWiki.lineage.parentId, digest('c'));
+  assert.equal(remixedWiki.lineage.source_abi, 3);
+  assert.equal(remixedWiki.sdk_migration.to_abi, 4);
+  assert.doesNotMatch(JSON.stringify(remixedWiki), /private-remix-fixture/);
+  const networkWork = {...remixed, spec: {...remixed.spec, js: {...remixed.spec.js, conn_mode: 'public',
+    source: 'function probe(){ net.request({url:"https://api.open-meteo.com/v1/forecast?latitude=1",method:"GET"}); }'}}};
+  const adapterWiki = await projectWiki(networkWork);
+  assert.equal(adapterWiki.adapters[0].id, 'open_meteo_weather');
+  assert.equal(adapterWiki.adapters[0].permission, 'browser-anonymous-read');
+  assert.deepEqual(adapterWiki.adapters[0].response, {current: 'object'});
+  assert.doesNotMatch(JSON.stringify(adapterWiki), /latitude=/);
+  const {id: work_id, rev: base_rev} = dropped.body;
+  const migrationRef = {work_id, base_rev, to_abi: importedWiki.sdk.current_abi};
+  const migrationTask = {id: 'v35-migration-preview', owner: auth.id, ...migrationRef,
+    is_resume: true, state: 'queued', message: '请只检查 SDK 迁移，不写入', steps: [],
+    context: {sdk: {...importedWiki.sdk, registry_version: 'old-fixture'},
+      messages: [{role: 'user', content: 'old SDK transcript fixture'}]}};
+  platform.put('task', migrationTask);
+  platform.inspectSdkMigration = async (work, abi) => {
+    assert.equal(work.id, work_id);
+    assert.equal(work.rev, base_rev);
+    const candidate = {...work.spec, js: {...work.spec.js, sdk_abi: abi, source: work.spec.js.source.replaceAll('ui.refresh', 'ui.present')}};
+    assert.equal((await platform.checkWorkCandidate(work, candidate)).ok, true);
+    return {source_rev: work.rev, from_abi: work.spec.js.sdk_abi, to_abi: abi,
+      status: 'verified', requires_approval: true, files: [{path: 'source'}],
+      compatibility: [{path: 'source', line: 1, api: 'ui.refresh', replacement: 'ui.present'}],
+      fix_hints: [], evidence: 'finish_gate_passed', migration_token: 'must-not-leak'};
+  };
+  let migrationRound = 0;
+  platform.router.complete = async (_key, payload) => {
+    const conversation = JSON.stringify(payload.messages);
+    assert.doesNotMatch(conversation, /old SDK transcript fixture|must-not-leak/);
+    const checkpoint = JSON.parse(payload.messages.find(item => item.role === 'user').content);
+    assert.equal(checkpoint.sdk.source_abi, dropped.body.spec.js.sdk_abi);
+    assert.equal(checkpoint.lineage.digest, dropped.body.lineage.digest);
+    const message = ++migrationRound === 1 ? toolTurn('preview-sdk', 'preview_sdk_migration', migrationRef) : textTurn('已检查，未写入。');
+    return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
+  };
+  await runAgent(platform, migrationTask, auth);
+  delete platform.inspectSdkMigration;
+  assert.equal(migrationTask.state, 'completed', migrationTask.error);
+  assert.ok(migrationTask.agent_state.recovery.some(event => event.code === 'SDK_CONTEXT_REBUILT'));
+  assert.equal(migrationTask.agent_state.sdk_migration.evidence, 'finish_gate_passed');
+  assert.equal(migrationTask.agent_state.sdk_migration.source_rev, base_rev);
+  assert.doesNotMatch(JSON.stringify(migrationTask.agent_state), /must-not-leak/);
+  assert.equal(platform.work(auth.id, work_id).rev, base_rev);
+  console.log('ok V3.5 SDK Agent: pre-save rejection, imported lineage and adapters, stale context reset, read-only WASM migration evidence');
   const wiki = await projectWiki(coordinated);
   const old = Array.from({length: 24}, (_, i) => [
     {role: 'user', content: 'Earlier constraint ' + i},
