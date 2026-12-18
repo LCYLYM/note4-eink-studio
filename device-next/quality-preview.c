@@ -1,6 +1,6 @@
 typedef struct {
-    const char *title, *value, *label, *unit, *note;
-    int amount, max, icon, action;
+    const char *title, *value, *label, *unit, *note, *map;
+    int amount, max, icon, action, player, treasure;
     unsigned char keys[3];
 } Row;
 typedef struct { int x1, y1, x2, y2; } Segment;
@@ -52,6 +52,26 @@ static void outline(int x, int y, int w, int h) {
     rect(x,y,w,2); rect(x,y+h-2,w,2); rect(x,y,2,h); rect(x+w-2,y,2,h);
 }
 
+static void room(const Row *r) {
+    for (int i = 0; i < 12; ++i) {
+        int x = 32 + i % 4 * 106, y = 158 + i / 4 * 130;
+        outline(x,y,98,122);
+        if (r->map[i] == '#') {
+            for (int j = 8; j < 114; j += 5) rect(x+8,y+j,82,2);
+        }
+        if (i == r->treasure && i != r->player) {
+            outline(x+21,y+43,56,38);
+            rect(x+21,y+55,56,3);
+            rect(x+44,y+51,10,16);
+        }
+        if (i == r->player) {
+            rect(x+41,y+36,16,16);
+            rect(x+28,y+56,42,25);
+        }
+    }
+    text(32,563,2,r->note);
+}
+
 int quality_event(int key) {
     if (key < 0 || key > 3) return -1;
     if (key != 0) state = rows[state].keys[key - 1];
@@ -62,28 +82,32 @@ int quality_event(int key) {
     icon(r->icon,32,42,3);
     text(96,44,2,r->title);
     rect(32,108,416,3);
-    outline(32,144,416,r->max ? 340 : 220);
-    text(56,176,2,r->label);
-    int end = text(56,242,r->max ? 4 : 3,r->max ? r->value : r->note);
-    text(end+16,279,2,r->unit);
-    if (r->max) {
-        int total = r->max <= 8 ? r->max : 10;
-        for (int i = 0; i < total; ++i) {
-            int width = 360 / total - 5;
-            int x = 56 + i * (width + 5);
-            outline(x,389,width,38);
-            int fill = width * (r->amount * total - i * r->max) / r->max;
-            if (fill > 0) rect(x,389,fill < width ? fill : width,38);
+    if (*r->map) {
+        room(r);
+    } else {
+        outline(32,151,416,r->max && *r->note ? 374 : 459);
+        text(56,188,2,r->label);
+        int end = text(56,257,r->max ? 5 : 3,r->max ? r->value : r->note);
+        text(end+16,306,2,r->unit);
+        if (r->max) {
+            int total = r->max <= 8 ? r->max : 10;
+            for (int i = 0; i < total; ++i) {
+                int width = 360 / total - 5;
+                int x = 56 + i * (width + 5);
+                outline(x,411,width,52);
+                int fill = width * (r->amount * total - i * r->max) / r->max;
+                if (fill > 0) rect(x,411,fill < width ? fill : width,52);
+            }
+        }
+        if (r->max && *r->note) {
+            rect(32,562,4,58);
+            text(52,573,2,r->note);
         }
     }
-    if (r->max && *r->note) {
-        rect(32,522,4,64);
-        text(52,538,2,r->note);
-    }
-    rect(32,676,416,2);
-    if (r->keys[0] != state) icon(0,42,712,3);
-    if (r->keys[1] != state) icon(1,118,712,3);
-    if (r->keys[2] != state) icon(r->action,381,707,4);
+    rect(32,650,416,2);
+    if (r->keys[0] != state) icon(0,42,701,3);
+    if (r->keys[1] != state) icon(1,118,701,3);
+    if (r->keys[2] != state) icon(r->action,381,696,4);
     return fault ? -1 : (int)state;
 }
 

@@ -7,7 +7,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {encode} from '../server/node_modules/fast-png/lib/index.js';
 import sdk from '../web/note4-sdk.json' with {type: 'json'};
-import {qualityProject, resolveNamedRows, checkQualityViews} from '../shared/unified-app/quality-project.mjs';
+import {qualityProject, resolveNamedRows, checkQualityViews, legacyQualitySource, resolveRoomGrid} from '../shared/unified-app/quality-project.mjs';
 import {fixtures, views} from './dual-quality-fixtures.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
@@ -74,6 +74,27 @@ try {
     assert.throws(() => qualityProject([['Start', '0', 0, 1, 0], ['One', '1', 1, 2, 1],
       ['Two', '2', 1, 2, 2]]), /back to state 0/);
     assert.throws(() => qualityProject([['Start', '0', 0, 1, 0], ['One', '1', 0, 1, 3]]), /existing state/);
+    const {rows: roomRows, rooms, grid} = fixtures.game;
+    assert.deepEqual(resolveRoomGrid(grid, roomRows, rooms).map(view => view[2]), [1, 5, 9, 6]);
+    assert.throws(() => resolveRoomGrid(['#A##', '#B#T', '#C##'], roomRows, rooms), /share an edge/);
+    assert.throws(() => resolveRoomGrid(['####', 'ABC#', '#T##'], roomRows, rooms), /one cell down/);
+    assert.throws(() => resolveRoomGrid(['#A##', '#BT#', '#A##'], roomRows, rooms), /exactly once/);
+    const titleStems = title => {
+      const rows = roomRows.map((row, i) => i === 0 ? [title, ...row.slice(1)] : row);
+      assert.equal(vm.start(legacyQualitySource(rows, views.game, api.APP_UI_SOURCE), {}, 'clear'), 0, vm.log());
+      const pixels = vm.pixels(false);
+      return Math.max(...Array.from({length: 20}, (_, y) => {
+        let stems = 0, previous = false;
+        for (let x = 66; x < 86; x++) {
+          const ink = pixels[(17+y)*400+x] < 8;
+          if (ink && !previous) stems++;
+          previous = ink;
+        }
+        return stems;
+      }));
+    };
+    assert.equal(titleStems('m'), 3, 'lowercase m in the NOTE4 title must show three stems');
+    assert.equal(titleStems('n'), 2, 'lowercase n in the NOTE4 title must show two stems');
     const long = '很长的远程标题 '.repeat(60);
     const adapters = [
       ['repo', 'public', 'https://api.github.com/repos/owner/repo', 'full_name', {full_name: long, stargazers_count: 4}, {full_name: '', stargazers_count: 0}],
@@ -205,7 +226,8 @@ try {
 
   if (interactions && !live) {
     const sdk = await platform.callTool('get_ui_kit', {}, auth);
-    assert.equal(sdk.icons.length, 11);
+    assert.equal(sdk.icons.length, repo === resolve(here) ? 12 : 11);
+    if (repo === resolve(here)) assert.ok(sdk.icons.includes('gauge'));
     assert.equal(sdk.components.length, 6);
     const layoutSpec = layout('计时', 'display_lg');
     const second = {...structuredClone(layoutSpec.screens[0]), id: 'detail'};

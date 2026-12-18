@@ -38,11 +38,43 @@ export function resolveNamedRows(input, ids) {
   }));
 }
 
+export function resolveRoomGrid(input, rows, rooms) {
+  check(Array.isArray(input) && input.length === 3 && input.every(row => typeof row === 'string' && /^[#A-Z]{4}$/.test(row)),
+    'Room grid: use 3 strings of length 4, with # for walls and one letter per state.');
+  const cells = input.join('');
+  check(rooms.length === rows.length && new Set(rooms).size === rooms.length
+    && rooms.every(room => /^[A-Z]$/.test(room) && cells.split(room).length === 2)
+    && [...cells].every(cell => cell === '#' || rooms.includes(cell)),
+    'Room grid: include each room letter exactly once and fill unused cells with #.');
+  const positions = rooms.map(room => cells.indexOf(room));
+  for (const [from, row] of rows.entries()) for (const [key, to] of row.slice(2).entries()) {
+    if (to === from || from === rooms.length - 1) continue;
+    const a = positions[from], b = positions[to];
+    check(Math.abs((a >> 2) - (b >> 2)) + Math.abs((a & 3) - (b & 3)) === 1,
+      'Room grid: ' + rooms[from] + ' and ' + rooms[to] + ' must share an edge.');
+    if (key < 2) check(b - a === (key === 0 ? -4 : 4),
+      'Room grid: ' + keys[key] + ' from ' + rooms[from] + ' must move one cell ' + keys[key] + '.');
+  }
+  return positions.map((player, i) => ['grid', cells, player, positions.at(-1), i === rooms.length - 1,
+    i === rooms.length - 1 ? 'Treasure found' : 'Find the treasure',
+    rows[i][4] === i ? '' : i === rooms.length - 1 ? 'back' : 'next']);
+}
+
 export function checkQualityViews(rows, views) {
-  const icons = ['clock', 'drop', 'play', 'check', 'next', 'back', 'plus'];
+  const icons = ['clock', 'drop', 'play', 'check', 'next', 'back', 'plus', 'gauge'];
   check(Array.isArray(views) && views.length === rows.length, 'Provide one semantic view per state.');
   views.forEach((v, i) => {
     check(Array.isArray(v), 'state ' + i + ': expected a semantic view tuple.');
+    if (v[0] === 'grid' && typeof v[4] === 'boolean') {
+      const [, cells, player, treasure, won, note, action] = v;
+      check(v.length === 7 && typeof cells === 'string' && /^[#A-Z]{12}$/.test(cells)
+        && [player, treasure].every(cell => Number.isInteger(cell) && cell >= 0 && cell < 12 && cells[cell] !== '#')
+        && typeof won === 'boolean' && won === (player === treasure)
+        && typeof note === 'string' && /^[A-Za-z0-9 ]{1,20}$/.test(note)
+        && (action === '' || icons.includes(action)) && (rows[i][4] !== i) === Boolean(action),
+      'state ' + i + ': invalid room view.');
+      return;
+    }
     const [label, unit, amount, max, icon, note, action] = v;
     const text = /^[A-Za-z0-9 %.-]{0,20}$/;
     check(v.length === 7 && typeof label === 'string' && label.trim() && text.test(label)
@@ -60,17 +92,33 @@ export function legacyQualitySource(rows, views, iconSource) {
   return iconSource + `\nvar rows=${JSON.stringify(qualityProject(rows))},views=${JSON.stringify(checkQualityViews(rows, views))},state=0;
 function on_start(){
  var r=rows[state],v=views[state];
- ui.clear(15);n4Icon(v[4],24,21,0);ui.font('serif');ui.text(49,16,r[0],1,0);
- ui.rect(24,52,352,2,0);ui.rect(24,75,352,150,0);ui.rect(26,77,348,146,15);
- ui.font('sans');ui.text(43,91,v[0],1,0);
+ var room=v[0]==='grid'&&typeof v[4]==='boolean';
+ ui.clear(15);n4Icon(room?(v[4]?'check':'play'):v[4],24,11,0,2);ui.font('sans');ui.text(66,17,r[0],1,0);
+ ui.rect(24,52,352,2,0);
+ if(room){
+  for(var i=0;i<12;i++){
+   var x=97+(i%4)*52,y=64+Math.floor(i/4)*52;
+   ui.rbox(x,y,50,50,0,0,1);
+   if(v[1].charAt(i)==='#')ui.rect(x+3,y+3,44,44,4);
+   if(i===v[3]&&!v[4]){
+    ui.rbox(x+10,y+16,30,21,3,0,2);ui.rect(x+12,y+23,26,2,0);ui.rect(x+22,y+21,6,8,0);
+   }
+   if(i===v[2]){ui.circle(x+25,y+15,6,0);ui.rbox(x+15,y+23,20,15,5,0,5);}
+  }
+  ui.text(24,230,v[5],1,0);
+ }else{
+ ui.rect(24,75,352,150,0);ui.rect(26,77,348,146,15);
+ ui.text(43,91,v[0],1,0);
  ui.font('display_lg');var value=v[3]?r[1]:v[5];var end=43+ui.measure(value,1);ui.text(43,115,value,1,0);
  ui.font('sans');if(v[1])ui.text(end+10,145,v[1],1,0);
  if(v[3]){ui.rect(43,180,210,12,0);ui.rect(45,182,206,8,15);
  var fill=Math.floor(206*v[2]/v[3]);if(fill)ui.rect(45,182,fill,8,0);}
  if(v[3]&&v[5])ui.text(43,198,v[5],1,0);
- if(r[2]!==state)n4Icon('up',24,251,0);
- if(r[3]!==state)n4Icon('down',59,251,0);
- if(r[4]!==state)n4Icon(v[6],347,251,0);
+ }
+ ui.rect(24,257,352,1,0);
+ if(r[2]!==state)n4Icon('up',24,262,0,2);
+ if(r[3]!==state)n4Icon('down',81,262,0,2);
+ if(r[4]!==state)n4Icon(v[6],344,262,0,2);
  ui.present();
 }
 function on_key(k){
@@ -92,16 +140,25 @@ export function nextQualityData(rows, views, font, iconPaths) {
   const adv = glyphs.getUint32(face+16,true), bitmap = glyphs.getUint32(face+20,true);
   const ascii = new Map(Array.from({length: count}, (_, i) => [glyphs.getUint16(codes+2*i,true),i]));
   const data = rows.map(([title, value, up, down, ok], i) => {
+    const destinations = '{' + [up, down, ok].join(',') + '}';
+    if (views[i][0] === 'grid' && typeof views[i][4] === 'boolean') {
+      const [, cells, player, treasure, won, note, action] = views[i];
+      return '{' + [title, '', '', '', note, cells].map(JSON.stringify).concat(
+        [0, 0, iconPaths.ids.indexOf(won ? 'check' : 'play'), iconPaths.ids.indexOf(action),
+          player, treasure, destinations]).join(',') + '}';
+    }
     const [label, unit, amount, max, icon, note, action] = views[i];
-    return '{' + [title, value, label, unit, note].map(JSON.stringify).concat(
-      [amount, max, iconPaths.ids.indexOf(icon), iconPaths.ids.indexOf(action), '{' + [up, down, ok].join(',') + '}']).join(',') + '}';
+    return '{' + [title, value, label, unit, note, ''].map(JSON.stringify).concat(
+      [amount, max, iconPaths.ids.indexOf(icon), iconPaths.ids.indexOf(action), 0, 0, destinations]).join(',') + '}';
   }).join(',\n');
   const chars = Array.from({length: 95}, (_, i) => ascii.get(i + 32));
-  for (const ch of new Set(rows.flatMap((row,i) => [...row[0]+row[1]+views[i][0]+views[i][1]+views[i][5]]))) {
+  for (const ch of new Set(rows.flatMap((row,i) => [...row[0]+row[1]+views[i][5]+
+    (views[i][0] === 'grid' && typeof views[i][4] === 'boolean' ? '' : views[i][0]+views[i][1])]))) {
     check(ascii.has(ch.charCodeAt(0)) && font[adv+ascii.get(ch.charCodeAt(0))] > 0, 'Missing proportional glyph: ' + ch);
   }
   return 'static const Row rows[] = {\n' + data + '\n};\n' +
     'static const unsigned char advance[] = {' + chars.map(i => i === undefined ? 0 : font[adv+i]).join(',') + '};\n' +
     'static const unsigned char font[][100] = {' + chars.map(i => '{' + (i === undefined ? '0' : [...font.subarray(bitmap+i*100,bitmap+(i+1)*100)]) + '}').join(',\n') + '};\n' +
-    'static const Segment icons[][8] = {' + iconPaths.paths.map(lines => '{' + lines.map(line => '{' + line.join(',') + '}').join(',') + ',{-1,0,0,0}}').join(',') + '};\n';
+    'static const Segment icons[][' + (1 + Math.max(...iconPaths.paths.map(lines => lines.length))) + '] = {' +
+      iconPaths.paths.map(lines => '{' + lines.map(line => '{' + line.join(',') + '}').join(',') + ',{-1,0,0,0}}').join(',') + '};\n';
 }
