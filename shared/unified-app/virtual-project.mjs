@@ -185,7 +185,8 @@ export function readProjectFile(files, path, start = 1, end) {
   const totalLines = (content.length + 1) / 2;
   end ??= Math.min(totalLines, start + 199);
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start ||
-    end > totalLines || end - start >= 200) throw new Error('Invalid file line range (max 200 lines)');
+    start > totalLines || end - start >= 200) throw new Error('Invalid file line range (max 200 lines)');
+  end = Math.min(end, totalLines);
   const text = content.slice(2 * (start - 1), 2 * end - 1).join('');
   if (bytes(text) > 16384) throw new Error('File read exceeds 16 KiB; request fewer lines');
   return {path, start, end, total_lines: totalLines, text};
