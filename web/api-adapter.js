@@ -64,6 +64,10 @@ export function createApiAdapter({fetcher = fetch, timeoutMs = 15000, maxBytes =
         void response.body?.cancel().catch(() => {});
         response = await fetcher(parsed.href, init);
       }
+      if (adapter && response.status >= 400 && response.status < 500) {
+        cache.get(adapter.id)?.delete(cacheKey);
+        cached = undefined;
+      }
       const text = await readText(response, adapter ? Math.min(adapter.maxBytes, maxBytes) : maxBytes);
       if (text === null) return {status: -1, body: '', error: 'too-large'};
       if (adapter && response.ok && !adapterResponseMatches(adapter, text)) return {status: 0, body: '', error: 'response-shape'};

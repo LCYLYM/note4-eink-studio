@@ -201,6 +201,22 @@ try {
     assert.equal(adapterResponseMatches(adapter, '{}'), false);
   }
   console.log('ok review: public gallery endpoints are registered and stock preview and WASM accept all three requests');
+  let now = 0, status = 200;
+  const fetchRemoved = createApiAdapter({now: () => now, fetcher: async () => {
+    if (!status) throw Error('Offline');
+    return Response.json(stockBody(symbols[0]), {status});
+  }});
+  const removedRequest = () => fetchRemoved({url: stockUrl(symbols[0]), method: 'GET', headers: {}, registered: true});
+  assert.equal((await removedRequest()).status, 200);
+  assert.equal((await removedRequest()).status, 200);
+  now += 60000;
+  status = 404;
+  assert.equal((await removedRequest()).status, 404);
+  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'rate-limit'});
+  now += 60000;
+  status = 0;
+  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'network'});
+  console.log('ok review: rejected adapter resources are not served from cache on rate-limited or offline retries');
   const auth = {id: 'dev-user', works: null};
   const relayHint = '// RELAY_JSON: {"boxes":3,"label":"仓库"}';
   const relayFiles = {...files, 'state.js': '// padding\n'.repeat(9) + files['state.js'],
