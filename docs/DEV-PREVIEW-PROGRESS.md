@@ -104,6 +104,10 @@
 - 上传空闲 60 秒、ASR 最多 20 秒；完成、取消或过期清理内存 PCM。相同录音及请求 ID 重传返回同一 ACK；终态 ACK 在进程内保留 60 秒，不持久化录音或文字。SQLite 只记 ASR 尝试的设备 ID、录音 ID 和 120 秒过期时间，避免进程重启后同录音再次提交；进程重启不会恢复尚未完成的 PCM 或文字。客户端不得复用录音 ID。
 - [私密链接和 QR 导入](../server/src/note-next-share.ts)：同源 `POST /api/note-next/shares/create` 接收 `{kind:"declarative",definition,ttlSeconds}`，须持有者认证。返回 `link` 与完全相同的 `qrPayload`；客户端把此文本编码成二维码，粘贴或扫码均调用同一个 `POST /api/note-next/shares/import`（`{link}`）。`POST /api/note-next/shares/revoke` 只允许持有者。随机凭证放 URL 片段，不进入 HTTP URL，SQLite 只存凭证哈希。只接收配置来源且通过 M2 验证的最多 16 KiB 声明；能力限显示、按键、触控、应用本地 KV 和时钟，拒绝联网、麦克风、私有文件及原生载荷。不生成公开目录；本阶段不提供二维码图像或浏览器导入页面。
 
+**V3.0 扩展**：创建另返回可直接打开的 `studioLink` 与 `N4-XXXX-XXXX-XXXX-XXXX` 分享码。旧 `link` 和 `qrPayload` 继续可用。新链接和 `{code}` 由同一个导入端点解析，沿用同一条记录的有效期和撤销；分享码也只存哈希。创作台优先接受粘贴；已授权的剪贴板才会在打开/切回页面时提示，不弹授权请求。扫码、图片与粘贴图片是导入窗口的备选，二维码在浏览器本地处理。导入创建独立本地副本，不携带源作品的状态或历史，也不覆盖原作品。
+
+**SDK/API 边界**：[NOTE4 ABI3 清单](../web/note4-sdk.json) 同时为模拟器运行时检查、Finish Gate 使用的 WASM 以及 Agent 指南提供 API 签名。增加设备目标时应新增目标清单与运行时检查，不在 ABI3 中声明未经验证的新机 API。浏览器 [HTTP 适配器](../web/api-adapter.js) 沿用设备网络回调，统一超时、体积限制和错误分类；仅匿名 GET 遇到临时上游错误重试一次，不转发带自定义头的重定向，不新增凭证存储。设备端联网逻辑不变。
+
 ### 已实跑看到
 
 | 命令 | 预期 | 实测与证据 |

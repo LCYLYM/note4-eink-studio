@@ -1,8 +1,33 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
+import {createApiAdapter} from '../web/api-adapter.js';
 
 const source = await readFile(new URL('../web/studio.js', import.meta.url), 'utf8');
+const apiUrl = 'https://provider.example.test/data';
+const netRequest = {url: apiUrl, method: 'GET', headers: {}};
+let networkCalls = 0;
+const retrying = createApiAdapter({fetcher: async (url, init) => {
+  assert.equal(url, apiUrl);
+  assert.equal(init.credentials, 'same-origin');
+  return ++networkCalls === 1 ? new Response('busy', {status: 503}) : new Response('指数');
+}});
+assert.deepEqual(await retrying(netRequest), {status: 200, body: '指数', error: null});
+assert.equal(networkCalls, 2);
+const authenticated = createApiAdapter({fetcher: async (_url, init) => {
+  assert.equal(init.redirect, 'error');
+  assert.equal(init.headers['x-api-key'], 'fixture');
+  networkCalls++;
+  return new Response('busy', {status: 503});
+}});
+assert.deepEqual(await authenticated({...netRequest, headers: {'x-api-key': 'fixture'}}),
+  {status: 503, body: 'busy', error: 'http'});
+assert.equal(networkCalls, 3);
+const limited = createApiAdapter({maxBytes: 5, fetcher: async () => new Response('指数')});
+assert.deepEqual(await limited(netRequest), {status: -1, body: '', error: 'too-large'});
+assert.deepEqual(await limited({...netRequest, url: 'data:,unsafe'}), {status: 0, body: '', error: 'invalid-url'});
+console.log('PASS: browser API adapter preserves HTTP status, bounds bytes and retries only anonymous reads');
+
 const handlers = new Map(), elements = new Map(), requests = [], sent = [], reloads = [];
 const classList = {add() {}, remove() {}};
 const document = {
@@ -19,7 +44,7 @@ const studio = runInNewContext(source.slice(0, source.indexOf('\nboot().catch(')
   reload = async keepStore => { reloads.push(keepStore); };
   tell = text => { messages.push(text); };
   ({S, ACTS, appHtml, renderStream, renderInspectorBody, sourceDirty});
-`, {TextEncoder, document, window: {addEventListener() {}}, Note4USB: EventTarget, createSimHardwareVoice: () => ({}),
+`, {TextEncoder, document, window: {addEventListener() {}}, Note4USB: EventTarget, createSimHardwareVoice: () => ({}), createApiAdapter,
   requests, sent, reloads, messages: []});
 const {S, ACTS, appHtml, renderStream, renderInspectorBody, sourceDirty} = studio;
 const stream = {innerHTML: '', querySelector: () => null};

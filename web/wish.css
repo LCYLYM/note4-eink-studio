@@ -35,3 +35,15 @@ button[aria-pressed="true"]:hover,button.primary:hover{background:#384f42;color:
 .history{margin-top:18px;border-top:1px solid #c8d0c6}
 .history-row{padding:6px 0}
 .history-row span:first-child{margin-right:auto}
+.share-controls{justify-content:center}
+.share-controls select{width:auto;max-width:100%}
+.share-modal{width:min(100% - 32px,440px);border:1px solid #a9b2a8;border-radius:16px;padding:20px;color:inherit}
+.share-modal::backdrop{background:#18251f66}
+.share-modal h2{font-size:1.2rem;margin:0 64px 14px 0}
+.share-modal [role="status"]:empty{display:none}
+.share-modal input:not([hidden]),.share-modal code,.share-modal time,.share-modal details{display:block;margin-top:10px}
+.share-modal time{font-size:.85rem;color:#49564b}
+.share-modal input{min-width:0;flex:1}
+.share-modal img{display:block;width:min(180px,100%);margin-top:8px}
+.share-modal video:not([hidden]){display:block;width:100%;max-height:220px;margin-top:8px}
+.share-close{position:absolute;right:14px;top:12px}

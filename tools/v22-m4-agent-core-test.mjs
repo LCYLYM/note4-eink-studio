@@ -90,10 +90,11 @@ try {
     "export {runAgent} from './server/src/agent.ts';",
     "export {compactContext} from './server/src/context.ts';",
     "export {runCheckDirect} from './server/src/vm-check.ts';",
+    "export {taskSkills} from './server/src/skills.ts';",
     "export * from './server/src/project-agent.ts';",
   ].join('\n'), resolveDir: root}, outfile, bundle: true, platform: 'node', format: 'esm', target: 'node24',
   loader: {'.wasm': 'binary'}});
-  const {Platform, defaults, Spec, runAgent, compactContext, runCheckDirect, createPlan, advancePlan,
+  const {Platform, defaults, Spec, runAgent, compactContext, runCheckDirect, taskSkills, createPlan, advancePlan,
     trackProjectError, validateSuggestions, hashProjectFiles, pruneDeviceRevisions} = await import(pathToFileURL(outfile));
   const sample = defaults('js');
   assert.equal(Spec.parse({...sample, js: {...sample.js, source: legacy}}).js.source, legacy);
@@ -110,6 +111,13 @@ try {
   const storageHost = createStorage(':memory:');
   storage = storageHost;
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
+  const capabilities = await platform.fetch(new Request('http://localhost/api/capabilities')).then(response => response.json());
+  const sdkPrompt = taskSkills('js')[1].text;
+  assert.ok(sdkPrompt.includes(capabilities.sdk.template + ' ABI' + capabilities.sdk.abi));
+  for (const {namespace, signatures} of capabilities.sdk.apis) {
+    for (const signature of signatures) assert.ok(sdkPrompt.includes(namespace + '.' + signature));
+  }
+  console.log('ok SDK: capability discovery and Agent prompt use the VM SDK manifest');
   const auth = {id: 'dev-user', works: null};
   const relayHint = '// RELAY_JSON: {"boxes":3,"label":"仓库"}';
   const relayFiles = {...files, 'state.js': '// padding\n'.repeat(9) + files['state.js'],

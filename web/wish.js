@@ -1,22 +1,57 @@
 import {createLocalAgent, waterTracker} from './wish-agent.js';
+import {CLIPBOARD_IMPORT, shareReference, watchShareClipboard} from './share-reference.js';
+import {importDialog, shareDialog} from './wish-share.js';
 
 const root = document.querySelector('#wish');
 const storageKey = 'note-next-wish-official-v1';
-const agent = createLocalAgent({
-  seed: waterTracker,
-  offlineHistory: true,
-  now: Date.now,
-  store: {
-    read: () => JSON.parse(localStorage.getItem(storageKey)),
-    write: value => localStorage.setItem(storageKey, JSON.stringify(value))
-  }
-});
+const copiesKey = storageKey + ':copies';
+const appKey = digest => digest ? storageKey + ':' + digest : storageKey;
+const record = digest => JSON.parse(localStorage.getItem(appKey(digest)));
+let copies = [];
+try { copies = JSON.parse(localStorage.getItem(copiesKey)) ?? []; } catch {}
+let selected = '', offered = null;
+function appAgent(digest, seed) {
+  return createLocalAgent({seed, offlineHistory: true, now: Date.now, store: {
+    read: () => record(digest),
+    write: value => localStorage.setItem(appKey(digest), JSON.stringify(value))
+  }});
+}
+let agent = appAgent('', waterTracker);
+
+function openImport(initial, submit = false) {
+  importDialog(initial, ({definition, digest}) => {
+    if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('作品格式无效');
+    let next;
+    try { next = appAgent(digest, definition); } catch { throw Error('此版本的创作台不支持该作品'); }
+    try {
+      if (!record(digest)) localStorage.setItem(appKey(digest), JSON.stringify({app: definition, data: null, previous: null}));
+      const entries = [...copies.filter(copy => copy.digest !== digest), {name: definition.name, digest}];
+      localStorage.setItem(copiesKey, JSON.stringify(entries));
+      copies = entries;
+    } catch { throw Error('无法保存作品，请检查浏览器存储空间'); }
+    selected = digest;
+    agent = next;
+    offered = null;
+    pendingActions.clear();
+    manual = false;
+    send('WRITE');
+  }, submit);
+}
+
+function shareSaved() {
+  try {
+    const saved = record(selected);
+    if (saved) shareDialog(saved.app);
+  } catch {}
+}
 
 const paths = {
   say: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11v1a7 7 0 0 0 14 0v-1 M12 19v3 M9 22h6',
   write: 'M4 20l4-1L20 7a2.1 2.1 0 0 0-3-3L5 16z M15 6l3 3',
   up: 'M6 15l6-6 6 6',
-  down: 'M6 9l6 6 6-6'
+  down: 'M6 9l6 6 6-6',
+  import: 'M12 3v12m-4-4 4 4 4-4m-12 3v6h16v-6',
+  share: 'M12 15V3m-4 4 4-4 4 4M8 10H4v10h16V10h-4'
 };
 const messages = {
   read: '无法读取原作，请重试。', voice: '没能识别语音。', wish: '请输入 1 至 18 个字。',
@@ -288,6 +323,33 @@ function render(state) {
       button('写', () => { manual = false; send('WRITE'); }, {icon: 'write'}));
     panel.className = 'entries-panel';
     panel.append(entries);
+    const controls = actions(
+      button('导入作品', () => openImport(null), {icon: 'import', iconOnly: true, className: 'icon'}),
+      ...(offered ? [button('导入剪贴板作品', () => openImport(offered, true))] : [])
+    );
+    controls.className += ' share-controls';
+    try {
+      if (record(selected)) controls.append(button('分享作品', shareSaved, {icon: 'share', iconOnly: true, className: 'icon'}));
+    } catch {}
+    if (copies.length) {
+      const select = node('select');
+      select.setAttribute('aria-label', '本地作品');
+      for (const {name, digest} of [{name: '原来的作品', digest: ''}, ...copies]) {
+        const option = node('option', name);
+        option.value = digest;
+        select.append(option);
+      }
+      select.value = selected;
+      select.onchange = () => {
+        try {
+          agent = appAgent(select.value, select.value ? record(select.value).app : waterTracker);
+          selected = select.value;
+          render(agent.view());
+        } catch { select.value = selected; }
+      };
+      controls.append(select);
+    }
+    panel.append(controls);
   } else {
     const title = {voice: '说', draft: manual ? '编辑' : '写', preview: '试试看', saved: '已保存', restored: '已撤销'};
     panel.append(node('h1', title[state.phase]));
@@ -336,8 +398,37 @@ function render(state) {
   } else if (state.phase === 'preview') {
     renderPreview(panel, state);
   } else if (state.phase === 'saved' || state.phase === 'restored') {
-    panel.append(actions(...(state.phase === 'saved' ? [command('撤销保存', 'UNDO')] : []), command('完成', 'CLOSE')));
+    panel.append(actions(...(state.phase === 'saved' ? [command('撤销保存', 'UNDO')] : []),
+      button('分享作品', shareSaved, {icon: 'share', iconOnly: true, className: 'icon'}), command('完成', 'CLOSE')));
   }
 }
 
 render(agent.view());
+function openShareLink() {
+  if (location.hash === '#import') {
+    history.replaceState(null, '', location.pathname);
+    openImport(null);
+    return;
+  }
+  const fromStudio = location.hash.startsWith('#paste=');
+  const ref = shareReference(fromStudio ? new URLSearchParams(location.hash.slice(1)).get('paste') : location.href, location.origin);
+  if (!ref) return;
+  let confirmed = false;
+  if (fromStudio) {
+    try {
+      const elapsed = Date.now() - Number(sessionStorage.getItem(CLIPBOARD_IMPORT));
+      sessionStorage.removeItem(CLIPBOARD_IMPORT);
+      confirmed = elapsed >= 0 && elapsed < 10000;
+    } catch {}
+  }
+  history.replaceState(null, '', location.pathname);
+  openImport(ref, confirmed);
+}
+if (typeof window !== 'undefined') {
+  openShareLink();
+  window.addEventListener('hashchange', openShareLink);
+  watchShareClipboard(ref => {
+    offered = ref;
+    if (agent.view().phase === 'blank' && !document.querySelector('dialog[open]')) render(agent.view());
+  });
+}

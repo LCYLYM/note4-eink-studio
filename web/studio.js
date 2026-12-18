@@ -2,6 +2,8 @@
 import {Note4Vm} from './vm.js?v=27';
 import {Note4USB} from './usb.js?v=23';
 import {showFlasher, flashApp, pickPort} from './flasher.js?v=23';
+import {CLIPBOARD_IMPORT, watchShareClipboard} from './share-reference.js';
+import {createApiAdapter} from './api-adapter.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 
 const $ = s => document.querySelector(s);
@@ -379,6 +381,7 @@ function afterRun(code, where) {
   renderLive();
 }
 
+let previewRequest;
 async function pump(q) {
   // In browser preview, throttle background on_tick() auto-GETs to at most once per 5 min so open tabs never burn quota.
   if (inAutoTick && q.method === 'GET') {
@@ -387,23 +390,13 @@ async function pump(q) {
     previewAutoNetAt.set(q.url, Date.now());
   }
   const started = performance.now();
-  let st = 0, body = '', note = '';
-  try {
-    const r = await fetch(q.url, {
-      method: q.method,
-      body: q.body || undefined,
-      headers: Object.fromEntries(q.headers.split('\n').filter(Boolean).map(l => {
-        const i = l.indexOf(':');
-        return [l.slice(0, i).trim(), l.slice(i + 1).trim()];
-      })),
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined,
-    });
-    st = r.status;
-    body = await r.text();
-    if (new Blob([body]).size > 131072) { st = -1; body = ''; note = '响应超过 128KB 上限'; }
-  } catch (e) {
-    note = e?.name === 'TimeoutError' ? '接口 15 秒内未响应' : '浏览器跨域拦截或网络不通（真机联网不受跨域影响）';
-  }
+  const headers = Object.fromEntries(q.headers.split('\n').filter(line => line.includes(':')).map(line => {
+    const index = line.indexOf(':');
+    return [line.slice(0, index).trim(), line.slice(index + 1).trim()];
+  }));
+  const {status: st, body, error} = await (previewRequest ??= createApiAdapter())({...q, headers});
+  const note = ({'too-large': '响应超过 128KB 上限', 'timeout': '接口 15 秒内未响应',
+    'invalid-url': '接口地址无效', 'network': '浏览器跨域拦截或网络不通（真机联网不受跨域影响）'})[error] ?? '';
   const ms = Math.round(performance.now() - started);
   if (S.view === 'app') {
     S.netLogs.unshift({at: Date.now(), key: q.key, method: q.method, url: q.url, status: st, bytes: bytes(body), ms, note});
@@ -1172,6 +1165,7 @@ function topbarHtml() {
     <button type="button" class="brand-btn" data-act="home"><span class="brand-mark">N4</span><span>NOTE4 创作台</span></button>
     <div class="top-end">
       ${S.view === 'app' ? `<button type="button" class="link under" data-act="home">返回首页</button>` : ''}
+      ${S.view === 'home' ? '<a class="link" href="./wish.html#import">导入作品</a>' : ''}
       <button type="button" class="link" data-act="promoVideo">实机短片</button>
       <button type="button" class="link" data-act="demo">1 分钟演示</button>
       ${voiceBtn}
@@ -2849,4 +2843,19 @@ async function boot() {
 boot().catch(e => {
   if (e.status === 401) return loginPage();
   $('#root').innerHTML = `<main class="shell"><div class="notice-bar warn"><span class="small">暂时无法打开创作台：${esc(e.message)}，请检查本地服务是否已启动。</span></div></main>`;
+});
+
+let clipboardImport;
+watchShareClipboard(ref => {
+  clipboardImport?.remove();
+  if (!ref) return;
+  clipboardImport = document.createElement('a');
+  clipboardImport.className = 'studio-clipboard-import btn solid';
+  clipboardImport.href = './wish.html#paste=' + encodeURIComponent(ref.link ?? ref.code);
+  clipboardImport.textContent = '导入剪贴板作品';
+  clipboardImport.addEventListener('click', event => {
+    if (!event.isTrusted || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    try { sessionStorage.setItem(CLIPBOARD_IMPORT, String(Date.now())); } catch {}
+  });
+  document.body.append(clipboardImport);
 });

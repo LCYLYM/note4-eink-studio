@@ -29,17 +29,29 @@ function declaration(text: string): unknown {
 
 function tokenFromLink(link: unknown, origin: string) {
   if (typeof link !== 'string' || link.length > 512) return null;
-  const prefix = origin + PREFIX + '/import#';
-  if (!link.startsWith(prefix)) return null;
+  const prefix = [PREFIX + '/import#', '/wish.html#share=', '/wish#share='].map(path => origin + path)
+    .find(value => link.startsWith(value));
+  if (!prefix) return null;
   const token = link.slice(prefix.length);
   return /^[a-f0-9]{64}$/.test(token) ? token : null;
+}
+
+const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+function shortCode() {
+  const chars = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => CODE_ALPHABET[byte & 31]).join('');
+  return 'N4-' + chars.match(/.{4}/g)!.join('-');
 }
 
 type Share = {owner: string; source: string; definition: string; digest: string; expires: number; revoked: number};
 
 export class PrivateShares {
   constructor(private storage: DurableObjectStorage, private now = Date.now) {
-    this.storage.sql.exec('CREATE TABLE IF NOT EXISTS next_private_share (id TEXT PRIMARY KEY, owner TEXT NOT NULL, source TEXT NOT NULL, definition TEXT NOT NULL, digest TEXT NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL)');
+    const {sql} = storage;
+    sql.exec('CREATE TABLE IF NOT EXISTS next_private_share (id TEXT PRIMARY KEY, owner TEXT NOT NULL, source TEXT NOT NULL, definition TEXT NOT NULL, digest TEXT NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL, code_hash TEXT)');
+    if (!sql.exec<{name: string}>('PRAGMA table_info(next_private_share)').toArray().some(col => col.name === 'code_hash')) {
+      sql.exec('ALTER TABLE next_private_share ADD COLUMN code_hash TEXT');
+    }
+    sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS next_private_share_code ON next_private_share(code_hash)');
   }
 
   async handle(request: Request, origin: string, action: 'create' | 'import' | 'revoke', owner?: string) {
@@ -73,25 +85,31 @@ export class PrivateShares {
         return nextResponse({error: 'Declaration denied'}, 400);
       }
       const token = hex(crypto.getRandomValues(new Uint8Array(32)));
-      const [id, digest] = await Promise.all([sha(token), sha(definition)]);
+      const code = shortCode();
+      const [id, digest, codeHash] = await Promise.all([sha(token), sha(definition), sha(code)]);
       const now = this.now(), expires = now + ttl * 1000;
       const created = this.storage.transactionSync(() => {
         sql.exec('DELETE FROM next_private_share WHERE expires<=?', now);
         const count = sql.exec<{n: number}>('SELECT count(*) AS n FROM next_private_share').one().n;
         const owned = sql.exec<{n: number}>('SELECT count(*) AS n FROM next_private_share WHERE owner=?', owner!).one().n;
         if (count >= 512 || owned >= 32) return false;
-        sql.exec('INSERT INTO next_private_share VALUES (?,?,?,?,?,?,0)', id, owner!, origin, definition, digest, expires);
-        return true;
+        return sql.exec('INSERT OR IGNORE INTO next_private_share (id,owner,source,definition,digest,expires,revoked,code_hash) VALUES (?,?,?,?,?,?,0,?) RETURNING id',
+          id, owner!, origin, definition, digest, expires, codeHash).toArray().length === 1;
       });
       if (!created) return nextResponse({error: 'Private share capacity reached'}, 429);
       const link = origin + PREFIX + '/import#' + token;
-      return nextResponse({link, qrPayload: link, expiresAt: expires, digest}, 201);
+      return nextResponse({link, studioLink: origin + '/wish.html#share=' + token, qrPayload: link, code, expiresAt: expires, digest}, 201);
     }
 
-    const token = Object.keys(input).length === 1 ? tokenFromLink(input.link, origin) : null;
-    if (!token) return nextResponse({error: 'Invalid or untrusted share link'}, 400);
-    const id = await sha(token);
-    const lookup = () => sql.exec<Share>('SELECT owner,source,definition,digest,expires,revoked FROM next_private_share WHERE id=?', id).toArray()[0];
+    const single = Object.keys(input).length === 1;
+    const token = single ? tokenFromLink(input.link, origin) : null;
+    const candidate = single && action === 'import' && typeof input.code === 'string' ? input.code.trim().toUpperCase() : '';
+    const code = /^N4(?:-[0-9A-HJKMNP-TV-Z]{4}){4}$/.test(candidate) ? candidate : null;
+    if (!token && !code) return nextResponse({error: 'Invalid or untrusted share reference'}, 400);
+    const id = await sha(token ?? code!);
+    const lookup = () => sql.exec<Share>(
+      token ? 'SELECT owner,source,definition,digest,expires,revoked FROM next_private_share WHERE id=?'
+        : 'SELECT owner,source,definition,digest,expires,revoked FROM next_private_share WHERE code_hash=?', id).toArray()[0];
     const share = lookup();
     if (!share || share.source !== origin || action === 'revoke' && share.owner !== owner) return nextResponse({error: 'Share not found'}, 404);
     if (action === 'revoke') {

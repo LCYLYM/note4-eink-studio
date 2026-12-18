@@ -25,6 +25,7 @@ try {
   });
   const {Platform, NoteNext, DeepSeekAsrProvider, OfflineAsrProvider, requestOverhead} = await import(pathToFileURL(outfile));
   storage = createStorage(':memory:');
+  storage.db.exec('CREATE TABLE next_private_share (id TEXT PRIMARY KEY, owner TEXT NOT NULL, source TEXT NOT NULL, definition TEXT NOT NULL, digest TEXT NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL)');
   let time = 1_000_000;
   const origin = 'https://studio.example.test';
   const base = origin + '/api/note-next/';
@@ -170,9 +171,20 @@ try {
   const valid = await check(create(), 201);
   assert.equal(valid.link, valid.qrPayload);
   const imported = await check(resolve(valid.link), 200);
+  const resolveCode = code => share('import', {code});
   assert.deepEqual(imported.definition, definition);
   assert.equal(imported.digest, valid.digest);
   assert.deepEqual(await check(resolve(valid.qrPayload), 200), imported);
+  assert.deepEqual(await check(resolve(valid.studioLink), 200), imported);
+  assert.deepEqual(await check(resolve(valid.studioLink.replace('/wish.html', '/wish')), 200), imported);
+  assert.match(valid.code, /^N4(?:-[0-9A-HJKMNP-TV-Z]{4}){4}$/);
+  assert.deepEqual(await check(resolveCode(valid.code.toLowerCase()), 200), imported);
+  assert.equal(storage.db.prepare('SELECT code_hash FROM next_private_share').get().code_hash,
+    createHash('sha256').update(valid.code).digest('hex'));
+  await check(resolveCode('N4-0000-0000-0000-0000'), 404);
+  await check(resolveCode('1234'), 400);
+  await check(share('import', {code: valid.code, link: valid.link}), 400);
+  await check(share('revoke', {code: valid.code}, owner), 400);
   assert.equal(storage.db.prepare('SELECT id FROM next_private_share').get().id,
     createHash('sha256').update(new URL(valid.link).hash.slice(1)).digest('hex'));
   await check(resolve(valid.link.replace(origin, 'https://untrusted.example.test')), 400);
@@ -182,10 +194,12 @@ try {
   await check(resolve(null), 400);
   time += 2000;
   await check(resolve(valid.link), 410);
+  await check(resolveCode(valid.code), 410);
   const revoked = await check(create(), 201);
   await check(share('revoke', {link: revoked.link}), 401);
   await check(share('revoke', {link: revoked.link}, owner), 200);
   await check(resolve(revoked.qrPayload), 410);
+  await check(resolveCode(revoked.code), 410);
   console.log('ok shares: same link/QR payload, origin pinning, expiry, revocation and hashed tokens');
 
   const badComponent = {...definition, components: [{type: 'script'}, ...definition.components.slice(1)]};

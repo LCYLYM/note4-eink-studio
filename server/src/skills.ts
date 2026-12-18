@@ -1,5 +1,6 @@
 /** Versioned task guidance consumed by the real model loop; kept 100% static per kind for KV prefix caching. */
 import {JS_DESIGN} from './js-templates';
+import sdk from '../../web/note4-sdk.json';
 
 export const SKILLS = {
   common: {
@@ -36,9 +37,10 @@ export const SKILLS = {
 
 const JS_SKILL = {
   text:
-    'js@1.0.0 ABI3：设备上的单页应用，源码放在 js.source，最大 64KB，语法是严格 ES5（不能用 let、const、箭头函数、class、模板字符串、解构；标识符与未加引号的对象属性名只能用 ASCII 英文数字如 {topic:x}，中文键名必须加单引号如 {\'主题\':x}）。' +
-    '入口：function on_start() 画首屏；function on_key(k) 收到 up、ok、down。js.wave=true 时还会收到 wave，挥手只能作快捷操作，每个功能必须能用三键完成。' +
-    '绘制：屏幕 400×300，灰度 0 黑到 15 白。所有内容必须完整落在 x 0 到 399、y 0 到 299 内，检查发现越界会判失败。' +
+    `${sdk.template} ABI${sdk.abi}：设备上的单页应用，源码放在 js.source，最大 64KB，语法是严格 ${sdk.language}（不能用 let、const、箭头函数、class、模板字符串、解构；标识符与未加引号的对象属性名只能用 ASCII 英文数字如 {topic:x}，中文键名必须加单引号如 {'主题':x}）。` +
+    `入口：function on_start() 画首屏；function on_key(k) 收到 ${sdk.keys.slice(0, 3).join('、')}。js.wave=true 时还会收到 ${sdk.keys[3]}，挥手只能作快捷操作，每个功能必须能用三键完成。` +
+    `绘制：屏幕 ${sdk.screen.width}×${sdk.screen.height}，灰度 0 黑到 ${sdk.screen.grays - 1} 白。检查发现越界会判失败。` +
+    `设备 API：${sdk.apis.flatMap(({namespace, signatures}) => signatures.map(signature => namespace + '.' + signature)).join('；')}。` +
     '写代码前先算布局：默认 pixel 点阵字高 16×scale（英文宽 9×scale、中文宽 16×scale）；AA 抗锯齿字体自带原生高度（sans 20px、serif 24px、display 36px、display_lg 48px），调用 ui.text 时必须固定传 scale=1（绝不可传 scale=2/3 否则放大成 72–144px 巨字直接重叠穿框！）。文字居中按 ui.measure(str,1) 实测宽度算 x，不能重叠；' +
     'ui.clear(gray)；ui.rect(x,y,w,h,gray)；ui.text(x,y,string,scale=1,gray=0,maxWidth) 自动换行并返回下一行 y；画完必须调用 ui.present()，封面图用 ui.present(\'clear\') 走 8 秒 16 灰刷新。' +
     '高级字体与现代视觉原语（固件 1.8+ & 模拟器内置）：ui.font(name) 可切换字体（注意：①它是持久状态，切到 display_lg/display/serif 画完大数字或标题后必须立刻切回 ui.font(\'sans\') 再画正文；②所有 AA 字体一律传 scale=1，想放大字号只换字体名 sans→serif→display→display_lg）：pixel（16px 点阵）、sans（20px 抗锯齿黑体，正文与卡片首选）、serif（24px 16级抗锯齿粗宋体，标题/金句首选）、display（36px 等宽抗锯齿数字/英文，仅限数字英文）、display_lg（48px 大时钟等宽数字，仅限数字英文）；用 ui.measure(str,1) 按当前字体精确测宽居中；ui.mode() 返回当前刷新模式；' +

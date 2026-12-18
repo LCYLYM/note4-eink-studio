@@ -1,8 +1,15 @@
 // Thin loader for wasm/note4_vm.wasm; runs in the browser and on the server.
 // Keeps WASM imports to the handful of WASI calls the C runtime needs.
+import sdk from './note4-sdk.json' with {type: 'json'};
+
 const enc = new TextEncoder(), dec = new TextDecoder();
-export const KEYS = ['up', 'ok', 'down', 'wave'];
-const MODE_MAP = {fast: 0, gray: 1, tuned: 2, flash: 3, clear: 4};
+export const KEYS = sdk.keys;
+const MODE_MAP = sdk.modes;
+const SDK_PROBE = 'function on_start(){' + sdk.apis.flatMap(({namespace, signatures}) =>
+  signatures.map(signature => {
+    const method = namespace + '.' + signature.slice(0, signature.indexOf('('));
+    return 'if(typeof ' + method + ' !== "function") throw Error("missing ' + method + '");';
+  })).join('') + '}';
 
 export class Note4Vm {
   static async create(wasmBytes, fontBytes, tickLimit, aaFontBytes) {
@@ -23,6 +30,7 @@ export class Note4Vm {
       vm.m.vm_set_aa_font(ap);
     }
     if (tickLimit) vm.m.vm_set_tick_limit(tickLimit);
+    if (vm.start(SDK_PROBE) !== 0) throw Error('NOTE4 SDK ABI' + sdk.abi + ' mismatch: ' + vm.log());
     return vm;
   }
   cstr(s) { const b = enc.encode(s), p = this.m.vm_alloc(b.length + 1), u = new Uint8Array(this.m.memory.buffer, p, b.length + 1); u.set(b); u[b.length] = 0; return [p, b.length]; }
