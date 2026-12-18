@@ -1,5 +1,6 @@
 import {parse} from '../../server/node_modules/acorn/dist/acorn.mjs';
 import {GAME_RUNTIME_SOURCE} from './game-runtime.mjs';
+import {appendPreflightHints} from './eink-preflight.mjs';
 
 const encoder = new TextEncoder();
 const bytes = text => encoder.encode(text).length;
@@ -152,7 +153,7 @@ export function bundleProject(js) {
         quote(line + (index + 1 < raw.length ? '\n' : '')) + (index + 1 < raw.length ? ' +' : ');')));
     } else {
       try { parse(text, {ecmaVersion: 5, locations: true}); }
-      catch (error) { throw new Error(path + ':' + (error.loc?.line ?? 1) + ': ' + error.message); }
+      catch (error) { throw new Error(appendPreflightHints(path + ':' + (error.loc?.line ?? 1) + ': ' + error.message, files)); }
       output.push(...raw);
     }
     spans.push({path, start, end: output.length});
@@ -162,7 +163,7 @@ export function bundleProject(js) {
   try { parse(bundled.source, {ecmaVersion: 5, locations: true}); }
   catch (error) {
     const location = resolveBundleLine(bundled, error.loc?.line);
-    throw new Error((location ? location.path + ':' + location.line : 'Bundle') + ': ' + error.message);
+    throw new Error(appendPreflightHints((location ? location.path + ':' + location.line : 'Bundle') + ': ' + error.message, files));
   }
   return bundled;
 }

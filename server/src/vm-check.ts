@@ -3,6 +3,7 @@ import {Note4Vm} from '../../web/vm.js';
 import {fontData} from './font';
 import {ensureVoiceComponentSource, buildFontPreamble} from './compiler';
 import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual-project.mjs';
+import {appendPreflightHints} from '../../shared/unified-app/eink-preflight.mjs';
 import {lockedRegressionCases, playtestSteps, type PlaytestStep} from './playtest';
 import {lintEinkContrast, measureEinkFrame, summarizeEink} from './playtest-eink';
 import {existsSync, readFileSync} from 'node:fs';
@@ -271,7 +272,17 @@ export function checkJs(spec: any, mockNet?: MockNetMap, options?: VmCheckOption
   pendingChecks++;
   const run = queue.then(async () => {
     const env = await getWorkerEnv();
-    return env ? runInWorker(env.Worker, env.workerPath, spec, mockNet, options) : runCheckDirect(spec, mockNet, options);
+    const files = spec.js?.files;
+    try {
+      const report = await (env ? runInWorker(env.Worker, env.workerPath, spec, mockNet, options) : runCheckDirect(spec, mockNet, options));
+      if (files && report?.ok === false && typeof report.error === 'string') {
+        report.error = appendPreflightHints(report.error, files);
+      }
+      return report;
+    } catch (error) {
+      if (files && error instanceof Error) error.message = appendPreflightHints(error.message, files);
+      throw error;
+    }
   });
   queue = run.catch(() => {});
   return run.finally(() => { pendingChecks = Math.max(0, pendingChecks - 1); });
