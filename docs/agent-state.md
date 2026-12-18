@@ -133,12 +133,14 @@ Do not infer build or device evidence from Agent checkpoint or recovery metadata
 
 Opted-in unified works may carry `semantic_state: {schema_version, digest}`
 from the shared inspector, not a copy of model data or private runtime state.
-Their one plan uses the same named acceptance case on both targets. The
-NOTE4 Finish Gate still runs, and a plan step is only verified when both
-reports agree on the semantic-state identity and Next execution evidence
-passes that case on the exact revision. Static/package checks do not satisfy
-that requirement. Verified unified plan steps add `verified_targets` (up
-to two exact target keys); the Next key includes its artifact `digest`.
+Their one plan uses the exact same named acceptance case on both targets,
+including namespaced replay IDs such as `daily-counter.undo`. The NOTE4
+Finish Gate still runs. NOTE4 can prove a case through a local Playtest or
+an exact-artifact execution replay. Next must prove it through execution,
+and both reports must agree on the semantic-state identity. A failed replay
+check blocks acceptance; static/package checks do not satisfy it. Verified
+unified plan steps add `verified_targets` (up to two exact target keys);
+each target verified through replay includes its artifact `digest`.
 If the artifact changes at the same revision, the old proof is historical,
 not verification of the replacement build. The Agent never edits generated target sources or opts
 an ES5 project into the unified model; make model changes through Studio.

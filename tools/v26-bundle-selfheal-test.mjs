@@ -60,6 +60,7 @@ try {
   const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkProjectContracts,
     prepareRenameRepair, inspectSdkMigration, sdkMigrationCandidate, checkJs} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
+  platform.inspectTargetState = undefined;
   const auth = {id: 'dev-user', works: null};
   async function request(path, method = 'GET', body) {
     const result = await platform.fetch(new Request('http://localhost/api' + path, {method,
@@ -1120,6 +1121,28 @@ try {
   ]);
   assert.equal(unifiedTask.agent_state.targets['next-zxa'].evidence.level, 'browser_wasm');
   assert.equal(observer.work(auth.id, unified.id).rev, unified.rev);
+  const replayCase = 'daily-counter.undo';
+  const inspectFixture = observer.inspectTargetState;
+  observer.inspectTargetState = async (...args) => {
+    const inspection = await inspectFixture(...args);
+    inspection.evidence.checks.push({id: replayCase, status: 'pass'});
+    return inspection;
+  };
+  const replayTask = {id: 'v40-replay-plan', owner: auth.id, ...unifiedRef, state: 'queued',
+    message: '核验统一工程回放', steps: []};
+  observer.put('task', replayTask);
+  const replayTurns = [
+    toolTurn('plan-replay', 'plan', {steps: [{id: 'undo', title: '核验撤销', verify_case: replayCase}]}),
+    toolTurn('start-replay', 'plan_step', {id: 'undo', action: 'start', base_rev: unified.rev}),
+    toolTurn('verify-replay', 'plan_step', {id: 'undo', action: 'verify', base_rev: unified.rev}),
+    textTurn('已核对回放，未验证真机。'),
+  ];
+  observer.router.complete = async () => ({data: {choices: [{message: replayTurns.shift()}]},
+    route: {known_tokens: 0, request_attempts: 1}});
+  await runAgent(observer, replayTask, auth);
+  assert.equal(replayTask.state, 'completed', replayTask.error);
+  assert.deepEqual(replayTask.agent_state.plan[0].verified_targets, ['note4-nd4a', 'next-zxa'].map(target =>
+    ({work_id: unified.id, rev: unified.rev, target, digest: 'a'.repeat(64)})));
   console.log('ok V4.0 Agent: exact target and artifact identity, no cross-target proof, shared acceptance waits for Next execution');
   console.log('ok Agent long session: 42 rounds across tasks, at least 20 compactions; fresh wiki and file attribution stay pinned');
   console.log('V2.6 PASS: virtual project bundles, Studio import/export and Agent self-healing.');

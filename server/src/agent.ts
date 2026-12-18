@@ -9,7 +9,7 @@ import {prepareChangeset} from './agent-changeset';
 import {previewProjectRepair} from './agent-repair';
 import {agentProjectSdk, previewAgentSdkMigration, validateAgentSdkWrite} from './agent-sdk';
 import {ProjectContractError} from './agent-symbols';
-import {appendAgentRecovery, type AgentState, type AgentTargetKey} from './agent-state';
+import {appendAgentRecovery, type AgentState, type AgentTargetEvidence, type AgentTargetKey} from './agent-state';
 import {agentTargetKey, inspectAgentTargets} from './agent-targets';
 import {newFollowUp} from './agent-follow-up';
 import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
@@ -25,7 +25,7 @@ const projectTools = [
   {name: 'preview_sdk_migration', description: 'Inspect migration of the exact saved JS revision to the current NOTE4 SDK. Returns local evidence and compatibility guidance; never saves or grants approval.',
     parameters: {type: 'object', properties: {work_id: {type: 'string'}, base_rev: {type: 'integer'}, to_abi: {type: 'integer'}},
       required: ['work_id', 'base_rev', 'to_abi']}},
-  {name: 'plan', description: 'Define at most six ordered steps. Set verify_case to a case ID in tests/playtest.json (the case can be added later). Only legacy single-file apps may use finish_gate instead. Maintain project.md with goals, invariants and verified milestones.',
+  {name: 'plan', description: 'Define at most six ordered steps. For a unified project, set verify_case to the exact named replay check shared by both targets. Otherwise use a case ID in tests/playtest.json (the case can be added later); only legacy single-file apps may use finish_gate instead. Maintain project.md with goals, invariants and verified milestones.',
     parameters: {type: 'object', properties: {steps: {type: 'array', maxItems: 6, items: {type: 'object',
       properties: {id: {type: 'string'}, title: {type: 'string'}, verify_case: {type: 'string'}, acceptance: {type: 'string', maxLength: 160}}, required: ['id', 'title', 'verify_case']}}}, required: ['steps']}},
   {name: 'apply_changeset', description: 'Apply coordinated virtual-file edits as one revision. Include related logic, UI, notes and regression changes together. All files are checked before saving; on rejection nothing changes.',
@@ -67,7 +67,8 @@ async function verifyPlanAtRevision(s: any, plan: VerifiedPlanStep[], work: any,
   const files = work.spec.js?.files;
   const suite = parsePlaytestSuite(files?.['tests/playtest.json']);
   const passed = new Set<string>(report.js?.regression_cases ?? []);
-  let verifiedTargets: PlanStep['verified_targets'];
+  let verifiedTargets: [AgentTargetKey, AgentTargetKey & {digest: string}] | undefined;
+  let note4Replay: AgentTargetEvidence | undefined;
   if (work.spec.unified_project && plan.some(step => step.status === 'done')) {
     const targets = await inspectAgentTargets(work, s.inspectTargetState);
     const note4 = targets?.['note4-nd4a']?.semantic_state;
@@ -83,6 +84,12 @@ async function verifyPlanAtRevision(s: any, plan: VerifiedPlanStep[], work: any,
       if (step.status === 'done' && !evidence.checks.some(check => check.id === step.verify_case && check.status === 'pass')) {
         throw Error('Next acceptance has no passing evidence for ' + step.verify_case);
       }
+    }
+    if (evidence.checks.some(check => check.status === 'fail')) throw Error('Next acceptance is blocked by a failed replay check.');
+    const note4Evidence = targets?.['note4-nd4a']?.evidence;
+    if (note4Evidence?.level === 'simulated' || note4Evidence?.level === 'native_device') {
+      if (note4Evidence.checks.some(check => check.status === 'fail')) throw Error('NOTE4 acceptance is blocked by a failed replay check.');
+      note4Replay = note4Evidence;
     }
     verifiedTargets = [
       agentTargetKey(work, 'note4-nd4a'),
@@ -108,7 +115,15 @@ async function verifyPlanAtRevision(s: any, plan: VerifiedPlanStep[], work: any,
     }
     if (!passed.has(step.verify_case)) {
       const test = suite.find(test => test.id === step.verify_case);
-      if (!test) throw Error('Unknown plan verify_case: ' + step.verify_case);
+      if (!test) {
+        if (verifiedTargets && note4Replay?.checks.some(check => check.id === step.verify_case && check.status === 'pass')) {
+          verified.push({...step, verified_rev: work.rev, verified_targets: [
+            {...verifiedTargets[0], digest: note4Replay.digest}, verifiedTargets[1],
+          ]});
+          continue;
+        }
+        throw Error('Unknown plan verify_case: ' + step.verify_case);
+      }
       live();
       const outcome = await runPlaytest(work.spec, test.steps);
       if (!outcome.ok) throw finishError('Playtest verify_case ' + test.id + ' failed at step ' + outcome.failed_step + ': ' + outcome.error,
@@ -661,7 +676,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 result = {ok: true, rev: updated.rev, changeset: manifest};
               } else if (call.function.name === 'plan') {
                 if (task.plan?.length) throw Error('This round already has a plan');
-                task.plan = createPlan(args.steps);
+                task.plan = createPlan(args.steps, !!work.spec.unified_project);
                 result = {ok: true, plan: task.plan};
               } else if (call.function.name === 'next_suggestions') {
                 task.next_suggestions = validateSuggestions(args.items);
@@ -678,7 +693,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
                   plan = await verifyPlanAtRevision(s, plan, current, report, live, rememberBudget);
                   live();
-                  const named = current.spec.js?.files ? 'Playtest verify_case passed: ' + step.verify_case + '; ' : '';
+                  const named = current.spec.unified_project ? 'Target verify_case passed: ' + step.verify_case + '; '
+                    : current.spec.js?.files ? 'Playtest verify_case passed: ' + step.verify_case + '; ' : '';
                   const green = await s.recordProjectGate(auth.id, current.id, current.rev, auth.works, 'green',
                     step.title, named + finishGateSummary(report), suggestions ?? (current.spec.js?.files ? fallbackSuggestions(current, report) : undefined));
                   task.last_green_rev = green.rev;

@@ -13,6 +13,8 @@ const revision = (value: unknown, max: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= max;
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const identifier = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(value);
+export const targetCheckId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(value) && value.length <= 40;
 const sameKey = (value: AgentTargetKey | undefined | null, key: AgentTargetKey) =>
   value?.work_id === key.work_id && value.rev === key.rev && value.target === key.target;
 
@@ -26,7 +28,7 @@ function targetEvidence(inspected: TargetInspection, key: AgentTargetKey): Agent
   const checks: AgentTargetEvidence['checks'] = [];
   const ids = new Set<string>();
   for (const check of evidence.checks) {
-    if (!identifier(check?.id) || ids.has(check.id) || !['pass', 'fail', 'not_checked'].includes(check.status)) return;
+    if (!targetCheckId(check?.id) || ids.has(check.id) || !['pass', 'fail', 'not_checked'].includes(check.status)) return;
     ids.add(check.id);
     checks.push({id: check.id, status: check.status, ...(identifier(check.code) ? {code: check.code} : {})});
   }
