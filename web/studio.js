@@ -8,7 +8,7 @@ import {lineageHtml} from './lineage.js?v=2';
 import {createApiAdapter} from './api-adapter.js';
 import {createDevicePublisher} from './device-publish.js?v=2';
 import {createStudioEcosystem} from './studio-ecosystem.js?v=2';
-import {createStudioTargets, unifiedStarterSpec} from './studio-targets.js?v=3';
+import {createStudioTargets, unifiedStarterSpec} from './studio-targets.js?v=4';
 import {createTargetPackageImporter} from './studio-target-import.js?v=1';
 import {createQualityExamples} from './studio-quality-examples.js?v=1';
 import {verifyPublishArtifact} from './device-transfer.js';
