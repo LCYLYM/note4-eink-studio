@@ -233,6 +233,14 @@ try {
   assert.notEqual(copy.id, initial.id);
   assert.deepEqual(copy.spec.unified_project.definition, waterV2);
   assert.equal((await inspectTargetState(platform.work('dev-user', copy.id), next)).evidence, null);
+  const restore = (targetRev, baseRev, status) => json(call(rootPath + '/restore', {rev: targetRev, base_rev: baseRev}), status);
+  await restore(rev, rev, 409);
+  assert.equal((await restore(initial.rev, updated.rev, 403)).code, 'FORBIDDEN');
+  const restored = await restore(rev, updated.rev, 200);
+  assert.equal(restored.rev, updated.rev + 1);
+  assert.deepEqual(restored.spec.unified_project.definition, waterV1);
+  assert.equal(restored.spec.js.source, unified.spec.js.source);
+  assert.equal(restored.spec.js.app_id, unified.spec.js.app_id);
   const standalone = await json(call('/works', {spec: defaults('js')}), 201);
   const buildForStandalone = await json(call('/works/' + standalone.id + '/build', {base_rev: standalone.rev}), 201);
   assert.equal((await json(call(legacyInstall, {build_id: buildForStandalone.build_id}), 201)).build_id, buildForStandalone.build_id);

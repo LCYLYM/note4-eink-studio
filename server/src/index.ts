@@ -327,7 +327,9 @@ export class Platform {
    if(!report.finish_gate_passed)fail('Cannot restore green revision: Finish Gate failed');
    verification='WASM Finish Gate + Playtest regressions passed: '+report.regression_cases.join(', ');
   }
-  const restored=this.save(uid,rev.spec,w.id,b.base_rev,auth.works);
+  const unifiedWrite=!!rev.spec.unified_project;
+  const restoredSpec=unifiedWrite?{...rev.spec,js:{...rev.spec.js,source:undefined}}:rev.spec;
+  const restored=this.save(uid,restoredSpec,w.id,b.base_rev,auth.works,undefined,undefined,undefined,unifiedWrite);
   if(b.rev==='last_green'){
    if(green)await this.recordProjectGate(uid,w.id,restored.rev,auth.works,'green','Restored green revision '+target,verification,green.next_suggestions);
    return json(this.work(uid,w.id,auth.works));
