@@ -23,12 +23,11 @@ const run = (program, args, options) => execFileSync(program, args, { encoding: 
 function profile(app) {
   validateApp(app);
   const { targetParam, utcOffsetMinutes, historyLimit } = app.stateSchema;
-  assert.deepEqual(Object.keys(app.params), ['dailyTarget']);
-  assert.equal(targetParam, 'dailyTarget');
+  assert.deepEqual(Object.keys(app.params), [targetParam]);
   const text = type => app.components.find(c => c.type === type);
   const labels = [text('header').text, text('metric').label, text('progress').label, text('text')?.text ?? ''];
   const items = text('actionList').items.map(({ action, label }) => ({ label, ...app.actions[action] }));
-  return { utcOffsetMinutes, historyLimit, param: app.params[targetParam], labels, items };
+  return { utcOffsetMinutes, historyLimit, targetParam, param: app.params[targetParam], labels, items };
 }
 function inkDefinition(app) {
   const { utcOffsetMinutes, historyLimit, param, labels, items } = profile(app);
@@ -51,9 +50,9 @@ function inkDefinition(app) {
   })]);
 }
 function nativeConstants(app) {
-  const { utcOffsetMinutes, historyLimit, param, labels, items } = profile(app);
+  const { utcOffsetMinutes, historyLimit, targetParam, param, labels, items } = profile(app);
   assert.deepEqual(items.map(({ op, delta }) => delta ?? op), ['increment', 'undo', 1, -1, 'save']);
-  assert.ok(items.filter(item => item.op === 'setParam').every(item => item.param === 'dailyTarget'));
+  assert.ok(items.filter(item => item.op === 'setParam').every(item => item.param === targetParam));
   const [header, metric, progress, hint] = labels.map(value => JSON.stringify(value));
   return [
     'enum { WATER_INITIAL = ' + param.default + ', WATER_TARGET_MIN = ' + param.min +
@@ -268,7 +267,7 @@ function compare() {
       index += steps.filter(key => key !== 'close').length;
       const { state, display } = expected[index - 1];
       console.log('ok %s %s: A/B/C = M2, %d / %d, focus %d, history %d',
-        String(i + 1).padStart(2, '0'), name, state.count, state.params.dailyTarget, display.focus, state.history.length);
+        String(i + 1).padStart(2, '0'), name, state.count, display.target, display.focus, state.history.length);
     });
     console.log('ok bounds: isolated app IDs, no network port, rejected corrupt state/asset, failed writes leave state unchanged, heap released');
     console.log('Limits: file I/O 2048 B; default/max heap %d/%d B; .zxa %d B (not measured)',

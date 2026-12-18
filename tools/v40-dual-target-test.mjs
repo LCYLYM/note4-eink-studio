@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {decode} from '../server/node_modules/fast-png/lib/index.js';
 import {createStorage} from '../server/scripts/storage.mjs';
+import {prepareSdkProject} from './m3-run-host.mjs';
 import waterV1 from '../shared/unified-app/water-tracker-v1.json' with {type: 'json'};
 import waterV2 from '../shared/unified-app/water-tracker-v2.json' with {type: 'json'};
 
@@ -233,6 +234,18 @@ try {
   assert.notEqual(copy.id, initial.id);
   assert.deepEqual(copy.spec.unified_project.definition, waterV2);
   assert.equal((await inspectTargetState(platform.work('dev-user', copy.id), next)).evidence, null);
+  const renamedGoal = structuredClone(waterV2);
+  renamedGoal.params = {goal: renamedGoal.params.dailyTarget};
+  renamedGoal.stateSchema.targetParam = 'goal';
+  for (const action of Object.values(renamedGoal.actions)) if (action.op === 'setParam') action.param = 'goal';
+  const renamed = await json(call('/works/' + copy.id, {base_rev: copy.rev,
+    spec: {...copy.spec, unified_project: {...copy.spec.unified_project, definition: renamedGoal}}}, 'PATCH'));
+  for (const [variant, generated] of [['A', 'assets/water-tracker.ink'], ['B', 'src/water-bundle.inc'], ['C', 'src/water-native.inc']]) {
+    const before = join(temp, variant + '-canonical'), after = join(temp, variant + '-renamed');
+    prepareSdkProject(variant, waterV2, before);
+    prepareSdkProject(variant, renamed.spec.unified_project.definition, after);
+    assert.deepEqual(await readFile(join(after, generated)), await readFile(join(before, generated)));
+  }
   const restore = (targetRev, baseRev, status) => json(call(rootPath + '/restore', {rev: targetRev, base_rev: baseRev}), status);
   await restore(rev, rev, 409);
   assert.equal((await restore(initial.rev, updated.rev, 403)).code, 'FORBIDDEN');
