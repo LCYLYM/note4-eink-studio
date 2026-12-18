@@ -10,6 +10,8 @@ export function glyphAt(font, code) {
 }
 
 export function matchesCounterText(font, pixel, text, x, y, scale, foreground, background) {
+  const width = Array.from(text).reduce((total, char) => total + (char.codePointAt(0) < 128 ? 9 : 16), 0);
+  while (scale > 1 && x + width * scale > 448) scale--;
   let ink = 0;
   for (const char of text) {
     const code = char.codePointAt(0);

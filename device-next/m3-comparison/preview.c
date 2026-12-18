@@ -25,17 +25,26 @@ static void rect(const Band *band, unsigned x, unsigned y, unsigned w, unsigned 
     }
 }
 
+static uint32_t next_code(const uint8_t **s) {
+    uint32_t code = *(*s)++;
+    if (code >= 0x80) {
+        unsigned left = code < 0xe0 ? 1 : code < 0xf0 ? 2 : 3;
+        code &= 0x7f >> (left + 1);
+        while (left-- && **s) code = (code << 6) | (*(*s)++ & 63);
+    }
+    return code;
+}
+
 static void text(const Band *band, unsigned x, unsigned y, unsigned scale, unsigned gray, const char *str) {
+    const uint8_t *s = (const uint8_t *)str;
+    unsigned width = 0;
+    while (*s) width += next_code(&s) < 128 ? 9 : 16;
+    while (scale > 1 && x + width * scale > 448) scale--;
     if ((y + 16 * scale) * band->height / 800 <= band->y ||
         y * band->height / 800 >= band->y + band->rows) return;
-    const uint8_t *s = (const uint8_t *)str;
+    s = (const uint8_t *)str;
     while (*s) {
-        uint32_t code = *s++;
-        if (code >= 0x80) {
-            unsigned left = code < 0xe0 ? 1 : code < 0xf0 ? 2 : 3;
-            code &= 0x7f >> (left + 1);
-            while (left-- && *s) code = (code << 6) | (*s++ & 63);
-        }
+        uint32_t code = next_code(&s);
         unsigned advance = code < 128 ? 9 : 16;
         if (x + advance * scale > 448) break;
         for (unsigned i = 0; i < sizeof(water_glyphs) / sizeof(*water_glyphs); i++) {

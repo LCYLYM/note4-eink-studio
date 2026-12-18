@@ -262,6 +262,19 @@ function compare() {
     writeFileSync(invalidAsset, Buffer.from('INK1'));
     assert.deepEqual(native({ ...packages.A[0], asset: invalidAsset }, sharedDisk, event('start'), 'reject'), ['rejected']);
 
+    const titleAsset = join(scratch, 'title.ink');
+    const titleFrame = title => {
+      const app = structuredClone(v1);
+      app.components.find(block => block.type === 'header').text = title;
+      writeFileSync(titleAsset, inkDefinition(app));
+      return native({ ...packages.A[0], asset: titleAsset }, sharedDisk, event('start'))[0].pixels;
+    };
+    for (const length of [9, 18]) {
+      const prefix = '喝'.repeat(length - 1);
+      assert.notEqual(titleFrame(prefix + '水'), titleFrame(prefix + '录'), 'last title glyph at length ' + length);
+    }
+    console.log('ok Next title: frame includes the final glyph at 9 and 18 Chinese characters');
+
     let index = 0;
     scenario.forEach(({ name, steps }, i) => {
       index += steps.filter(key => key !== 'close').length;
