@@ -19,6 +19,14 @@ if (process.argv[2] === '--write-browser') {
   process.exit(0);
 }
 assert.equal(await readFile(bundlePath, 'utf8'), bundle);
+const web = new URL('../web/', import.meta.url);
+const studioEntry = (await readFile(new URL('index.html', web), 'utf8')).match(/src="(studio\.js\?v=\d+)"/)?.[1];
+assert.ok(studioEntry, 'Studio entry must be versioned');
+assert.notEqual(studioEntry, 'studio.js?v=65', 'the cached entry imports the parser without its version');
+const parserImport = (await readFile(new URL(studioEntry, web), 'utf8'))
+  .match(/import \{[^\n]*typedShareReference[^\n]*\} from '(\.\/share-reference\.js[^']*)'/)?.[1];
+assert.match(parserImport ?? '', /\?v=\d+$/, 'Studio must not request the cached unversioned parser');
+assert.equal((await import(new URL(parserImport, web))).typedShareReference instanceof Function, true);
 const {encodeQr, decodeQr} = await import(bundlePath);
 const origin = 'https://studio.example.test';
 const token = '1234'.repeat(16);

@@ -1,6 +1,6 @@
 import {createLocalAgent, waterTracker} from './wish-agent.js';
-import {CLIPBOARD_IMPORT, shareReference, watchShareClipboard} from './share-reference.js';
-import {importDialog, shareDialog, sharePreview} from './wish-share.js?v=2';
+import {CLIPBOARD_IMPORT, shareReference, watchShareClipboard} from './share-reference.js?v=2';
+import {importDialog, shareDialog, sharePreview} from './wish-share.js?v=3';
 import {lineageHtml} from './lineage.js?v=2';
 
 const root = document.querySelector('#wish');

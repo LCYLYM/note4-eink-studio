@@ -1,5 +1,5 @@
 import {lineageHtml} from './lineage.js?v=2';
-import {shareReference} from './share-reference.js';
+import {shareReference} from './share-reference.js?v=2';
 
 const el = (tag, text) => Object.assign(document.createElement(tag), text ? {textContent: text} : {});
 const click = (title, action) => {

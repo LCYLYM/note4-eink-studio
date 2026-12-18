@@ -2,7 +2,7 @@
 import {Note4Vm} from './vm.js?v=27';
 import {Note4USB} from './usb.js?v=24';
 import {showFlasher, flashApp, pickPort} from './flasher.js?v=23';
-import {CLIPBOARD_IMPORT, typedShareReference, watchShareClipboard} from './share-reference.js';
+import {CLIPBOARD_IMPORT, typedShareReference, watchShareClipboard} from './share-reference.js?v=2';
 import {adapterSdkStatus, sdkPreamble} from './sdk-compat.js';
 import {lineageHtml} from './lineage.js?v=2';
 import {createApiAdapter} from './api-adapter.js';
