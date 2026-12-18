@@ -31,7 +31,7 @@ export const playtestCaseId = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
 const suite = z.object({cases: z.array(z.object({
   id: playtestCaseId,
   title: z.string().trim().min(1).max(120).optional(),
-  regression: z.boolean(),
+  regression: z.boolean().default(false),
   steps: playtestSteps,
   expect: expected.optional(),
 }).strict()).max(8).default([])}).strict();

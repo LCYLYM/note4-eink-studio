@@ -33,7 +33,7 @@ const schema = z.object({
 
 export const APP_LAYOUT_TOOL = {
   name: 'layout_spec',
-  description: 'Plan JS before writing. Start with just a main board and required actions, e.g. screens:[{id:"main",components:[{kind:"board",region:"main",x:16,y:48,w:368,h:204,purpose:"Main content"}],actions:[{input:"ok",target:"main",primary:true}]}]. Link every screen both ways using up/down/ok; back/long_ok are preview extras. Only declare actions that immediately change the frame. Even coordinates: header y=16..48, main y=48..252, footer y=252..284; x=16..384. If touch is requested, tap x/y/w/h describes a ≥40×40 target.',
+  description: 'Plan one main board per screen, e.g. screens:[{id:"main",components:[{kind:"board",region:"main",x:16,y:48,w:368,h:204,purpose:"Main content"}],actions:[{input:"ok",target:"main",primary:true}]}]. Use up/down/ok for round trips. Declare only visible changes. Optional tap: x/y/w/h ≥40×40. Even grid: x=16..384; header/main/footer y=16/48/252/284.',
   parameters: {
     type: 'object', required: ['screens'], additionalProperties: false,
     properties: {

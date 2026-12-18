@@ -135,6 +135,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   };
 
   let truncatedRetries = 0;
+  let truncatedRev: number | undefined;
   let malformedRetries = 0;
   let lastNoProgress = '';
   let noProgressCount = 0;
@@ -254,20 +255,26 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       live();
       const remaining = Math.min(AGENT_LIMITS.total_tokens, task.token_budget ?? AGENT_LIMITS.total_tokens) - tokens;
       const budget = Math.min(threshold, remaining - 1);
-      const focused = malformedRetries + truncatedRetries >= 2;
+      const recoveringOutput = truncatedRev === work.rev;
+      const focused = recoveringOutput || malformedRetries >= 2;
       const planningStarter = !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
+      const splittingStarter = recoveringOutput && !planningStarter && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
       const focusTools = work.spec.js?.files ? ['read_file', 'apply_changeset', 'check_work']
          : ['get_work', 'check_work', work.spec.kind === 'js' ? 'edit_source' : 'patch_fields',
             ...(!task.layout_spec && work.spec.js?.source === STARTER_JS ? [APP_LAYOUT_TOOL.name] : [])];
       const offered = focused ? toolPayload.filter((tool: any) => focusTools.includes(tool.function.name)) : toolPayload;
-      const correctionHint = focused
-        ? 'Use one tool per response. Read a small slice or make short exact replacements; keep all dependent virtual-file edits in one changeset.'
-        : undefined;
+      const correctionHint = splittingStarter
+        ? 'The truncated write was discarded. Use one edit_source with one short replacement of the starter on_start function. Write complete ES5 functions, only the essential UI. On the next turn, replace the empty on_key and add handlers in separate short edits. Do not paste a full template or SDK. Verify only after the handlers are in place.'
+        : focused ? 'Use one tool per response. Make short exact replacements instead of rewriting files. Keep dependent virtual-file edits in one changeset.'
+          : undefined;
       const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
         requirements: canonical.requirements, originalRequest: task.original_request,
         hints: {...hints, reference_template: calls || planningStarter ? undefined : hints.reference_template},
         layoutSpec: task.layout_spec,
-        generationStage: planningStarter ? 'Only submit layout_spec now: one small board per screen and only the keys the user needs. Do not write code or add optional tap actions unless requested.' : undefined,
+        generationStage: planningStarter ? 'Only submit layout_spec: one main board per screen and required actions; no code or optional taps.'
+          : work.spec.js?.source === STARTER_JS && !work.spec.js?.files && output <= 4096
+            ? 'Write the smallest complete app first. Keep each source write under 80 short lines; split longer code into edit_source calls. Reuse drawing helpers; never copy the whole template or SDK.'
+            : undefined,
         plan: task.plan, services: serviceIds, budget, tools: offered, restart, correctionHint});
       if (restart) {
         task.started_from_project_checkpoint = true;
@@ -307,12 +314,13 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         data = res.data;
         route = res.route;
       } catch (e: any) {
-        if (e?.code === 'MODEL_TRUNCATED' && truncatedRetries < 2) {
-          truncatedRetries++;
+        if (e?.code === 'MODEL_TRUNCATED') {
           tokens += e.known_tokens ?? 0;
           cachedTokens += e.cached_tokens ?? 0;
           unknownUsage ||= e.usage_unknown ?? false;
           task.http_requests = (task.http_requests ?? 0) + (e.request_attempts ?? 0);
+          if (truncatedRetries++ >= 2) throw e;
+          truncatedRev = work.rev;
           recovery('model_retry', 'MODEL_TRUNCATED');
           messages.push({
             role: 'user',
@@ -320,7 +328,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
               source: 'output-truncated-guard',
               error: 'Previous response hit max_tokens and was truncated before finishing.',
               next_action: work.spec.js?.files ? 'Use apply_changeset with short exact replacements, including any dependent edits.'
-                : 'Use targeted small edits instead of rewriting the whole work in one turn.',
+                : 'Use edit_source for one small complete function at a time. Never resend the full source.',
             }),
           });
           task.steps.push({tool: 'output_truncated', result: {ok: false, error: '输出超长截断，正在改用增量修改重试'}, at: Date.now()});
