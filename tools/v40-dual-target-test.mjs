@@ -289,6 +289,16 @@ try {
   assert.deepEqual(restored.spec.unified_project.definition, waterV1);
   assert.equal(restored.spec.js.source, unified.spec.js.source);
   assert.equal(restored.spec.js.app_id, unified.spec.js.app_id);
+  const restoredGreen = await restore('last_green', restored.rev, 200);
+  assert.equal(restoredGreen.rev, restored.rev + 1);
+  assert.deepEqual(restoredGreen.spec.unified_project.definition, waterV2);
+  assert.equal(restoredGreen.last_green_rev, updated.rev);
+  assert.equal(platform.get('revision_gate', initial.id + ':' + restoredGreen.rev + ':green'), undefined);
+  for (const target of [legacy, next]) {
+    const inspection = await json(call(targetPath(target, '?rev=' + restoredGreen.rev)));
+    assert.equal(inspection.evidence, null);
+    assert.equal(inspection.deliverable, false);
+  }
   const standalone = await json(call('/works', {spec: defaults('js')}), 201);
   const buildForStandalone = await json(call('/works/' + standalone.id + '/build', {base_rev: standalone.rev}), 201);
   assert.equal((await json(call(legacyInstall, {build_id: buildForStandalone.build_id}), 201)).build_id, buildForStandalone.build_id);

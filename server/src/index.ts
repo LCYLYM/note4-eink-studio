@@ -319,7 +319,8 @@ export class Platform {
   const b=await body(),target=b.rev==='last_green'?w.last_green_rev:b.rev;
   const rev=this.get('revision',w.id+':'+target);
   if(!rev)fail('Revision missing',404);
-  const green=b.rev==='last_green'?this.get('revision_gate',rev.id+':green'):undefined;
+  const unifiedWrite=!!rev.spec.unified_project;
+  const green=b.rev==='last_green'&&!unifiedWrite?this.get('revision_gate',rev.id+':green'):undefined;
   let verification=green?.playtest_summary;
   if(green&&lockedRegressionCases(rev.spec.js?.files?.['tests/playtest.json'],undefined).length){
    if(w.rev!==b.base_rev)fail('Revision conflict (current_rev='+w.rev+')',409);
@@ -327,7 +328,6 @@ export class Platform {
    if(!report.finish_gate_passed)fail('Cannot restore green revision: Finish Gate failed');
    verification='WASM Finish Gate + Playtest regressions passed: '+report.regression_cases.join(', ');
   }
-  const unifiedWrite=!!rev.spec.unified_project;
   const restoredSpec=unifiedWrite?{...rev.spec,js:{...rev.spec.js,source:undefined}}:rev.spec;
   const restored=this.save(uid,restoredSpec,w.id,b.base_rev,auth.works,undefined,undefined,undefined,unifiedWrite);
   if(b.rev==='last_green'){
