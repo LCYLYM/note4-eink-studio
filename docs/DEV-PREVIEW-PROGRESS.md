@@ -222,3 +222,23 @@
 - 虚拟文件 `tests/playtest.json` 格式：`{"cases":[{"id":"score","regression":true,"steps":[{"type":"key","key":"ok","expect":{"state":{"score":1}}}]}]}`。最多 8 个用例／总 64 步／16 KiB，每个用例 1–32 步。只自动重跑 `regression:true`；已经进绿灯版本的回归用例可追加但不能原地重写、取消标记或删除。
 - `run_playtest` 可独立跑当前修订的临时步骤，不保存状态。每条剧本从空存储及固定日期重新启动。默认按键、触摸和 tick 应产生不同的非空画面；有意静默的步骤用 `expect.changed:false`。可用 `sketch:true` 为任意步骤保留 ASCII 帧。
 - 触摸回调为 `on_touch(kind,x,y,endX,endY)`，tap 起止坐标相同；每个 tick 先推进指定的毫秒数再调用一次 `on_tick()`。`net_mock` 提供后续步骤使用的网络状态，不发出请求；在线响应通过请求键提供，离线回调状态码为 0。可选的 `on_playtest_state()` 返回不超过 1024 字节的 JSON 字符串，应只读；`expect.state` 比较指定顶层标量字段。
+
+## V2.2-M6：ES5 游戏微运行时与三关推箱子
+
+### 已实跑看到
+
+- `node tools/v22-m6-sokoban-benchmark-test.mjs`：打包 `examples/sokoban-v22/`；独立搜索验证三关最少步数为 2、3、7。真实 NOTE4 WASM Worker 通过两份锁定剧本：三键独立通关，以及三键+触摸混合通关（含撤销、重开、结算、保存与继续）。逐步核对非空画面、耗时与越界；另用真实 WASM 像素比较验证局部重画范围，并把存档交给新应用实例验证冷启恢复。
+- `node tools/v22-m5-playtest-gate-test.mjs`、`npm run check`：回归 Playtest 门禁与 TypeScript。
+
+### 测出失败
+
+- 预期负例：墙格不可进入、不提交画面；无效脏矩形、时长和存档槽被拒绝；损坏存档恢复为空进度；试玩存档不会修改正式槽。
+
+### 未真跑过
+
+- 旧机三键及新机 tap/drag 在 WASM 中回放，未在硬件或浏览器视觉验收。支持脏矩形的宿主收到合并后的最小包围矩形；现有 NOTE4 宿主不暴露区域提交，保留 `ui.present()` 兼容回退，未验证屏幕驱动的实际局部刷新、耗时或残影。
+- 存档在 WASM 冷启测试中重新载入，未验证实机断电或 Flash 写入。不重新验证 ASR。
+
+### 外部卡住
+
+- 无软件侧阻塞。后续用实际设备验证触控映射、显示刷新与本地存档。

@@ -1,9 +1,10 @@
 import {parse} from '../../server/node_modules/acorn/dist/acorn.mjs';
+import {GAME_RUNTIME_SOURCE} from './game-runtime.mjs';
 
 const encoder = new TextEncoder();
 const bytes = text => encoder.encode(text).length;
 const dataNames = {'data.json': 'data', 'levels.json': 'levels'};
-const order = ['data.json', 'levels.json', 'data.js', 'state.js', 'logic.js', 'ui.js', 'render.js'];
+const order = ['data.json', 'levels.json', 'data.js', 'game-runtime.js', 'state.js', 'logic.js', 'ui.js', 'render.js'];
 const validPath = path => typeof path === 'string' && path.length <= 100 &&
   path.split('/').every(part => /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(part) && !['constructor', 'prototype'].includes(part));
 const quote = text => JSON.stringify(text).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -35,13 +36,22 @@ export function bundleProject(js) {
   }
   const {files} = js;
   const {files: tree} = projectTree(files);
-  const rank = path => order.includes(path) ? order.indexOf(path) : 4;
-  const paths = tree.map(file => file.path).filter(path => path.endsWith('.js') || Object.hasOwn(dataNames, path))
-    .sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
+  let runtime = false;
+  try { runtime = JSON.parse(files['manifest.json'] ?? '{}')?.runtime === 'game@1'; } catch {}
+  const paths = tree.map(file => file.path).filter(path => path.endsWith('.js') || Object.hasOwn(dataNames, path));
   if (!paths.some(path => path.endsWith('.js') && files[path].trim())) throw new Error('Virtual project needs executable JavaScript');
+  if (runtime) {
+    if (Object.hasOwn(files, 'game-runtime.js')) throw new Error('game-runtime.js is reserved by game@1');
+    paths.push('game-runtime.js');
+  }
+  const rank = path => {
+    const index = order.indexOf(path);
+    return index < 0 || (!runtime && path === 'game-runtime.js') ? order.indexOf('state.js') : index;
+  };
+  paths.sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
   const output = [], spans = [];
   for (const path of paths) {
-    const text = files[path];
+    const text = runtime && path === 'game-runtime.js' ? GAME_RUNTIME_SOURCE : files[path];
     const isData = Object.hasOwn(dataNames, path);
     const raw = isData ? text.split(/\r\n|[\r\n]/) : lines(text);
     output.push('// @virtual-file ' + path + ':1');
