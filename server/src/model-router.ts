@@ -14,6 +14,21 @@ export const AGENT_LIMITS = {
   total_tokens: 2097152,
 };
 
+function retryDelay(signal: AbortSignal, ms: number) {
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', abort, {once: true});
+  });
+}
+
 type Backend = {
   id: string;
   model: string;
@@ -607,6 +622,17 @@ export class ModelRouter {
                   body: JSON.stringify(body),
                   signal: control.signal,
                 });
+                if (!attempt && [429, 500, 502, 503, 504].includes(res.status) &&
+                    meter.request_attempts < MAX_ATTEMPTS_PER_CALL) {
+                  const header = res.headers.get('Retry-After');
+                  const retryAfter = header && !/^\d+$/.test(header)
+                    ? (Date.parse(header) - Date.now()) / 1000 : Number(header);
+                  if (retryAfter <= 2) {
+                    await res.body?.cancel().catch(() => {});
+                    await retryDelay(control.signal, Math.max(350, (retryAfter || 0) * 1000));
+                    continue;
+                  }
+                }
                 break;
               } catch (e: any) {
                 if (e.request_dispatched !== false) meter.usage_unknown = true;
@@ -614,6 +640,7 @@ export class ModelRouter {
                 if (attempt || control.signal.aborted || !['ECONNRESET', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'ETIMEDOUT'].includes(code)) {
                   throw e;
                 }
+                await retryDelay(control.signal, 350);
               }
             }
             return res;

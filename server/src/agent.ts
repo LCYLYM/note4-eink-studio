@@ -2,18 +2,26 @@ import {AGENT_LIMITS, StreamDelta, UserModelRuntime} from './model-router';
 import {buildStaticSystemPrompt} from './skills';
 import {JS_TEMPLATES, pickTemplate} from './js-templates';
 import {suggestPublicApiHint} from './public-apis';
-import {modelWork, toolReceipt, compactContext, sanitizeMessages, redactReply, textBytes, projectReceipts} from './context';
+import {toolReceipt, sanitizeMessages, redactReply, projectReceipts} from './context';
+import {boundToolResult, buildAgentRound, normalizeModelMessage} from './agent-round';
+import {prepareChangeset} from './agent-changeset';
+import {appendAgentRecovery, type AgentState} from './agent-state';
 import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
 import {parsePlaytestSuite} from './playtest';
 import {runPlaytest} from './vm-check';
 import {deriveSmartSuggestions, type EinkSuggestionBudget} from './playtest-eink';
 
-const enc = new TextEncoder();
-const estimate = (v: any) => Math.ceil(enc.encode(JSON.stringify(v)).length / 2) + 128;
 const projectTools = [
   {name: 'plan', description: 'Define at most six ordered steps. Set verify_case to a case ID in tests/playtest.json (the case can be added later). Only legacy single-file apps may use finish_gate instead. Maintain project.md with goals, invariants and verified milestones.',
     parameters: {type: 'object', properties: {steps: {type: 'array', maxItems: 6, items: {type: 'object',
-      properties: {id: {type: 'string'}, title: {type: 'string'}, verify_case: {type: 'string'}}, required: ['id', 'title', 'verify_case']}}}, required: ['steps']}},
+      properties: {id: {type: 'string'}, title: {type: 'string'}, verify_case: {type: 'string'}, acceptance: {type: 'string', maxLength: 160}}, required: ['id', 'title', 'verify_case']}}}, required: ['steps']}},
+  {name: 'apply_changeset', description: 'Apply coordinated virtual-file edits as one revision. Include related logic, UI, notes and regression changes together. All files are checked before saving; on rejection nothing changes.',
+    parameters: {type: 'object', properties: {work_id: {type: 'string'}, base_rev: {type: 'integer'},
+      changes: {type: 'array', minItems: 1, maxItems: 12, items: {type: 'object',
+        properties: {path: {type: 'string'}, action: {enum: ['add', 'edit', 'remove']}, old: {type: 'string'}, new: {type: 'string'}},
+        required: ['path', 'action']}}}, required: ['work_id', 'base_rev', 'changes']}},
+  {name: 'rollback_changeset', description: 'Restore files before this task’s latest applied changeset as a new revision. Cannot overwrite newer edits.',
+    parameters: {type: 'object', properties: {work_id: {type: 'string'}, base_rev: {type: 'integer'}}, required: ['work_id', 'base_rev']}},
   {name: 'plan_step', description: 'Start the next pending step, or verify the active step with the WASM gate and its named Playtest case at the current revision. Supply up to three short next_suggestions on the final step.',
     parameters: {type: 'object', properties: {id: {type: 'string'}, action: {enum: ['start', 'verify']}, base_rev: {type: 'integer'},
       next_suggestions: {type: 'array', maxItems: 3, items: {type: 'string', maxLength: 14}}}, required: ['id', 'action', 'base_rev']}},
@@ -69,7 +77,9 @@ function parseToolArgs(raw: unknown): Record<string, any> {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, any>;
   const text = String(raw ?? '').trim();
   if (!text) return {};
-  return JSON.parse(text);
+  const args = JSON.parse(text);
+  if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('Tool arguments must be a JSON object');
+  return args;
 }
 
 const isPureQuestion = (m: string) => {
@@ -93,6 +103,17 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let promptKind = initial.spec.kind;
   let staticSystem = buildStaticSystemPrompt(promptKind);
   let messages: any[] = sanitizeMessages(task.context?.messages ?? []);
+  let summary = task.context?.summary;
+  let restart = !!initial.spec.js?.files && !!task.parent_id && !task.is_resume && !task.started_from_project_checkpoint;
+  const agentState: AgentState = task.agent_state ??= {round: calls, recovery: []};
+  const recovery = (kind: AgentState['recovery'][number]['kind'], code?: string) => appendAgentRecovery(agentState, kind, calls, code);
+  const refreshWiki = async (work: any, round?: number) => {
+    const wiki = await s.getProjectWiki(work, round);
+    agentState.project_wiki = wiki;
+    agentState.wiki = wiki && {revision: wiki.revision, files: wiki.files.length,
+      has_notes: wiki.documents.some((doc: {path: string}) => doc.path === 'project.md')};
+    return wiki;
+  };
   const touched = new Set<string>(task.changed_service_ids ?? []);
   const canonical = {
     requirements: task.requirements ?? [{id: 'request', text: task.message}],
@@ -102,6 +123,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   };
 
   let truncatedRetries = 0;
+  let malformedRetries = 0;
+  let lastNoProgress = '';
+  let noProgressCount = 0;
   let pasteGuardCount = 0;
   let lastFailSig = '';
   let sameSigCount = 0;
@@ -144,6 +168,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
   const checkpoint = (state = 'running') => {
     live();
+    const revision = s.work(auth.id, task.work_id, auth.works).rev;
+    agentState.checkpoint = {revision, at: Date.now()};
+    agentState.round = calls;
+    agentState.plan = task.plan;
     Object.assign(task, {
       state,
       tokens,
@@ -152,10 +180,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       model_calls: calls,
       service_ids: serviceIds,
       changed_service_ids: [...touched],
-      context: {messages},
+      context: {messages: sanitizeMessages(messages), summary},
       checkpoint: {
         canonical,
-        work_rev: s.work(auth.id, task.work_id, auth.works).rev,
+        work_rev: revision,
         service_ids: serviceIds,
         at: Date.now(),
       },
@@ -172,37 +200,18 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     task.live_tool = '';
     task.live_bytes = 0;
     delete task.error;
+    if (task.is_resume) recovery('resumed');
 
-    if (initial.spec.js?.files && task.parent_id && !task.started_from_project_checkpoint) {
-      messages = compactContext(staticSystem, canonical, initial, serviceIds, task.steps, messages, task.plan);
-      task.started_from_project_checkpoint = true;
-    } else if (!messages.length) {
-      const pureQ = isPureQuestion(task.message);
-      const apiHint = !pureQ && initial.spec.kind === 'js' ? suggestPublicApiHint(task.message) : undefined;
-      messages = [
-        {role: 'system', content: staticSystem},
-        {
-          role: 'user',
-          content: JSON.stringify({
-            work_id: task.work_id,
-            request: task.message,
-            ...(pureQ ? {intent_hint: 'User appears to be asking about capabilities/usage rather than requesting code edits. Answer directly without calling tools.'} : {}),
-            ...(task.voice_component && !pureQ
-              ? {voice_component_enabled: '请围绕本应用独立设计专属界面（切勿套用待办列表样式），启用 js.voice={mode:"both",long_trigger:"double_click",tts:"stella",search:true} 并用内置无头组件 var V=voice({role,state,tools}) 定义本应用专属工具（保留上下/单击确认/挥手原交互）。'}
-              : {}),
-            current_work: modelWork(initial),
-            ...(!pureQ && initial.spec.kind === 'js' && !initial.spec.js?.files && String(initial.spec.js?.source ?? '').length < 1500
-              ? {reference_template: JS_TEMPLATES[pickTemplate(task.message)]}
-              : {}),
-            ...(apiHint ? {available_public_apis_hint: apiHint} : {}),
-          }),
-        },
-      ];
-    } else if (messages[0]?.role !== 'system') {
-      messages.unshift({role: 'system', content: staticSystem});
-    } else if (messages[0].content !== staticSystem) {
-      messages[0] = {role: 'system', content: staticSystem};
-    }
+    const pureQ = isPureQuestion(task.message);
+    const hints = {
+      intent_hint: pureQ ? 'User appears to be asking about capabilities/usage rather than requesting code edits. Answer directly without calling tools.' : undefined,
+      voice_component_enabled: task.voice_component && !pureQ
+        ? '请围绕本应用独立设计专属界面（切勿套用待办列表样式），启用 js.voice={mode:"both",long_trigger:"double_click",tts:"stella",search:true} 并用内置无头组件 var V=voice({role,state,tools}) 定义本应用专属工具（保留上下/单击确认/挥手原交互）。'
+        : undefined,
+      available_public_apis_hint: !pureQ && initial.spec.kind === 'js' ? suggestPublicApiHint(task.message) : undefined,
+      reference_template: !pureQ && initial.spec.kind === 'js' && !initial.spec.js?.files && String(initial.spec.js?.source ?? '').length < 1500
+        ? JS_TEMPLATES[pickTemplate(task.message)] : undefined,
+    };
 
     checkpoint();
 
@@ -215,12 +224,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
     while (calls < AGENT_LIMITS.max_calls && tools < AGENT_LIMITS.max_tools) {
       live();
-      messages = sanitizeMessages(messages);
       const work = s.work(auth.id, task.work_id, auth.works);
       if (work.spec.kind !== promptKind) {
         promptKind = work.spec.kind;
         staticSystem = buildStaticSystemPrompt(promptKind);
-        messages[0] = {role: 'system', content: staticSystem};
       }
       const backends = userRuntime
         ? [{context_tokens: 131072, max_output_tokens: 16384}]
@@ -228,16 +235,26 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const context = Math.min(AGENT_LIMITS.context_tokens, ...backends.map((b: any) => b.context_tokens));
       const output = Math.min(AGENT_LIMITS.max_output_tokens, ...backends.map((b: any) => b.max_output_tokens));
       const threshold = Math.min(Math.floor(context * 0.70), context - output - 2048);
-
-      if (estimate(messages) >= threshold) {
-        messages = compactContext(staticSystem, canonical, work, serviceIds, task.steps, messages, task.plan);
-        task.compactions = (task.compactions ?? 0) + 1;
-        if (estimate(messages) > context * 0.5) throw Error('CONTEXT_REQUIRES_SLICES');
-        checkpoint();
-      }
-
+      const wiki = await refreshWiki(work);
+      live();
       const remaining = Math.min(AGENT_LIMITS.total_tokens, task.token_budget ?? AGENT_LIMITS.total_tokens) - tokens;
-      if (estimate(messages) >= remaining) throw Error('TOKEN_BUDGET');
+      const budget = Math.min(threshold, remaining - 1);
+      const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
+        requirements: canonical.requirements, hints: {...hints, reference_template: calls ? undefined : hints.reference_template},
+        plan: task.plan, services: serviceIds, budget, tools: toolPayload, restart});
+      if (restart) {
+        task.started_from_project_checkpoint = true;
+        restart = false;
+      }
+      messages = round.transcript;
+      summary = round.memory;
+      if (round.compacted) {
+        task.compactions = (task.compactions ?? 0) + 1;
+        recovery('context_compacted');
+      }
+      agentState.context = {used_tokens: round.used, budget_tokens: Math.max(0, budget),
+        compactions: task.compactions ?? 0, pinned: !!wiki};
+      if (round.used > budget) throw Object.assign(Error(budget < threshold ? 'TOKEN_BUDGET' : 'CONTEXT_REQUIRES_SLICES'), {pauseInsteadOfFail: true});
       calls++;
       task.live_reply = '';
       task.live_tool = '';
@@ -250,9 +267,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         const res = await s.router.complete(
           auth.id + ':' + task.work_id,
           {
-            messages,
+            messages: round.messages,
             tools: toolPayload,
-            max_tokens: Math.min(output, remaining - estimate(messages)),
+            max_tokens: Math.min(output, remaining - round.used),
             temperature: 0.2,
           },
           control.signal,
@@ -269,6 +286,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           cachedTokens += e.cached_tokens ?? 0;
           unknownUsage ||= e.usage_unknown ?? false;
           task.http_requests = (task.http_requests ?? 0) + (e.request_attempts ?? 0);
+          recovery('model_retry', 'MODEL_TRUNCATED');
           messages.push({
             role: 'user',
             content: JSON.stringify({
@@ -290,11 +308,21 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       task.http_requests = (task.http_requests ?? 0) + route.request_attempts;
       live();
       task.routes = [...(task.routes ?? []).slice(-31), route];
+      if (route.switches?.length || route.request_attempts > 1) recovery('model_retry', 'PROVIDER_RETRY');
       task.live_reply = '';
       task.live_tool = '';
       task.live_bytes = 0;
-      const rawMsg = data.choices[0].message;
-      const msg = {...rawMsg, content: rawMsg.content ?? ''};
+      const msg = normalizeModelMessage(data?.choices?.[0]?.message);
+      if (!msg) {
+        recovery('model_retry', 'MALFORMED_RESPONSE');
+        if (++malformedRetries >= 3) {
+          throw Object.assign(Error('Model repeatedly returned an invalid response'), {code: 'MALFORMED_RESPONSE', pauseInsteadOfFail: true});
+        }
+        messages.push({role: 'user', content: 'The last response was malformed. Reply with plain text or valid tool calls with unique IDs and JSON object arguments.'});
+        checkpoint();
+        continue;
+      }
+      malformedRetries = 0;
 
       if (!msg.tool_calls?.length) {
         messages.push(msg);
@@ -369,6 +397,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
               task.message, finishGateSummary(checked), task.next_suggestions ?? fallbackSuggestions(latest, checked));
             task.last_green_rev = green.rev;
           }
+          await refreshWiki(s.work(auth.id, task.work_id, auth.works));
+          live();
           task.state = 'completed';
           task.actual_rev = latest.rev;
           task.changed = changedNow;
@@ -400,7 +430,12 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
       // Transactional tool batch execution: ensure every tool_call_id gets a matching tool reply even if cancelled mid-batch!
       messages.push(msg);
-      const pendingToolIds = new Set<string>(msg.tool_calls.map((c: any) => c.id));
+      const pendingToolIds = new Set<string>(msg.tool_calls.map(c => c.id));
+      const repeatedRead = msg.tool_calls.every(call =>
+        ['get_work', 'read_file', 'get_template', 'lookup_public_api', 'discover_capabilities', 'check_work', 'run_playtest', 'get_service'].includes(call.function.name));
+      const readSignature = repeatedRead ? JSON.stringify([work.rev, msg.tool_calls.map(call => call.function)]) : '';
+      noProgressCount = readSignature && readSignature === lastNoProgress ? noProgressCount + 1 : 1;
+      lastNoProgress = readSignature;
       let inReply = 0;
       try {
         for (const call of msg.tool_calls) {
@@ -418,7 +453,42 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             }
             if (projectTools.some(tool => tool.name === call.function.name)) {
               if (initial.spec.kind !== 'js') throw Error('Project tools require a JS work');
-              if (call.function.name === 'plan') {
+              if (call.function.name === 'apply_changeset' || call.function.name === 'rollback_changeset') {
+                const current = s.work(auth.id, task.work_id, auth.works);
+                if (args.work_id !== current.id || current.rev !== args.base_rev) throw Error('Revision conflict (current_rev=' + current.rev + ')');
+                if (!current.spec.js?.files) throw Error('Work has no virtual files');
+                const spec = structuredClone(current.spec);
+                const rollback = call.function.name === 'rollback_changeset';
+                if (rollback) {
+                  const applied = task.applied_changeset;
+                  if (!applied || applied.revision !== current.rev) throw Error('No rollback available at the current revision');
+                  const before = s.get('revision', current.id + ':' + applied.base_rev);
+                  if (!before?.spec.js?.files) throw Error('Checkpoint no longer available');
+                  spec.js.files = before.spec.js.files;
+                  agentState.changeset = {...applied, base_rev: current.rev, status: 'checking', revision: undefined,
+                    files: applied.files.map((item: any) => ({...item, action: item.action === 'add' ? 'remove' : item.action === 'remove' ? 'add' : 'edit'}))};
+                  checkpoint();
+                } else {
+                  agentState.changeset = {base_rev: current.rev, status: 'checking', files: []};
+                  const candidate = prepareChangeset(spec.js.files, args.changes, current.rev);
+                  spec.js.files = candidate.files;
+                  agentState.changeset = candidate.manifest;
+                  checkpoint();
+                  const report = await s.checkWorkCandidate(current, spec);
+                  live();
+                  if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
+                }
+                live();
+                const manifest: NonNullable<AgentState['changeset']> = {...agentState.changeset!,
+                  status: rollback ? 'rolled_back' : 'applied', revision: current.rev + 1};
+                const updated = s.save(auth.id, spec, current.id, current.rev, auth.works, {task_id: task.id, manifest});
+                agentState.changeset = manifest;
+                if (rollback) {
+                  delete task.applied_changeset;
+                  recovery('changeset_rolled_back');
+                } else task.applied_changeset = manifest;
+                result = {ok: true, rev: updated.rev, changeset: manifest};
+              } else if (call.function.name === 'plan') {
                 if (task.plan?.length) throw Error('This round already has a plan');
                 task.plan = createPlan(args.steps);
                 result = {ok: true, plan: task.plan};
@@ -461,6 +531,12 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
               }
             }
             live();
+            if (result?.ok === false) {
+              recovery('tool_failed', 'TOOL_RESULT_FAILED');
+            }
+            const changed = s.work(auth.id, task.work_id, auth.works);
+            await refreshWiki(changed, changed.rev === work.rev ? undefined : calls);
+            live();
             if (['draft_service', 'update_service'].includes(call.function.name)) {
               touched.add(result.id);
               if (!serviceIds.includes(result.id)) serviceIds.push(result.id);
@@ -472,7 +548,12 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             sameErrCount = 0;
           } catch (e: any) {
             if (e?.message === 'CANCELLED') throw e;
+            if (['apply_changeset', 'rollback_changeset'].includes(call.function.name) && agentState.changeset?.status === 'checking') {
+              agentState.changeset.status = 'rejected';
+              recovery('changeset_rejected');
+            }
             const errStr = String(e?.message ?? 'Validation error');
+            recovery('tool_failed', errStr === 'TOOL_BUDGET' ? 'TOOL_BUDGET' : 'TOOL_VALIDATION');
             if (errStr === 'TOOL_BUDGET') {
               result = {
                 ok: false,
@@ -499,7 +580,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
               };
             }
           }
-          const safe = textBytes(result) > 131072 ? {ok: false, code: 'RESULT_TOO_LARGE', next_action: 'Read a smaller artifact slice.'} : result;
+          const safe = boundToolResult(result);
           messages.push({role: 'tool', tool_call_id: call.id, content: JSON.stringify(safe)});
           pendingToolIds.delete(call.id);
           task.steps.push({tool: call.function.name, result: toolReceipt(safe), at: Date.now()});
@@ -517,8 +598,12 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       }
 
       // Smarter, gentle loop guard: pause cleanly instead of crashing on 2nd retry
-      if (sameSigCount >= 3 || sameErrCount >= 4 || projectFailure?.count >= 3) {
-        throw Object.assign(Error('LOOP_GUARD_PAUSED: ' + lastFailErr), {code: 'LOOP_GUARD_PAUSED', pauseInsteadOfFail: true});
+      if (noProgressCount === 2 && repeatedRead) {
+        messages.push({role: 'user', content: 'The last read/check repeated without new evidence. Change approach, or answer if no more work is needed.'});
+      }
+      if (sameSigCount >= 3 || sameErrCount >= 4 || projectFailure?.count >= 3 || (repeatedRead && noProgressCount >= 4)) {
+        throw Object.assign(Error('LOOP_GUARD_PAUSED: ' + (lastFailErr || 'Repeated identical reads without progress')),
+          {code: 'LOOP_GUARD_PAUSED', pauseInsteadOfFail: true});
       }
     }
     throw Object.assign(Error('TASK_BUDGET_REACHED'), {code: 'TASK_BUDGET_REACHED', pauseInsteadOfFail: true});
@@ -529,6 +614,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     task.http_requests = (task.http_requests ?? 0) + (e.request_attempts ?? 0);
     const current = s.get('task', task.id);
     if (current?.state !== 'cancelled') {
+      if (e.code === 'LOOP_GUARD_PAUSED' || e.code === 'TASK_BUDGET_REACHED') recovery('stalled', e.code);
+      if (e.code === 'MODELS_UNAVAILABLE') recovery('model_retry', 'MODELS_UNAVAILABLE');
       const shouldPause = control.signal.aborted || e.code === 'MODELS_UNAVAILABLE' || e.pauseInsteadOfFail === true;
       task.state = shouldPause ? 'paused' : 'failed';
       task.error = e.message;
@@ -539,7 +626,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       task.live_reply = '';
       task.live_tool = '';
       task.live_bytes = 0;
-      task.context = {messages: sanitizeMessages(messages)};
+      task.context = {messages: sanitizeMessages(messages), summary};
+      agentState.plan = task.plan;
+      agentState.round = calls;
+      agentState.checkpoint = {revision: s.work(auth.id, task.work_id, auth.works).rev, at: Date.now()};
       task.checkpoint = {
         canonical,
         work_rev: s.work(auth.id, task.work_id, auth.works).rev,
@@ -588,6 +678,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         requirements: task.requirements,
         canonical: saved.checkpoint.canonical,
         messages: cleanMessages,
+        summary: saved.context?.summary ?? summary,
         ...(virtual ? {project_receipts: projectReceipts(task.steps).history} : {}),
         last_model_rev: latestRev ?? saved.checkpoint.work_rev,
         last_task_id: task.id,
