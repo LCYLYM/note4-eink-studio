@@ -1,5 +1,36 @@
 const WIDTH = 400, HEIGHT = 300, PIXELS = WIDTH * HEIGHT;
 
+export function refreshBudget(mode: string) {
+  // firmware/main/js_app.c: FULL_REFRESH_EVERY and the automatic rebase tick guard.
+  const limit = 30;
+  let partial = 0, full = 0, rebase = 0, streak = 0, maxStreak = 0, redundantFull = 0;
+  return {
+    present(clear: boolean, tickMs: number, changed: boolean) {
+      if (clear || mode === 'clear') {
+        full++;
+        streak = 0;
+        if (!changed) redundantFull++;
+        return 'full';
+      }
+      if (mode === 'flash' || (streak >= limit && (!tickMs || tickMs >= 1000))) {
+        rebase++;
+        streak = 0;
+        if (!changed) redundantFull++;
+        return 'rebase';
+      }
+      partial++;
+      maxStreak = Math.max(maxStreak, ++streak);
+      return 'partial';
+    },
+    summary() {
+      const hints: string[] = [];
+      if (maxStreak > limit) hints.push('Refresh budget: more than 30 consecutive partial presents. Fast ticks suppress the firmware auto-rebase; arrange a clear at a natural pause.');
+      if (redundantFull) hints.push('Refresh budget: unchanged frame requested a full refresh or rebase. Avoid repeated flashes unless intentionally clearing residual ink.');
+      return {partial, full, rebase, maxStreak, limit, redundantFull, hints};
+    },
+  };
+}
+
 export function auditEinkFrame(pixels: Uint8Array, refresh: string) {
   let darkest = 15, lightest = 0, edges = 0, transitions = 0;
   const tile = 4;

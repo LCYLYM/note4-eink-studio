@@ -6,7 +6,9 @@ const region = z.enum(['header', 'main', 'footer']);
 const kind = z.enum(['title', 'metric', 'board', 'action', 'icon', ...APP_COMPONENTS]);
 const font = z.enum(['pixel', 'sans', 'serif', 'display', 'display_lg']);
 const id = z.string().regex(/^[a-z][a-z0-9_]{0,19}$/);
-const input = z.enum(['up', 'down', 'ok', 'tap']);
+const input = z.enum(['up', 'down', 'ok', 'back', 'long_ok', 'tap']);
+const physicalKeys = new Set(['up', 'down', 'ok']);
+const TOUCH_MIN = 40;
 const icon = z.enum(APP_ICONS);
 const rect = {x: z.number().int(), y: z.number().int(), w: z.number().int().positive(), h: z.number().int().positive()};
 const component = z.object({
@@ -19,6 +21,7 @@ const action = z.object({
   input, target: id, primary: z.boolean().optional(),
   pictogram: z.object({icon, x: z.number().int(), y: z.number().int()}).strict().optional(),
   x: z.number().int().min(0).max(399).optional(), y: z.number().int().min(0).max(299).optional(),
+  w: z.number().int().min(1).max(400).optional(), h: z.number().int().min(1).max(300).optional(),
 }).strict();
 const schema = z.object({
   screens: z.array(z.object({
@@ -30,7 +33,7 @@ const schema = z.object({
 
 export const APP_LAYOUT_TOOL = {
   name: 'layout_spec',
-  description: 'Plan JS before writing. Start with just a main board and required actions, e.g. screens:[{id:"main",components:[{kind:"board",region:"main",x:16,y:48,w:368,h:204,purpose:"Main content"}],actions:[{input:"ok",target:"main",primary:true}]}]. Only declare keys that immediately change the frame. Link every screen to and from the first by keys. Even coordinates: header y=16..48, main y=48..252, footer y=252..284; x=16..384. Optional tap includes x/y.',
+  description: 'Plan JS before writing. Start with just a main board and required actions, e.g. screens:[{id:"main",components:[{kind:"board",region:"main",x:16,y:48,w:368,h:204,purpose:"Main content"}],actions:[{input:"ok",target:"main",primary:true}]}]. Link every screen both ways using up/down/ok; back/long_ok are preview extras. Only declare actions that immediately change the frame. Even coordinates: header y=16..48, main y=48..252, footer y=252..284; x=16..384. If touch is requested, tap x/y/w/h describes a ≥40×40 target.',
   parameters: {
     type: 'object', required: ['screens'], additionalProperties: false,
     properties: {
@@ -44,6 +47,8 @@ export const APP_LAYOUT_TOOL = {
               input: {type: 'string', enum: input.options}, target: {type: 'string'},
               primary: {type: 'boolean'}, x: {type: 'integer', minimum: 0, maximum: 399},
               y: {type: 'integer', minimum: 0, maximum: 299},
+              w: {type: 'integer', minimum: TOUCH_MIN, maximum: 400},
+              h: {type: 'integer', minimum: TOUCH_MIN, maximum: 300},
             },
           }},
           components: {type: 'array', minItems: 1, maxItems: 6, items: {
@@ -118,31 +123,43 @@ export function interactionCases(layout: AppLayout) {
   for (const screen of screens) {
     const actions = screen.actions;
     const primary = actions?.filter(a => a.primary);
-    if (!actions || primary?.length !== 1 || primary[0].input === 'tap') {
+    if (!actions || primary?.length !== 1 || !physicalKeys.has(primary[0].input)) {
       throw Error(`Layout ${screen.id}: declare exactly one primary action on up, down or ok`);
     }
     const seen = new Set<string>();
+    const touch: {x: number; y: number; w: number; h: number}[] = [];
     for (const a of actions) {
       if (!byId.has(a.target)) throw Error(`Layout ${screen.id}: action targets unknown screen ${a.target}`);
       const tap = a.input === 'tap';
-      if (tap ? a.x === undefined || a.y === undefined : a.x !== undefined || a.y !== undefined) {
+      if (tap ? a.x === undefined || a.y === undefined : [a.x, a.y, a.w, a.h].some(v => v !== undefined)) {
         throw Error(`Layout ${screen.id}: only tap actions take x and y coordinates`);
       }
       const key = tap ? `tap(${a.x},${a.y})` : a.input;
       if (seen.has(key)) throw Error(`Layout ${screen.id}: duplicate input ${key}`);
       seen.add(key);
+      if (tap) {
+        const sized = a.w !== undefined || a.h !== undefined;
+        const {x, y, w, h} = {x: a.x!, y: a.y!, w: a.w ?? 1, h: a.h ?? 1};
+        if (sized && (w < TOUCH_MIN || h < TOUCH_MIN || x + w > 400 || y + h > 300)) {
+          throw Error(`Layout ${screen.id}: ${key} needs both w and h, at least ${TOUCH_MIN}×${TOUCH_MIN}, within 400×300.`);
+        }
+        if (touch.some(b => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y)) {
+          throw Error(`Layout ${screen.id}: ${key} overlaps another touch target.`);
+        }
+        touch.push({x, y, w, h});
+      }
     }
   }
   const stepFor = (a: z.infer<typeof action>): PlaytestStep => {
     const expect = {changed: true, state: {screen: a.target}};
-    return a.input === 'tap' ? {type: 'touch', gesture: 'tap', x: a.x!, y: a.y!, expect}
+    return a.input === 'tap' ? {type: 'touch', gesture: 'tap', x: a.x! + Math.floor((a.w ?? 1) / 2), y: a.y! + Math.floor((a.h ?? 1) / 2), expect}
       : {type: 'key', key: a.input, expect};
   };
   const pathsFrom = (start: string) => {
     const paths = new Map<string, PlaytestStep[]>([[start, []]]);
     for (const [current, prefix] of paths) {
       for (const a of byId.get(current)!.actions!) {
-        if (a.input !== 'tap' && !paths.has(a.target)) paths.set(a.target, [...prefix, stepFor(a)]);
+        if (physicalKeys.has(a.input) && !paths.has(a.target)) paths.set(a.target, [...prefix, stepFor(a)]);
       }
     }
     return paths;
@@ -155,6 +172,9 @@ export function interactionCases(layout: AppLayout) {
     return screen.actions!.map(a => ({
       label: `${screen.id} ${a.input}${a.input === 'tap' ? `(${a.x},${a.y})` : ''} → ${a.target}`,
       steps: [...prefix, stepFor(a)],
+      edgeSteps: a.input === 'tap' && a.w && a.h ? [
+        [a.x!, a.y!], [a.x! + a.w - 1, a.y!], [a.x!, a.y! + a.h - 1], [a.x! + a.w - 1, a.y! + a.h - 1],
+      ].map(([x, y]): PlaytestStep[] => [...prefix, {type: 'touch', gesture: 'tap', x, y, expect: {changed: true, state: {screen: a.target}}}]) : [],
     }));
   });
 }
