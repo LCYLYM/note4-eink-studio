@@ -71,6 +71,13 @@ function mockNetPreamble(connMode: string | undefined) {
     (connMode === 'apikey' ? 'var SECRET="sandbox-mock-key";\n' : 'var SECRET=N4_RELAY;\n');
 }
 
+function assertScreenFit(v: Note4Vm, where: string) {
+  const off = v.oob();
+  if (off.count) {
+    throw Error(`${where}: out-of-bounds drawing near x=${off.x}, y=${off.y} on the 400x300 screen. Keep shapes (including stroke/radius) within x=0..399, y=0..299; measure text with ui.measure() in its active font, then fit it to the available width and line count.`);
+  }
+}
+
 function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   const bundle = spec.js.files ? bundleProject(spec.js) : undefined;
   const source = bundle?.source ?? spec.js.source;
@@ -94,8 +101,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
       throw Error(where + ': Playtest timed out (750ms estimated device budget per step)');
     }
     if (result !== 0) fail(where, v.log(), src, locate);
-    const oob = v.oob();
-    if (oob.count) throw Error(where + ': out-of-bounds drawing at ' + oob.x + ',' + oob.y);
+    assertScreenFit(v, where);
   };
   const frame = (step?: PlaytestStep) => {
     const presented = v.dirty();
@@ -315,12 +321,14 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     const t = performance.now(), r = fn();
     let ms = (performance.now() - t) * DEVICE_SLOWDOWN;
     if (r !== 0) fail(where, v.log(), ctxSrc, locate);
+    assertScreenFit(v, where);
     if (ms > limitMs && retryOnJitter && ms < 60000) {
       // Single idempotent retry filters out transient Node GC / OS scheduler hiccups.
       v.clearLog();
       const t2 = performance.now(), r2 = fn();
       const ms2 = (performance.now() - t2) * DEVICE_SLOWDOWN;
       if (r2 !== 0) fail(where, v.log(), ctxSrc, locate);
+      assertScreenFit(v, where);
       ms = Math.min(ms, ms2);
     }
     slowest = Math.max(slowest, ms);
@@ -357,7 +365,6 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   const mergeLayout = (label?: string) => {
     const m = v.layout?.() ?? null;
     if (!m || m.maxX < 0 || !m.issues?.length) return;
-    const pfx = label ? `[${label}] ` : '';
     for (const it of m.issues) {
       const severe = [1, 3, 4, 5, 6, 7].includes(it.code);
       const msgs = formatIssues({...m, issues: [it]}, label);
@@ -388,13 +395,12 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   let dropped = 0;
   for (const q of v.netQueue.splice(0)) {
     timed(() => v.net(q.key, 0, ''), `on_net('${q.key}',0)`, true, NET_LIMIT_MS);
+    if (v.dirty()) mergeLayout(`on_net('${q.key}',0)`);
     dropped++;
   }
-  const off = v.oob();
-  if (off.count) {
-    throw Error(
-      `The app draws outside the 400x300 screen (for example near x=${off.x}, y=${off.y}, ${off.count} off-screen pixels). Recompute the layout: glyph height is 16*scale, line step 22*scale, and every element must fit inside x 0..399 and y 0..299.`
-    );
+  if (v.tickMs() > 0) {
+    timed(() => v.tick(), 'on_tick');
+    if (v.dirty()) mergeLayout('on_tick');
   }
   const store = v.store();
   const lastSketch = sketch(v.pixels(false));
@@ -405,25 +411,20 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   if (mockNet && typeof mockNet === 'object' && Object.keys(mockNet).length > 0) {
     activeSrc = mockNetPreamble(spec.js.conn_mode) + jsSrc;
     timed(() => v.start(activeSrc, {}, mode, frames), 'on_start(mock_net)', true);
-    v.dirty();
+    if (v.dirty()) mergeLayout('on_start(mock_net)');
     const queued = v.netQueue.splice(0);
     for (const q of queued) {
       const entry = mockNet[q.key] ?? mockNet['*'];
       if (!entry) continue;
       const status = Number.isInteger(entry.status) ? Number(entry.status) : 200;
       const bodyStr = typeof entry.body === 'string' ? entry.body : JSON.stringify(entry.body ?? {});
-      timed(() => v.net(q.key, status, bodyStr.slice(0, 65536)), `on_net('${q.key}',${status})`, true, NET_LIMIT_MS);
+      const where = `on_net('${q.key}',${status}) [mock_net]`;
+      timed(() => v.net(q.key, status, bodyStr.slice(0, 65536)), where, true, NET_LIMIT_MS);
+      if (v.dirty()) mergeLayout(where);
       mockTested++;
-    }
-    const mockOff = v.oob();
-    if (mockOff.count) {
-      throw Error(
-        `With mock_net data, the app draws outside 400x300 (near x=${mockOff.x}, y=${mockOff.y}, ${mockOff.count} off-screen pixels). Clip or wrap dynamic text cleanly.`
-      );
     }
     if (mockTested > 0) {
       mockSketch = sketch(v.pixels(false));
-      mergeLayout('mock_net');
     }
   }
 
@@ -449,12 +450,6 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
       timed(() => ((v as any).agentProbe(i).ok ? 0 : -1), `agent.tool('${tname}')`);
       agentToolsProbed++;
       if (v.dirty()) mergeLayout(`agent:${tname}`);
-      const aOff = v.oob();
-      if (aOff.count) {
-        throw Error(
-          `Voice tool '${tname}' drew outside 400x300 (near x=${aOff.x}, y=${aOff.y}, ${aOff.count} off-screen pixels). Clip dynamic text and fit inside 0..399 x 0..299.`
-        );
-      }
     }
     timed(() => (v as any).agentEmit('done', '已为你更新看板。'), 'agent.on_event(done)');
     if (v.dirty()) mergeLayout('agent:done');

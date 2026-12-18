@@ -1,0 +1,171 @@
+import {projectTree} from '../../shared/unified-app/virtual-project.mjs';
+import {modelWork, redactReply, sanitizeMessages, textBytes, toolReceipt} from './context';
+import type {AgentWiki} from './agent-state';
+import {virtualSymbols} from './agent-symbols';
+
+export const estimate = (value: unknown) => Math.ceil(textBytes(value) / 2) + 128;
+
+export function normalizeModelMessage(raw: any) {
+  if (!raw || (raw.role && raw.role !== 'assistant') ||
+      (raw.content != null && typeof raw.content !== 'string') ||
+      (raw.tool_calls != null && !Array.isArray(raw.tool_calls))) return;
+  const calls = raw.tool_calls ?? [];
+  const ids = new Set<string>();
+  const tool_calls = [];
+  for (const call of calls) {
+    const id = call?.id;
+    const fn = call?.function;
+    if (typeof id !== 'string' || !id || id.length > 128 || ids.has(id) ||
+        typeof fn?.name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(fn.name)) return;
+    ids.add(id);
+    const args = typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments ?? {});
+    tool_calls.push({id, type: 'function', function: {name: fn.name, arguments: args}});
+  }
+  const message = {role: 'assistant', content: raw.content ?? '', ...(tool_calls.length ? {tool_calls} : {}),
+    ...(typeof raw.reasoning_content === 'string' ? {reasoning_content: raw.reasoning_content} : {})};
+  return textBytes(message) <= 524288 ? message : undefined;
+}
+
+function fileRole(path: string) {
+  if (path === 'project.md') return 'project notes';
+  if (path === 'manifest.json') return 'runtime manifest';
+  if (path === 'tests/playtest.json') return 'behavior regressions';
+  if (path.endsWith('.json')) return 'data';
+  if (path.endsWith('.md')) return 'documentation';
+  if (/(^|\/)(ui|render)\.js$/.test(path)) return 'rendering and interaction';
+  if (/(^|\/)state\.js$/.test(path)) return 'shared state';
+  return 'runtime logic';
+}
+
+export async function projectWiki(work: any, prior?: AgentWiki, round?: number): Promise<AgentWiki | undefined> {
+  const files = work.spec.js?.files;
+  if (!files) return;
+  if (prior && prior.revision === work.rev && prior.last_green_rev === work.last_green_rev) return prior;
+  const tree = projectTree(files);
+  return {
+    revision: work.rev,
+    purpose: redactReply(work.spec.title).slice(0, 120),
+    last_green_rev: work.last_green_rev,
+    documents: tree.files.filter(file => file.path.endsWith('.md')),
+    files: await Promise.all(tree.files.map(async file => {
+      const bytes = new TextEncoder().encode(files[file.path]);
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      const hash = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
+      const prev = prior?.files.find(item => item.path === file.path);
+      return {...file, role: fileRole(file.path), hash,
+        symbols: file.path.endsWith('.js') ? (prev?.hash === hash ? prev.symbols : undefined) ?? virtualSymbols(files[file.path]) : undefined,
+        last_changed_round: prev?.hash === hash ? prev.last_changed_round : round};
+    })),
+  };
+}
+
+type Summary = {role: string; text: string}[];
+
+const json = (value: string) => {
+  try { return JSON.parse(value); } catch { return undefined; }
+};
+
+function groups(transcript: any[]) {
+  const out: any[][] = [];
+  for (const message of sanitizeMessages(transcript)) {
+    if (message.role === 'tool') out.at(-1)?.push(message);
+    else if (message.role !== 'system') out.push([message]);
+  }
+  return out;
+}
+
+function summarize(blocks: any[][], previous: Summary = []): Summary {
+  const next = [...previous];
+  for (const [head, ...tools] of blocks) {
+    const parsed = json(head.content);
+    const text = tools.length
+      ? tools.map((tool, index) => {
+        const result = toolReceipt(json(tool.content));
+        return head.tool_calls[index].function.name + (result ? ': ' + JSON.stringify(result).slice(0, 200) : '');
+      }).join(' | ')
+      : parsed?.request ?? parsed?.error ?? (parsed ? '' : head.content);
+    if (typeof text === 'string' && text.trim()) {
+      next.push({role: head.role, text: redactReply(text).replace(/\s+/g, ' ').slice(0, 320)});
+    }
+  }
+  return next.slice(-8);
+}
+
+export function boundToolResult(result: any, maxBytes = 16384) {
+  if (textBytes(result) <= maxBytes) return result;
+  const safe: Record<string, unknown> = {};
+  const keep = (target: Record<string, unknown>, key: string, value: unknown) => {
+    target[key] = value;
+    if (textBytes(safe) > maxBytes) delete target[key];
+  };
+  const hints = (value: unknown) => Array.isArray(value)
+    ? value.filter((hint): hint is string => typeof hint === 'string').slice(0, 8).map(hint => hint.slice(0, 240))
+    : undefined;
+  keep(safe, 'ok', result?.ok !== false);
+  keep(safe, 'truncated', true);
+  for (const key of ['failed_step', 'revision', 'error', 'id', 'rev', 'path', 'start', 'end', 'total_lines', 'current_rev']) {
+    const value = result?.[key];
+    if (typeof value === 'number' || typeof value === 'string') keep(safe, key, typeof value === 'string' ? value.slice(0, 240) : value);
+  }
+  if (result?.einkSummary && typeof result.einkSummary === 'object') {
+    const summary: Record<string, unknown> = {};
+    keep(safe, 'einkSummary', summary);
+    if (safe.einkSummary) {
+      const coaching = hints(result.einkSummary.coachingHints);
+      if (coaching) keep(summary, 'coachingHints', coaching);
+      for (const [key, value] of Object.entries(result.einkSummary)) {
+        if ((typeof value === 'number' || typeof value === 'boolean') && key !== '__proto__') keep(summary, key, value);
+      }
+    }
+  }
+  const coaching = hints(result?.coachingHints);
+  if (coaching) keep(safe, 'coachingHints', coaching);
+  keep(safe, 'code', typeof result?.code === 'string' ? result.code.slice(0, 240) : 'RESULT_TRUNCATED');
+  keep(safe, 'next_action', 'Use a smaller read or a more specific query for the remaining data.');
+  const preview = typeof result?.text === 'string' ? result.text : JSON.stringify(result);
+  let size = Math.min(preview.length, maxBytes);
+  while (size > 0) {
+    keep(safe, 'preview', preview.slice(0, size));
+    if (safe.preview !== undefined) break;
+    size = Math.floor(size / 2);
+  }
+  return safe;
+}
+
+export function buildAgentRound({system, work, wiki, transcript, summary, requirements, originalRequest, hints, plan, services, budget, tools, restart}:
+  {system: string; work: any; wiki?: AgentWiki; transcript: any[]; summary?: Summary; requirements: any[];
+    originalRequest?: string; hints: Record<string, unknown>; plan?: unknown; services: string[]; budget: number; tools: any[]; restart?: boolean}) {
+  const blocks = groups(transcript);
+  let memory = summary;
+  if (restart) memory = summarize(blocks.splice(0), memory);
+  const latestRequest = String(requirements.at(-1)?.text ?? '');
+  const pinned = requirements.slice(-12, -1).map(item => String(item?.text ?? '').trim().replace(/\s+/g, ' ').slice(0, 320)).filter(Boolean);
+  const current = modelWork(work);
+  const frame = wiki && {purpose: wiki.purpose, files: wiki.files.map(({path, role, bytes, symbols}) => ({path, role, bytes, symbols})),
+    project_md: work.spec.js.files['project.md'] ?? '', last_green_rev: wiki.last_green_rev,
+    contract: 'ES5 files share one global scope; preserve shared APIs and locked Playtest regressions.'};
+  if (frame) delete current.spec.js.project;
+  const prefix = {source: wiki ? 'project-checkpoint' : 'persistent-checkpoint',
+    work_id: work.id, rev: work.rev, request: originalRequest ?? latestRequest,
+    ...(originalRequest === undefined ? {} : {resume_instruction: latestRequest}),
+    pinned_requirements: pinned, current_work: current,
+    project: frame, service_ids: services, plan};
+  const payload = (extra: Record<string, unknown>, snapshot: object) => [
+    {role: 'system', content: system},
+    {role: 'user', content: JSON.stringify({...prefix, ...extra, current_work: snapshot, earlier_history: memory})},
+    ...blocks.flat(),
+  ];
+  let messages = payload(hints, current);
+  let compacted = false;
+  while (blocks.length && estimate({messages, tools}) > budget) {
+    memory = summarize([blocks.shift()!], memory);
+    compacted = true;
+    messages = payload(hints, current);
+  }
+  if (estimate({messages, tools}) > budget) messages = payload({}, {id: work.id, rev: work.rev, title: work.spec.title, kind: work.spec.kind});
+  if (estimate({messages, tools}) > budget && memory?.length) {
+    memory = undefined;
+    messages = payload({}, {id: work.id, rev: work.rev, title: work.spec.title, kind: work.spec.kind});
+  }
+  return {messages, memory, transcript: blocks.flat(), compacted, used: estimate({messages, tools})};
+}

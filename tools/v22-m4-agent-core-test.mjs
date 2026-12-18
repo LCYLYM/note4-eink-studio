@@ -90,10 +90,12 @@ try {
     "export {runAgent} from './server/src/agent.ts';",
     "export {compactContext} from './server/src/context.ts';",
     "export {runCheckDirect} from './server/src/vm-check.ts';",
+    "export {JS_LAYOUT_RECIPES} from './server/src/js-templates.ts';",
+    "export {taskSkills} from './server/src/skills.ts';",
     "export * from './server/src/project-agent.ts';",
   ].join('\n'), resolveDir: root}, outfile, bundle: true, platform: 'node', format: 'esm', target: 'node24',
   loader: {'.wasm': 'binary'}});
-  const {Platform, defaults, Spec, runAgent, compactContext, runCheckDirect, createPlan, advancePlan,
+  const {Platform, defaults, Spec, runAgent, compactContext, runCheckDirect, JS_LAYOUT_RECIPES, taskSkills, createPlan, advancePlan,
     trackProjectError, validateSuggestions, hashProjectFiles, pruneDeviceRevisions} = await import(pathToFileURL(outfile));
   const sample = defaults('js');
   assert.equal(Spec.parse({...sample, js: {...sample.js, source: legacy}}).js.source, legacy);
@@ -107,9 +109,52 @@ try {
   await assert.rejects(runCheckDirect(broken), /Virtual source: ui\.js:3/);
   console.log('ok WASM: actual NOTE4 VM runs the bundle and maps a runtime error through the font preamble');
 
+  const uiSpec = (source) => {
+    const spec = defaults('js');
+    return {...spec, js: {...spec.js, source}};
+  };
+  const uiApp = (drawing, hooks = 'function on_key(){on_start();}') =>
+    uiSpec('function on_start(){ui.clear(15);' + drawing + ';ui.present();}' + hooks);
+  for (const draw of [
+    'ui.rbox(390,40,11,16,3,0,1)',
+    'ui.grad(0,0,401,300,0,15,0)',
+    'ui.circle(394,30,6,0)',
+    'ui.line(10,30,399,30,0,2)',
+    'ui.text(384,285,"中",1,0)',
+  ]) {
+    await assert.rejects(runCheckDirect(uiApp(draw)), /on_start: out-of-bounds drawing near x=\d+, y=\d+ on the 400x300 screen/, draw);
+  }
+  const edge = await runCheckDirect(uiApp('ui.grad(0,0,400,300,0,15,0);ui.rbox(390,30,10,15,3,15,1);ui.line(0,50,399,50,15,1);ui.circle(394,30,5,15)'));
+  assert.equal(edge.finish_gate_passed, true);
+  await assert.rejects(runCheckDirect(uiApp('ui.rect(20,20,50,30,0)', 'function on_key(k){if(k==="up")ui.circle(394,30,6,0);else on_start();}')),
+    /on_key\('up'\): out-of-bounds drawing near x=400, y=24/);
+  await assert.rejects(runCheckDirect(uiApp('ui.rect(20,20,50,30,0);ui.tick(1000)',
+    'function on_key(){on_start();}function on_tick(){ui.grad(0,0,400,301,0,15);}')),
+    /on_tick: out-of-bounds drawing.*y=300/);
+  await assert.rejects(runCheckDirect(uiApp('ui.rect(20,20,50,30,0);net.request({key:"data",url:"https://example.invalid/"})',
+    'function on_key(){ui.present();}function on_net(k,s){if(s===200)ui.text(16,279,"一段必须换行的文字",1,0,32);}'),
+    {data: {status: 200}}), /on_net\('data',200\) \[mock_net\]: out-of-bounds drawing/);
+
+  const helpers = JS_LAYOUT_RECIPES.split('\n').filter(line => line.startsWith('function ')).join('\n');
+  const example = JS_LAYOUT_RECIPES.split('\n').find(line => line.startsWith('例 A')).split('：')[1];
+  const fitted = await runCheckDirect(uiApp(
+    "var time='10:00',running=false;" + example.replace('ui.present();', '') +
+      "block(30,160,340,50,'" + '一段很长的说明'.repeat(20) + "',0)",
+    helpers + 'function on_key(){on_start();}',
+  ));
+  assert.equal(fitted.finish_gate_passed, true, fitted.layout_errors?.join('\n'));
+  console.log('ok screen fit: clipped primitives, wrapped text, and tick/key/network callbacks fail with coordinates; exact edges and prompt helpers pass');
+
   const storageHost = createStorage(':memory:');
   storage = storageHost;
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
+  const capabilities = await platform.fetch(new Request('http://localhost/api/capabilities')).then(response => response.json());
+  const sdkPrompt = taskSkills('js')[1].text;
+  assert.ok(sdkPrompt.includes(capabilities.sdk.template + ' ABI' + capabilities.sdk.abi));
+  for (const {namespace, signatures} of capabilities.sdk.apis) {
+    for (const signature of signatures) assert.ok(sdkPrompt.includes(namespace + '.' + signature));
+  }
+  console.log('ok SDK: capability discovery and Agent prompt use the VM SDK manifest');
   const auth = {id: 'dev-user', works: null};
   const relayHint = '// RELAY_JSON: {"boxes":3,"label":"仓库"}';
   const relayFiles = {...files, 'state.js': '// padding\n'.repeat(9) + files['state.js'],
@@ -189,7 +234,7 @@ try {
   assert.throws(() => validateSuggestions(['一', '二', '三', '四']), /at most 3/);
 
   const tool = (name, args) => ({name, args});
-  async function runRound(taskId, turns, parent_id, requirements) {
+  async function runRound(taskId, turns, parent_id, requirements, target = current()) {
     const inputs = [];
     platform.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
     platform.router.complete = async (_id, input) => {
@@ -201,7 +246,7 @@ try {
           function: {name: next.name, arguments: JSON.stringify(next.args)}}]})};
       return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
     };
-    const task = {id: taskId, owner: auth.id, work_id: work.id, base_rev: current().rev, state: 'queued',
+    const task = {id: taskId, owner: auth.id, work_id: target.id, base_rev: target.rev, state: 'queued',
       message: '继续复杂应用', parent_id, requirements, steps: [], context: parent_id ? platform.get('task', parent_id).context : undefined};
     platform.put('task', task);
     await runAgent(platform, task, auth);
@@ -215,6 +260,8 @@ try {
     tool('plan_step', {action: 'verify', id: 'logic', base_rev: greenRev, next_suggestions: suggestions}), '完成。',
   ]);
   assert.equal(checkpoint.task.state, 'completed', checkpoint.task.error);
+  assert.match(checkpoint.inputs[0].messages[0].content, /一整套UI和交互要你来设计好.*做好没有AI味的交互设计/);
+  assert.ok(checkpoint.inputs[0].messages[0].content.includes(JS_LAYOUT_RECIPES));
   assert.equal(checkpoint.task.plan[0].status, 'done');
   const green = platform.get('revision_gate', work.id + ':' + greenRev + ':green');
   assert.equal(current().last_green_rev, greenRev);
@@ -243,6 +290,19 @@ try {
   assert.deepEqual(current().spec.js.files, edited);
   assert.ok(current().rev > draftRev);
   assert.equal(current().last_green_rev, current().rev);
+  const source = 'function on_start(){ui.clear(15);ui.rect(16,16,60,30,0);ui.present();}function on_key(){on_start();}';
+  const single = platform.save(auth.id, uiSpec(source));
+  const autoRepair = await runRound('single-file-overflow-repair', [
+    tool('edit_source', {work_id: single.id, base_rev: single.rev, edits: [{old_text: 'ui.rect(16,16,60,30,0)', new_text: 'ui.circle(399,30,6,0)'}]}),
+    '完成。', '完成。',
+    tool('edit_source', {work_id: single.id, base_rev: single.rev + 1, edits: [{old_text: 'ui.circle(399,30,6,0)', new_text: 'ui.circle(380,30,6,0)'}]}),
+    '已修复。',
+  ], undefined, undefined, single);
+  assert.equal(autoRepair.task.state, 'completed', autoRepair.task.error);
+  assert.equal(autoRepair.task.check.js.finish_gate_passed, true);
+  assert.match(autoRepair.inputs[2].messages.at(-1).content, /deterministic-final-check.*on_start: out-of-bounds drawing near x=400, y=24/);
+  console.log('ok Agent repair: a legacy single-file draft cannot finish with off-screen artwork and receives actionable repair feedback');
+
   const restoredRev = current().rev;
   platform.checkWork = async () => ({ok: false, js: {finish_gate_passed: false, layout_errors: ['overlapping text']}});
   const layoutDraft = await runRound('layout-draft-task', [

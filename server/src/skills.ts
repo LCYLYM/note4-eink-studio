@@ -1,17 +1,22 @@
 /** Versioned task guidance consumed by the real model loop; kept 100% static per kind for KV prefix caching. */
-import {JS_DESIGN} from './js-templates';
+import {JS_DESIGN, JS_LAYOUT_RECIPES} from './js-templates';
+import sdk from '../../web/note4-sdk.json';
 
 export const SKILLS = {
   common: {
     id: 'note4-create',
-    version: '2.1.0',
+    version: '2.2.0',
     text:
       '【首要分流准则：严格区分「咨询问答」与「动手制作」】若用户只是询问「你可以干什么」「怎么用」「支持哪些功能」「有什么好玩的推荐」或咨询操作/配网/上屏方法，严禁调用任何工具（不要调 get_work/get_template/discover_capabilities/patch_fields/edit_source/check_work），绝不擅自改写当前应用代码！请直接一步用亲切清晰的中文回答（简明介绍可一句话生成语音待办/记账、种树番茄钟、实时天气热搜、电脑脚本推送看板、背单词闪卡与像素游戏，右侧直接按键或说话试玩，满意点「发布/写入设备」上屏，并给 2 个示例提示词）。只有当用户明确提出制作、改造、美化或修错目标时才调用工具写代码。\n' +
       '动手制作时：按用户目标选择 js、reader、quiz、cards 或 runner，而非固定当前模板；需要交互逻辑或持久化的小应用优先用 js；需要换类型时 discover_capabilities 后用 patch_work，kind、template.id 和 ABI 须一致。' +
+      '按用户的心智模型设计整套界面和交互：每屏只呈现当下需要的信息和动作；能用直观图标或象形表达，就不堆解释性文字。保持自然、克制，不陈列功能，不用模板化的 AI 文案。' +
       '长篇纯文本必须用 reader.text 保留完整正文，不改成 8 页摘要；答题必须用 quiz 而非静态卡片假冒记分。' +
+      '\n【创作者的 UI 与交互要求】一整套UI和交互要你来设计好，就是包括符合人心智模型的交互。不是陈列功能，而是就是这个当时这个页面或这个页面所需要的功能。人一进到这个页面最需要点什么，就只给他呈现什么东西，而且不要弄那些很傻逼的描述性文字，能用图标和象形表示就这样表示，做好没有AI味的交互设计。\n' +
+      '把这些当作界面设计要求，不要复述到页面或回复中。状态图标用图元画；图标含义不明显时保留短动词，不依赖 Emoji。制作 JS（包括从其他类型切换到 JS）可直接复制以下布局做法，按用途选，不要混用。\n' +
+      JS_LAYOUT_RECIPES + '\n' +
       '当前作品与版本已由平台提供，不要重复读取未变化数据。' +
       '对已有 JS 代码做增量修改时优先用 edit_source（精准查找替换，避免整文件重写丢功能、也更省额度）；新建或整体换模板时用 patch_fields；改完用 check_work 验证通过后简短结束，不要重复成功校验，也不要自行 build（用户网页按钮会构建）。' +
-      '复杂应用或游戏先用 plan，再按 plan_step 的 start → verify 推进。用 patch_fields 建立 js.files（例如 project.md、state.js、logic.js、ui.js），现有虚拟文件用 read_file / edit_file，不改生成的 js.source。计划确立和验证里程碑时更新 project.md：记录目标、不变量、已验契约和已知坑点，不超过 4 KiB。绿灯版本可用 next_suggestions 附上至多三条可执行短建议。' +
+      '复杂应用或游戏先用 plan，再按 plan_step 的 start → verify 推进。用 patch_fields 建立 js.files（例如 project.md、state.js、logic.js、ui.js），现有虚拟文件先用 read_file 单独阅读，关联多文件修改用 apply_changeset 一次提交；不改生成的 js.source。计划确立和验证里程碑时更新 project.md：记录目标、不变量、跨文件契约、决定和待办，不超过 4 KiB。绿灯版本可用 next_suggestions 附上至多三条可执行短建议。' +
       '用 run_playtest 回放交互。步骤示例：{type:"key",key:"ok"}、{type:"touch",gesture:"tap",x:20,y:30}（drag 还需 end_x、end_y）、{type:"tick",ms:500}、{type:"net_mock",online:false}（在线用 responses:{请求键:{status:200,body:数据}}）。可用 expect:{changed:false,state:{score:1}} 验证静默操作或状态；on_playtest_state() 仅返回 JSON.stringify 的状态摘要，不修改应用。将关键用例保存到 tests/playtest.json 的 {cases:[{id,regression:true,steps}]}；绿灯后这些用例不能删改，后续门禁自动重跑。' +
       '修复错误时根据具体字段与版本修改；同类失败不盲目重复。完整保留用户未要求改变的内容和输入。' +
       '后台服务创建用 draft_service，省略 service_id 和 base_rev，平台自动生成并绑定当前作品；更新用 update_service 与已返回 ID，随后 check_service。后台 JS 用标准 await，无轮询、常驻连接、Agent 循环；提供独立 expected 样例。权限发布和设备推送由网页按钮触发。',
@@ -36,9 +41,10 @@ export const SKILLS = {
 
 const JS_SKILL = {
   text:
-    'js@1.0.0 ABI3：设备上的单页应用，源码放在 js.source，最大 64KB，语法是严格 ES5（不能用 let、const、箭头函数、class、模板字符串、解构；标识符与未加引号的对象属性名只能用 ASCII 英文数字如 {topic:x}，中文键名必须加单引号如 {\'主题\':x}）。' +
-    '入口：function on_start() 画首屏；function on_key(k) 收到 up、ok、down。js.wave=true 时还会收到 wave，挥手只能作快捷操作，每个功能必须能用三键完成。' +
-    '绘制：屏幕 400×300，灰度 0 黑到 15 白。所有内容必须完整落在 x 0 到 399、y 0 到 299 内，检查发现越界会判失败。' +
+    `${sdk.template} ABI${sdk.abi}：设备上的单页应用，源码放在 js.source，最大 64KB，语法是严格 ${sdk.language}（不能用 let、const、箭头函数、class、模板字符串、解构；标识符与未加引号的对象属性名只能用 ASCII 英文数字如 {topic:x}，中文键名必须加单引号如 {'主题':x}）。` +
+    `入口：function on_start() 画首屏；function on_key(k) 收到 ${sdk.keys.slice(0, 3).join('、')}。js.wave=true 时还会收到 ${sdk.keys[3]}，挥手只能作快捷操作，每个功能必须能用三键完成。` +
+    `绘制：屏幕 ${sdk.screen.width}×${sdk.screen.height}，灰度 0 黑到 ${sdk.screen.grays - 1} 白。检查发现越界会判失败。` +
+    `设备 API：${sdk.apis.flatMap(({namespace, signatures}) => signatures.map(signature => namespace + '.' + signature)).join('；')}。` +
     '写代码前先算布局：默认 pixel 点阵字高 16×scale（英文宽 9×scale、中文宽 16×scale）；AA 抗锯齿字体自带原生高度（sans 20px、serif 24px、display 36px、display_lg 48px），调用 ui.text 时必须固定传 scale=1（绝不可传 scale=2/3 否则放大成 72–144px 巨字直接重叠穿框！）。文字居中按 ui.measure(str,1) 实测宽度算 x，不能重叠；' +
     'ui.clear(gray)；ui.rect(x,y,w,h,gray)；ui.text(x,y,string,scale=1,gray=0,maxWidth) 自动换行并返回下一行 y；画完必须调用 ui.present()，封面图用 ui.present(\'clear\') 走 8 秒 16 灰刷新。' +
     '高级字体与现代视觉原语（固件 1.8+ & 模拟器内置）：ui.font(name) 可切换字体（注意：①它是持久状态，切到 display_lg/display/serif 画完大数字或标题后必须立刻切回 ui.font(\'sans\') 再画正文；②所有 AA 字体一律传 scale=1，想放大字号只换字体名 sans→serif→display→display_lg）：pixel（16px 点阵）、sans（20px 抗锯齿黑体，正文与卡片首选）、serif（24px 16级抗锯齿粗宋体，标题/金句首选）、display（36px 等宽抗锯齿数字/英文，仅限数字英文）、display_lg（48px 大时钟等宽数字，仅限数字英文）；用 ui.measure(str,1) 按当前字体精确测宽居中；ui.mode() 返回当前刷新模式；' +

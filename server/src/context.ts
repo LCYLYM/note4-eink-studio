@@ -59,7 +59,7 @@ export function toolReceipt(value: any) {
     'ok', 'id', 'rev', 'state', 'revision', 'error', 'code', 'next_action',
     'checks', 'results', 'byte_length', 'source_bytes', 'edits_applied',
     'changed_fields', 'build_id', 'service_id', 'fingerprint', 'network', 'hardware',
-    'path', 'start', 'end', 'total_lines', 'finish_gate_passed', 'engine_check', 'plan', 'last_green_rev', 'next_suggestions', 'failed_step', 'einkSummary',
+    'path', 'start', 'end', 'total_lines', 'finish_gate_passed', 'engine_check', 'plan', 'last_green_rev', 'next_suggestions', 'failed_step', 'einkSummary', 'coachingHints', 'changeset',
   ];
   const out: Record<string, any> = Object.fromEntries(
     keep.filter(k => value[k] !== undefined).map(k => [k, value[k]])
@@ -112,7 +112,12 @@ export function sanitizeMessages(raw: any[]): any[] {
       continue;
     }
     if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
-      const validCalls = m.tool_calls.filter((c: any) => c && typeof c.id === 'string' && c.id && c.function?.name);
+      const ids = new Set<string>();
+      const validCalls = m.tool_calls.filter((c: any) => {
+        if (!c || typeof c.id !== 'string' || !c.id || !c.function?.name || ids.has(c.id)) return false;
+        ids.add(c.id);
+        return true;
+      });
       if (!validCalls.length) {
         if (m.content) out.push({role: 'assistant', content: String(m.content)});
         i++;

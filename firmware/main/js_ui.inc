@@ -2,6 +2,15 @@
 // Expects: ctx, fb, font_start, aa_font_start, glass_tmp, dirty, force_clear, dots_mode, refresh_mode, active_font.
 #ifndef JS_UI_OOB
 #define JS_UI_OOB(a, b) ((void)0)
+#define JS_UI_BOUNDS(x, y, w, h) ((void)0)
+#else
+static inline void js_ui_bounds(int x, int y, int w, int h) {
+    int64_t right = (int64_t)x + w, bottom = (int64_t)y + h;
+    int ox = x < 0 ? x : right > 400 ? 400 : x;
+    int oy = y < 0 ? y : bottom > 300 ? 300 : y;
+    if (ox < 0 || ox >= 400 || oy < 0 || oy >= 300) JS_UI_OOB(ox, oy);
+}
+#define JS_UI_BOUNDS(x, y, w, h) js_ui_bounds(x, y, w, h)
 #endif
 #ifndef JS_UI_LAYOUT_RESET
 #define JS_UI_LAYOUT_RESET() ((void)0)
@@ -150,9 +159,9 @@ static JSValue js_ui_rect(JSContext *c, JSValue *t, int argc, JSValue *argv) {
     argc &= ~FRAME_CF_CTOR;
     int x = arg_int(argv, argc, 0, 0), y = arg_int(argv, argc, 1, 0), w = arg_int(argv, argc, 2, 0), h = arg_int(argv, argc, 3, 0), g = arg_int(argv, argc, 4, 0) & 15;
     if (w <= 0 || h <= 0) return JS_UNDEFINED;
+    JS_UI_BOUNDS(x, y, w, h);
     JS_UI_SHAPE(x, y, w, h, g, (w <= 3 || h <= 3) ? 2 : 0);
     int64_t xe = (int64_t)x + w, ye = (int64_t)y + h;
-    if (x < 0 || y < 0 || xe > 400 || ye > 300) JS_UI_OOB(x < 0 ? x : (xe > 400 ? 400 : (int)xe), y < 0 ? y : (ye > 300 ? 300 : (int)ye));
     if (xe > 400) xe = 400;
     if (ye > 300) ye = 300;
     for (int yy = y < 0 ? 0 : y; yy < ye; yy++) for (int xx = x < 0 ? 0 : x; xx < xe; xx++) px(xx, yy, ink(xx, yy, g));
@@ -272,6 +281,7 @@ static JSValue js_ui_text(JSContext *c, JSValue *t, int argc, JSValue *argv) {
         int step_x = used ? adv * scale : (cp < 128 ? 9 : 16) * scale;
         if (x > x0 && (int64_t)x + step_x > (int64_t)x0 + maxw) { x = x0; y += line_step; }
         if (cp != ' ') {
+            JS_UI_BOUNDS(x, y, step_x, glyph_h);
             if (x < tx1) tx1 = x;
             if (y < ty1) ty1 = y;
             if (x + step_x > tx2) tx2 = x + step_x;
@@ -327,12 +337,12 @@ static JSValue js_ui_rrect(JSContext *c, JSValue *t, int argc, JSValue *argv) {
     int w = arg_int(argv, argc, 2, 0), h = arg_int(argv, argc, 3, 0);
     int r = arg_int(argv, argc, 4, 8), g = arg_int(argv, argc, 5, 0) & 15;
     if (w <= 0 || h <= 0) return JS_UNDEFINED;
+    JS_UI_BOUNDS(x, y, w, h);
     JS_UI_SHAPE(x, y, w, h, g, (w <= 3 || h <= 3) ? 2 : 0);
     if (r < 0) r = 0;
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
     int64_t xe = (int64_t)x + w, ye = (int64_t)y + h;
-    if (x < 0 || y < 0 || xe > 400 || ye > 300) JS_UI_OOB(x < 0 ? x : (xe > 400 ? 400 : (int)xe), y < 0 ? y : (ye > 300 ? 300 : (int)ye));
     int x1 = clampi(x, 0, 400), y1 = clampi(y, 0, 300);
     int x2 = (int)(xe > 400 ? 400 : xe), y2 = (int)(ye > 300 ? 300 : ye);
     for (int yy = y1; yy < y2; yy++) {
@@ -351,6 +361,7 @@ static JSValue js_ui_rbox(JSContext *c, JSValue *t, int argc, JSValue *argv) {
     int r = arg_int(argv, argc, 4, 8), g = arg_int(argv, argc, 5, 0) & 15;
     int th = clampi(arg_int(argv, argc, 6, 1), 1, 12);
     if (w <= 0 || h <= 0) return JS_UNDEFINED;
+    JS_UI_BOUNDS(x, y, w, h);
     JS_UI_SHAPE(x, y, w, h, g, 1);
     if (r < 0) r = 0;
     if (r > w / 2) r = w / 2;
@@ -377,6 +388,7 @@ static JSValue js_ui_circle(JSContext *c, JSValue *t, int argc, JSValue *argv) {
     int r = arg_int(argv, argc, 2, 0), g = arg_int(argv, argc, 3, 0) & 15;
     if (r <= 0) return JS_UNDEFINED;
     cx = clampi(cx, -65536, 66036); cy = clampi(cy, -65536, 66036); if (r > 66036) r = 66036;
+    JS_UI_BOUNDS(cx - r, cy - r, 2 * r + 1, 2 * r + 1);
     JS_UI_SHAPE(cx - r, cy - r, r * 2, r * 2, g, 3);
     int x1 = (int)((int64_t)cx - r < 0 ? 0 : (int64_t)cx - r > 400 ? 400 : (int64_t)cx - r);
     int y1 = (int)((int64_t)cy - r < 0 ? 0 : (int64_t)cy - r > 300 ? 300 : (int64_t)cy - r);
@@ -407,6 +419,8 @@ static JSValue js_ui_line(JSContext *c, JSValue *t, int argc, JSValue *argv) {
     // ±8192 is ~20x past the screen edge and keeps cross*cross*16 inside int64.
     x0 = clampi(x0, -8192, 8592); x1 = clampi(x1, -8192, 8592);
     y0 = clampi(y0, -8192, 8592); y1 = clampi(y1, -8192, 8592);
+    JS_UI_BOUNDS(x0 - th / 2, y0 - th / 2, 2 * (th / 2) + 1, 2 * (th / 2) + 1);
+    JS_UI_BOUNDS(x1 - th / 2, y1 - th / 2, 2 * (th / 2) + 1, 2 * (th / 2) + 1);
     int minx = (int)clampi64((int64_t)(x0 < x1 ? x0 : x1) - th, 0, 400);
     int maxx = (int)clampi64((int64_t)(x0 > x1 ? x0 : x1) + th + 1, 0, 400);
     int miny = (int)clampi64((int64_t)(y0 < y1 ? y0 : y1) - th, 0, 300);
@@ -447,6 +461,7 @@ static JSValue js_ui_grad(JSContext *c, JSValue *t, int argc, JSValue *argv) {
     int g0 = arg_int(argv, argc, 4, 15) & 15, g1 = arg_int(argv, argc, 5, 10) & 15;
     int dir = arg_int(argv, argc, 6, 0); // 0=vertical, 1=horizontal, 2=diagonal
     if (w <= 0 || h <= 0) return JS_UNDEFINED;
+    JS_UI_BOUNDS(x, y, w, h);
     if (x <= 0 && y <= 0 && w >= 400 && h >= 300) JS_UI_LAYOUT_RESET();
     else JS_UI_SHAPE(x, y, w, h, (g0 + g1) / 2, 0);
     int x1 = clampi(x, 0, 400), y1 = clampi(y, 0, 300);
@@ -484,12 +499,11 @@ static JSValue js_ui_glass(JSContext *c, JSValue *t, int argc, JSValue *argv) {
     int tint = arg_int(argv, argc, 5, 14) & 15;
     int br = clampi(arg_int(argv, argc, 6, 6), 0, 12);
     if (w <= 4 || h <= 4) return JS_UNDEFINED;
+    JS_UI_BOUNDS(x, y, w, h);
     JS_UI_SHAPE(x, y, w, h, tint, 4);
     if (r < 0) r = 0;
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
-    int64_t xe = (int64_t)x + w, ye = (int64_t)y + h;
-    if (x < 0 || y < 0 || xe > 400 || ye > 300) JS_UI_OOB(x < 0 ? x : (xe > 400 ? 400 : (int)xe), y < 0 ? y : (ye > 300 ? 300 : (int)ye));
 
     // Step 1: Soft outer drop shadow (auto-tiered by waveform)
     if (dots_mode) {
