@@ -1033,6 +1033,8 @@ dialog.narrow { max-width: 480px; }
 #devicePublishMount details { border-top: 1px solid var(--line); padding-block: 12px; }
 #devicePublishMount summary { cursor: pointer; font-size: 13px; display: flex; justify-content: space-between; gap: 10px; }
 #devicePublishMount summary span { color: var(--muted); }
+#devicePublishMount summary::before { content: '›'; margin-right: 2px; }
+#devicePublishMount details[open] > summary::before { content: '⌄'; }
 #devicePublishMount small, #devicePublishMount p { overflow-wrap: anywhere; }
 .publish-warning { font-size: 12px; color: var(--bad); background: var(--bad-bg); border-radius: 6px; padding: 8px; margin-block: 8px; }
 .publish-checks, .publish-slots { list-style: none; padding: 0; font-size: 12px; }

@@ -6,7 +6,7 @@ import {CLIPBOARD_IMPORT, watchShareClipboard} from './share-reference.js';
 import {adapterSdkStatus, sdkPreamble} from './sdk-compat.js';
 import {lineageHtml} from './lineage.js';
 import {createApiAdapter} from './api-adapter.js';
-import {createDevicePublisher} from './device-publish.js?v=1';
+import {createDevicePublisher} from './device-publish.js?v=2';
 import {verifyPublishArtifact} from './device-transfer.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 

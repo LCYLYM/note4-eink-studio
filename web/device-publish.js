@@ -3,7 +3,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;'
 const checks = {revision: '当前修订', green: '绿灯核验', size: '安装包大小', sdk: 'SDK 兼容', adapter: '联网接口', transport: '设备能力'};
 const stages = {queued: '已排队', transferring: '传输中', written: '已写入', running: '已运行', failed: '发布失败'};
 const syncLabels = {unavailable: '不可用', in_sync: '已同步', studio_ahead: 'Studio 有更新', device_ahead: '设备有更新', conflict: '需要选择'};
-const button = (action, label, disabled = false, extra = '') => `<button type="button" class="btn sm soft" data-publish-action="${action}"${disabled ? ' disabled' : ''} ${extra}>${label}</button>`;
+const button = (action, label, disabled = false, extra = '') => `<button type="button" class="btn sm soft" data-publish-action="${action}"${disabled ? ' disabled' : ''}${extra.includes('id=') ? '' : ` id="publishAction-${action}"`} ${extra}>${label}</button>`;
 export const publishStageLabel = stage => Object.hasOwn(stages, stage) ? stages[stage] : '等待设备回执';
 export function publishSupport(device, transport, kind = 'publish') {
   return device?.device_sync?.version === 1 && ['wifi', 'usb'].includes(transport) && device.device_sync[transport]?.[kind]?.supported === true;
@@ -52,24 +52,24 @@ export function devicePublishHtml(state, context) {
       `id="publishTransport-${t}" aria-pressed="${t === target.transport}"`)).join('')}${button('settings', '设备设置', state.busy)}</div>
     ${stale || context.dirty || context.busy || context.error ? `<p class="publish-warning" role="status">${stale ? '作品已换版，请重新打开发布' : context.dirty ? '源码尚未保存，保存后再发布或同步' : context.busy ? '制作完成后再发布' : '请先修复预览错误'}</p>` : ''}
     ${state.error ? `<p class="publish-warning" role="status">${esc(state.error)}</p>` : ''}
-    ${!device ? `<div class="publish-empty">${button('settings', '＋ 添加设备')}${context.canUsb ? button('connect', 'USB 连接') : ''}</div>` : `
+    ${!device ? `<div class="publish-empty">${button('settings', '＋ 添加设备', false, 'id="publishAddDevice"')}${context.canUsb ? button('connect', 'USB 连接') : ''}</div>` : `
     <section class="publish-receipt" aria-label="发布回执">${device.simulated === true ? '<p class="publish-warning">模拟目标，不是实体设备回执。</p>' : ''}<div class="publish-receipt-head"><b role="status">${state.busy ? '正在提交…' : pub ? publishStageLabel(pub.stage) : state.loading ? '检查设备…' : '发布到 NOTE4'}</b><small>${pub ? 'v' + esc(pub.manifest.rev) : device.online ? '设备在线' : '设备离线 · 可等待同步'}</small></div>
     ${pub ? `<ol class="publish-stages">${['queued', 'transferring', 'written', 'running'].map(stage => `<li${stage === pub.stage ? ' aria-current="step"' : ''}>${stages[stage]}</li>`).join('')}</ol>
       ${progress && Number.isFinite(progress.total_bytes) && progress.total_bytes > 0 ? `<progress aria-label="设备确认的传输进度" max="${progress.total_bytes}" value="${Math.min(progress.total_bytes, Math.max(0, progress.received_bytes || 0))}"></progress>` : ''}
       ${pub.stage === 'running' ? '<p class="small">设备已确认运行此安装包，不代表持续在线。</p>' : pub.stage === 'failed' ? '<p class="publish-warning">设备未完成此发布，可明确重试。</p>' : '<p class="small">以设备回执为准，传输完成不等于已运行。</p>'}` : ''}
     ${state.observationEnded ? '<p class="small">暂未收到新的回执，可手动刷新。</p>' : ''}
-    <details id="publishChecks"><summary>发布前检查 <span class="num">${preflightPassed}/${Object.keys(checks).length}</span></summary>
+    <details id="publishChecks"><summary id="publishChecksToggle">发布前检查 <span class="num">${preflightPassed}/${Object.keys(checks).length}</span></summary>
       <ul class="publish-checks">${diagnostic.map(d => `<li><span aria-label="${d.status === 'pass' ? '通过' : d.status === 'blocked' ? '阻塞' : '未检查'}">${d.status === 'pass' ? '✓' : '—'}</span><b>${checks[d.check]}</b>${d.status !== 'pass' && typeof d.message === 'string' ? `<small>${esc(d.message.slice(0, 240))}</small>` : ''}</li>`).join('') || '<li>检查结果暂不可用</li>'}</ul></details>
     ${target.transport === 'usb' && (!context.usbReady || context.usbDeviceId !== target.device_id) ? `<p class="small">${context.canUsb ? '连接并确认同一台 USB 设备后可写入。' : 'USB 写入需使用电脑端 Chrome 或 Edge。'}</p>${context.canUsb ? button('connect', 'USB 连接', locked) : ''}` : ''}
     <button type="button" class="btn solid publish-primary" data-publish-action="publish" id="publishConfirm"${!ready || pub && !['failed'].includes(pub.stage) ? ' disabled' : ''}>${state.requestId && !pub ? '查询上次提交结果' : pub?.stage === 'failed' ? '重新发布此修订' : '↑ 发布 v' + target.rev}</button>
-    ${!publishSupport(device, target.transport) ? `<details id="publishLegacy"><summary>当前固件未支持新版发布</summary><p class="small">旧版写入不具备新版发布回执与同步保证。</p>${button('legacy', '使用旧版写入', locked || target.transport === 'wifi' && !device.wifi || target.transport === 'usb' && (!context.usbReady || context.usbDeviceId !== target.device_id))}</details>` : ''}
-    <details id="publishSync"><summary>同步 <span>${syncLabels[snapshot?.status] || '未知'}</span></summary>
+    ${!publishSupport(device, target.transport) ? `<details id="publishLegacy"><summary id="publishLegacyToggle">当前固件未支持新版发布</summary><p class="small">旧版写入不具备新版发布回执与同步保证。</p>${button('legacy', '使用旧版写入', locked || target.transport === 'wifi' && !device.wifi || target.transport === 'usb' && (!context.usbReady || context.usbDeviceId !== target.device_id))}</details>` : ''}
+    <details id="publishSync"><summary id="publishSyncToggle">同步 <span>${syncLabels[snapshot?.status] || '未知'}</span></summary>
       ${snapshot && snapshot.status !== 'unavailable' ? `<div class="publish-heads"><span>Studio ${snapshot.studio ? 'v' + esc(snapshot.studio.rev) : '—'}</span><span>设备 ${snapshot.device ? 'v' + esc(snapshot.device.rev) : '—'}</span></div>
       ${snapshot.status === 'conflict' ? '<p class="small">两侧都有改动，请明确选择保留哪一侧。</p>' : ''}
       ${snapshot.pending ? '<p class="small" role="status">同步已排队，等待设备确认</p>' : ''}
       <div class="publish-actions">${actions.map(action => button('sync-' + action, action === 'push' ? '↑ 保留 Studio 状态' : '↓ 取回设备状态', false,
         `id="publishSync-${action}" data-token="${esc(snapshot.sync_token)}"`)).join('')}</div><p class="small">应用数据单独同步，不覆盖源码草稿。</p>` : '<p class="small">当前设备尚无可同步的已验证状态。</p>'}</details>
-    <details id="publishRing"><summary>离线版本 <span>${ring?.supported ? (ring.source === 'simulator' ? '模拟器' : '设备回报') : '未支持'}</span></summary>
+    <details id="publishRing"><summary id="publishRingToggle">离线版本 <span>${ring?.supported ? (ring.source === 'simulator' ? '模拟器' : '设备回报') : '未支持'}</span></summary>
       ${ring?.supported ? `${ring.source === 'simulator' ? '<p class="publish-warning">模拟器槽位，不是实体设备回执。</p>' : ''}<ol class="publish-slots">${ring.slots.map((slot, index) => {
         const valid = slot && slot.slot === index && Number.isSafeInteger(slot.local_rev) && typeof slot.identity?.id === 'string';
         const active = valid && ring.active_slot === index && ring.active_identity?.id === slot.identity.id;

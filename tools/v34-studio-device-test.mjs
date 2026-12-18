@@ -19,9 +19,20 @@ function harness() {
   let clock = 0, nextId = 0, uuid = 0, handler;
   const context = {view: 'app', work: {id: 'one', rev: 8}, devices: [structuredClone(supported)], deviceId: 'paired',
     usbDeviceId: '', usbReady: false, canUsb: false, dirty: false, busy: false, error: ''};
-  const root = {isConnected: true, innerHTML: '', addEventListener() {}, querySelectorAll: () => [], contains: el => !!el?.inside};
+  const nodes = new Map();
+  let markup = '';
+  const root = {isConnected: true, addEventListener() {}, contains: el => !!el?.inside,
+    querySelectorAll: () => [...nodes.values()].filter(node => node.tagName === 'DETAILS' && node.open),
+    get innerHTML() { return markup; },
+    set innerHTML(value) {
+      markup = value; nodes.clear();
+      for (const match of value.matchAll(/<(\w+)\b[^>]*\bid="([^"]+)"/g)) {
+        const id = match[2]; nodes.set(id, {id, tagName: match[1].toUpperCase(), inside: true, open: false,
+          focus() { doc.activeElement = this; }});
+      }
+    }};
   const modal = {open: true, scrollTop: 83, addEventListener() {}, close() { this.open = false; }};
-  const doc = {hidden: false, activeElement: {id: 'prompt', inside: false}, getElementById: id => id === 'dialog' ? modal : id === 'devicePublishMount' ? root : null,
+  const doc = {hidden: false, activeElement: {id: 'prompt', inside: false}, getElementById: id => id === 'dialog' ? modal : id === 'devicePublishMount' ? root : nodes.get(id) || null,
     addEventListener: (type, fn) => listeners.set(type, fn)};
   const controller = createDevicePublisher({
     api: async (...args) => { calls.push(args); return handler(...args); },
@@ -47,6 +58,17 @@ for (const change of [p => p.rev++, p => p.last_green_rev--, p => p.current_rev+
 }
 assert.equal(publishStageLabel('written'), '已写入');
 assert.equal(publishStageLabel('completed'), '等待设备回执', 'legacy completion is not a running receipt');
+{
+  const h = harness(); await h.controller.open();
+  h.doc.getElementById('publishChecks').open = true;
+  const summary = h.doc.getElementById('publishChecksToggle');
+  summary.focus();
+  await h.controller.refresh();
+  assert.equal(h.doc.activeElement.id, 'publishChecksToggle');
+  assert.notEqual(h.doc.activeElement, summary, 'refresh restores focus onto the replaced summary node');
+  assert.equal(h.doc.getElementById('publishChecks').open, true);
+  assert.equal(h.modal.scrollTop, 83);
+}
 {
   const h = harness(); await h.controller.open();
   assert.equal(h.calls.filter(([, method]) => method === 'POST').length, 1, 'opening only posts read-only preflight');
