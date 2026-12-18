@@ -66,6 +66,20 @@ try {
   assert.equal(legacy.ok, true, legacy.error);
   assert.deepEqual(legacy.steps.map(step => step.state.scene), [0, 0, 1, 1, 1, 2, 0]);
   console.log('ok review: real WASM reaches Timer, Checklist and Daily Stats using only firmware up/down/ok');
+  const touch = (x, y, changed, state) => ({type: 'touch', gesture: 'tap', x, y, expect: {changed, state}});
+  const hint = await platform.callTool('run_playtest', {work_id: work.id, base_rev: work.rev, steps: [
+    touch(222, 260, false, {scene: 0, seconds: 1500, running: false}),
+    {type: 'key', key: 'up'},
+    touch(60, 260, true, {running: true}),
+    {type: 'tick', ms: 1000, expect: {state: {seconds: 299}}},
+    touch(222, 260, true, {scene: 1, seconds: 299, running: true}),
+    {type: 'tick', ms: 1000, expect: {changed: false, state: {scene: 1, seconds: 298, running: true}}},
+    touch(60, 24, true, {scene: 0, seconds: 298}),
+    touch(60, 260, true, {seconds: 298, running: false}),
+    touch(300, 260, true, {scene: 0, seconds: 300, running: false}),
+  ]}, {id: 'dev-user', works: null});
+  assert.equal(hint.ok, true, JSON.stringify({step: hint.failed_step, error: hint.error}));
+  console.log('ok review: tapping the right side of the checklist hint preserves the running countdown; pause and reset stay separate');
 
   const realVm = await Note4Vm.create(await readFile(join(root, 'wasm/note4_vm.wasm')),
     await readFile(join(root, 'firmware/main/js_font16.bin')), 300);

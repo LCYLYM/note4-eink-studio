@@ -90,9 +90,11 @@ function on_touch(gesture, x, y) {
   if (gesture !== 'tap') return;
   if (y < 46) return selectScene(Math.min(2, Math.floor(x / 133)));
   if (scene === 0 && y >= 184 && y < 226) resetTimer(Math.min(2, Math.floor(x / 133)));
-  if (scene === 0 && y >= 242) {
-    if (x < 200) toggleTimer();
-    else resetTimer(preset);
+  if (scene === 0 && y >= 242 && y < 282) {
+    if (x < 135) toggleTimer();
+    else if (x >= 265) resetTimer(preset);
+    else if (preset === data.presets.length - 1) selectScene(1);
+    return;
   }
   if (scene === 1 && y >= 66 && y < 66 + 38 * data.tasks.length) {
     var row = Math.floor((y - 66) / 38);
