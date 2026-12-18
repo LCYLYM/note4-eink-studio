@@ -103,6 +103,8 @@ const S = {
   relay: null,
   inspectorTab: 'code',
   inspectorFile: '',
+  agentOpen: false,
+  agentTab: 'plan',
   openDet: {settings: false, code: false},
   simTextOpen: false,
   netLogs: [],
@@ -571,6 +573,8 @@ async function openWork(id, known) {
   S.revisions = [];
   S.tasks = [];
   S.inspectorFile = '';
+  S.agentOpen = false;
+  S.agentTab = 'plan';
   S.recording = null;
   S.relay = null;
   S.openDet = {settings: false, code: false};
@@ -1401,18 +1405,85 @@ function nextSuggestions() {
     text && !/[\r\n]/.test(text) && [...text].length <= 14))].slice(0, 3);
 }
 
-function agentPlanHtml(plan) {
+function agentPlanHtml(plan, expanded = false) {
   const statuses = {pending: '待开始', doing: '进行中', done: '已验证'};
   const steps = Array.isArray(plan) ? plan.filter(step => typeof step?.title === 'string' &&
     typeof step.verify_case === 'string' && Object.hasOwn(statuses, step.status)).slice(0, 6) : [];
   if (!steps.length) return '';
   const done = steps.filter(step => step.status === 'done').length;
   const current = steps.find(step => step.status === 'doing');
-  return `<details class="agent-plan">
+  return `<details class="agent-plan"${expanded ? ' open' : ''}>
     <summary><span>计划 ${done}/${steps.length}${current ? ' · ' + esc(current.title) : ''}</span>
       <progress aria-label="计划进度" max="${steps.length}" value="${done}"></progress></summary>
     <ol>${steps.map(step => `<li><b>${esc(step.title)}</b> · ${statuses[step.status]}<small>验证：${esc(step.verify_case)}</small></li>`).join('')}</ol>
   </details>`;
+}
+
+// A compact project lens, not a second chat. Only persisted work/task data is shown.
+function studioIcon(name) {
+  const paths = {
+    project: '<path d="M3 7h7l2-3h9v16H3z"/>',
+    plan: '<path d="m3 6 2 2 3-4M11 6h10M3 13h5m3 0h10M3 20h5m3 0h10"/>',
+    recovery: '<path d="M4 4v6h6M4 10a8 8 0 1 1 0 5"/>',
+    check: '<path d="m5 12 4 4L19 6"/>',
+    chevron: '<path d="m9 5 7 7-7 7"/>',
+    file: '<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 13h8m-8 4h6"/>',
+    wiki: '<path d="M12 5v16m0-16C9 3 5 3 2 4v15c4-1 7 0 10 2 3-2 6-3 10-2V4c-3-1-7-1-10 1z"/>',
+  };
+  return `<svg class="studio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
+}
+
+function currentAgentTask() {
+  return S.task?.work_id === S.work?.id ? S.task : S.tasks.filter(t => t.work_id === S.work?.id).at(-1);
+}
+
+function agentWorkspaceHtml() {
+  if (!S.work) return '';
+  const t = currentAgentTask(), w = S.work;
+  const busy = !!S.pendingMsg || ACTIVE.includes(t?.state);
+  const recoverable = !busy && ['failed', 'paused'].includes(t?.state);
+  const green = w.last_green_rev === w.rev;
+  const state = busy ? '制作中' : recoverable ? '待修复' : green ? '已验证' : '草稿';
+  const tone = busy ? 'working' : recoverable ? 'attention' : green ? 'verified' : 'draft';
+  const files = w.spec.js.files;
+  const paths = files ? Object.keys(files).sort() : [];
+  const tabs = [['plan', '计划'], ['project', '工程'], ['recovery', '恢复']];
+  let body = '';
+  if (S.agentTab === 'project') {
+    body = `<div class="agent-facts"><span>v${w.rev}</span><span>${paths.length ? paths.length + ' 个文件' : '单文件应用'}</span><span>${kb(bytes(w.spec.js.source))} KB</span></div>
+      <div class="agent-files">${(paths.length ? paths : ['应用源码']).map(path => `<button type="button" class="agent-file" data-act="agentFile" data-path="${esc(paths.length ? path : '')}">${studioIcon('file')}<span>${esc(path)}</span><small class="num">${kb(bytes(paths.length ? files[path] : w.spec.js.source))} KB</small>${studioIcon('chevron')}</button>`).join('')}</div>`;
+  } else if (S.agentTab === 'recovery') {
+    body = `<div class="agent-checkpoint">${studioIcon('recovery')}<div><b>${w.last_green_rev ? '已验证版本 v' + w.last_green_rev : '还没有已验证版本'}</b><small>${green ? '当前版本已通过核验' : w.last_green_rev ? '当前草稿 v' + w.rev : '完成制作后保留恢复点'}</small></div></div>
+      ${recoverable ? `<p class="agent-error">${esc(friendlyTaskError(t.error))}</p><button type="button" class="btn sm solid" data-act="resumeTask" data-id="${esc(t.id)}">继续修复</button>` : ''}
+      <div class="agent-actions">${greenRestoreHtml()}${greenDiffButtonHtml()}</div>`;
+  } else {
+    body = agentPlanHtml(t?.plan, true) || `<div class="agent-empty">${studioIcon('plan')}<span>${busy ? '正在整理计划' : '还没有制作计划'}</span></div>`;
+  }
+  const steps = Array.isArray(t?.plan) ? t.plan.filter(s => typeof s?.title === 'string' && typeof s.verify_case === 'string' && ['pending', 'doing', 'done'].includes(s.status)).slice(0, 6) : [];
+  const count = steps.length ? steps.filter(s => s.status === 'done').length + '/' + steps.length : '';
+  return `<section class="agent-workspace" aria-label="Agent 制作记录">
+    <button type="button" class="agent-toggle" data-act="toggleAgent" aria-expanded="${S.agentOpen}" aria-controls="agentWorkspaceBody">
+      ${studioIcon('project')}<b>制作记录</b><span class="agent-state ${tone}"><i aria-hidden="true"></i>${state}</span><span class="agent-summary num">${count ? '计划 ' + count : 'v' + w.rev}</span>${studioIcon('chevron')}
+    </button>
+    <div id="agentWorkspaceBody"${S.agentOpen ? '' : ' hidden'}>
+      <div class="agent-tabs" role="tablist" aria-label="制作记录">${tabs.map(([key, label]) => `<button type="button" id="agentTab-${key}" role="tab" data-act="agentTab" data-tab="${key}" aria-controls="agentPanel" aria-selected="${S.agentTab === key}" tabindex="${S.agentTab === key ? 0 : -1}">${studioIcon(key)}${label}</button>`).join('')}</div>
+      <div id="agentPanel" class="agent-panel" role="tabpanel" aria-labelledby="agentTab-${S.agentTab}" tabindex="0">${body}</div>
+    </div>
+  </section>`;
+}
+
+function renderAgentWorkspace() {
+  const mount = $('#agentMount');
+  if (!mount) return;
+  const html = agentWorkspaceHtml();
+  if (mount.agentHtml === html) return;
+  const focused = mount.contains(document.activeElement) ? document.activeElement?.id : null;
+  const scroll = mount.querySelector('.agent-panel')?.scrollTop || 0;
+  mount.innerHTML = html;
+  mount.agentHtml = html;
+  if (focused) document.getElementById(focused)?.focus({preventScroll: true});
+  const panel = mount.querySelector('.agent-panel');
+  if (panel) panel.scrollTop = scroll;
 }
 
 function renderTimelineHtml() {
@@ -1460,6 +1531,7 @@ function renderTimelineHtml() {
 }
 
 function renderStream() {
+  renderAgentWorkspace();
   const el = $('#stream'), t = S.task;
   if (!el) return;
   if (S.pendingMsg && (!t || !ACTIVE.includes(t.state))) {
@@ -1815,12 +1887,14 @@ function appHtml() {
 
         <div id="connBar">${dataBarHtml()}</div>
 
+        <div id="agentMount">${agentWorkspaceHtml()}</div>
+
         <section class="chat-box">
           <div id="timelineMount">${renderTimelineHtml()}</div>
           <div id="stream"></div>
           <div class="green-restore">${greenRestoreHtml()}</div>
           <form data-form="change" class="composer">
-            <textarea id="prompt" rows="2" aria-label="向 AI 提问或描述想怎么改这个应用" placeholder="${busy ? 'AI 正在回复中...' : '直接提问了解用法，或说想怎么改，比如「你可以干什么？」「把字放大」「多加一页统计」...'}" ${busy ? 'disabled' : ''}></textarea>
+            <textarea id="prompt" rows="2" aria-label="向 AI 提问或描述想怎么改这个应用" placeholder="${busy ? '正在制作…' : '想改哪里？'}" ${busy ? 'disabled' : ''}></textarea>
             <div class="composer-foot">
               <span class="small" style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
                 ${S.aiCred?.configured
@@ -2067,6 +2141,27 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
+  toggleAgent: () => { S.agentOpen = !S.agentOpen; renderAgentWorkspace(); },
+  agentTab: b => {
+    if (!['plan', 'project', 'recovery'].includes(b.dataset.tab)) return;
+    S.agentTab = b.dataset.tab;
+    renderAgentWorkspace();
+    document.getElementById('agentTab-' + S.agentTab)?.focus({preventScroll: true});
+  },
+  agentFile: b => {
+    if (sourceDirty()) return tell('请先保存源码，再切换文件');
+    const path = b.dataset.path;
+    if (path && !Object.hasOwn(S.work?.spec.js.files || {}, path)) return;
+    S.inspectorFile = path;
+    S.inspectorTab = 'code';
+    S.openDet.code = true;
+    const details = $('#detCode');
+    if (details) details.open = true;
+    $$('#inspectorTabs .clip-tab').forEach(tab => tab.setAttribute('aria-selected', String(tab.dataset.tab === 'code')));
+    renderInspectorBody();
+    $('#source')?.focus({preventScroll: true});
+    details?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  },
   exportProjectBundle,
   chooseProjectBundle: () => $('#projectBundleInput')?.click(),
   greenDiff: async () => {
@@ -2671,6 +2766,14 @@ document.addEventListener('change', e => {
 
 let kbEnterDown = false;
 document.addEventListener('keydown', e => {
+  if (e.target.getAttribute?.('role') === 'tab' && e.target.closest?.('.agent-tabs') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+    const tabs = [...e.target.parentElement.querySelectorAll('[role="tab"]')];
+    const index = tabs.indexOf(e.target);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    e.preventDefault();
+    ACTS.agentTab(tabs[next]);
+    return;
+  }
   if (e.target.id === 'prompt' && !e.target.disabled && e.key === 'Tab' &&
       !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
     const prefix = e.target.value.trim(), suggestions = nextSuggestions();
