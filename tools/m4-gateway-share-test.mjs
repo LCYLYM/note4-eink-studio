@@ -4,6 +4,7 @@ import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {gzipSync} from 'node:zlib';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {createStorage} from '../server/scripts/storage.mjs';
 import definition from '../shared/unified-app/water-tracker-v1.json' with {type: 'json'};
@@ -46,7 +47,10 @@ try {
     assert.equal(wav.toString('ascii', 36, 40), 'data');
     assert.equal(wav.readUInt32LE(40), wav.length - 44);
     adapterPcm = wav.subarray(44);
-    return Response.json({text: 'adapter fixture'});
+    const decoded = JSON.stringify({text: 'adapter fixture'});
+    return upstream === 1 ? new Response(decoded, {headers: {
+      'content-encoding': 'gzip', 'content-length': String(gzipSync(decoded).byteLength)
+    }}) : Response.json({text: 'adapter fixture'});
   });
   let calls = 0, hold, lastWav;
   const provider = {async transcribe(wav, signal) {
@@ -97,6 +101,12 @@ try {
   assert.equal(calls, 1);
   assert.ok(lastWav.every(b => b === 0));
   assert.ok(adapterSignal instanceof AbortSignal);
+  const oversized = JSON.stringify({text: 'x'.repeat(16_384)});
+  const oversizedAdapter = new DeepSeekAsrProvider('https://asr.example.test/api/v1/tools/asr', 'asr-fixture',
+    async () => new Response(oversized, {headers: {
+      'content-encoding': 'gzip', 'content-length': String(gzipSync(oversized).byteLength)
+    }}));
+  await assert.rejects(oversizedAdapter.transcribe(new Uint8Array(), new AbortController().signal), /Invalid ASR response/);
   assert.equal(await new OfflineAsrProvider().transcribe(new Uint8Array(), new AbortController().signal), 'offline mock');
   console.log('ok voice: serial upload, exact 4096 B boundary, authentication, same ack on retry, WAV adapter');
 
