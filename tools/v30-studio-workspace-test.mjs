@@ -55,8 +55,10 @@ assert.match(agentWorkspaceHtml(), /还没有制作计划/);
 S.task.agent_state = {
   round: 5,
   plan: [{title: '验收', verify_case: 'legacy', acceptance: '正文<不越界>', status: 'done'}],
-  context: {used_tokens: 3500, budget_tokens: 10000, compactions: 2, pinned: true},
-  project_wiki: {revision: 7, purpose: '<script>purpose</script>', documents: [{path: '<notes>.md'}, {path: 'removed.md'}]},
+  context: {used_tokens: 3500, budget_tokens: 10000, compactions: 2, pinned: true, deduped_tokens: 1200},
+  project_wiki: {revision: 7, purpose: '<script>purpose</script>', documents: [{path: '<notes>.md'}, {path: 'removed.md'}],
+    contracts: [{kind: 'symbol', from: '<view>.js', to: 'state.js', line: 3, symbol: '<state>'},
+      {kind: 'UNKNOWN_PRIVATE_KIND', from: 'bad.js', to: 'hidden.js', line: 1}]},
   changeset: {base_rev: 7, revision: 8, status: 'rejected', files: [{path: '<main>.js', action: 'edit'}]},
   checkpoint: {revision: 8, at: Date.now()},
   recovery: [{round: 5, at: Date.now(), kind: 'model_retry', code: 'INTERNAL_RAW_VALUE'},
@@ -67,6 +69,11 @@ S.agentTab = 'wiki';
 html = agentWorkspaceHtml();
 assert.match(html, /&lt;script&gt;purpose&lt;\/script&gt;/);
 assert.match(html, /历史快照/);
+assert.match(html, /去重约 1.2K/);
+assert.match(html, /1 处文件关联/);
+assert.match(html, /&lt;view&gt;\.js:3/);
+assert.match(html, /&lt;state&gt;/);
+assert.doesNotMatch(html, /UNKNOWN_PRIVATE_KIND|hidden\.js/);
 assert.match(html, /Wiki 已固定至上轮/);
 assert.match(html, /压缩 2 次/);
 assert.match(html, /约 35%/);
