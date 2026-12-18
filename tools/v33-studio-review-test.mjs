@@ -218,9 +218,12 @@ for (const replace of [h => { h.S.work = {...h.S.work, id: 'two'}; },
   const h = harness();
   const focus = {id: 'agentTab-recovery', tagName: 'BUTTON', focus() { h.document.activeElement = this; }};
   h.elements.set('#agentMount', {contains: node => node === focus});
-  h.elements.set('#agentPanel', {scrollTop: 120});
+  const disclosure = {open: true};
+  let scroll = 120;
+  h.elements.set('#agentPanel', {get scrollTop() { return scroll; },
+    set scrollTop(value) { scroll = disclosure.open ? value : 0; }});
   h.elements.set('#agentTab-recovery', focus);
-  h.elements.set('.agent-contracts', {open: true});
+  h.elements.set('.agent-contracts', disclosure);
   h.document.activeElement = focus;
   h.captureAgentView();
   const saved = h.readAgentView();
@@ -228,9 +231,10 @@ for (const replace of [h => { h.S.work = {...h.S.work, id: 'two'}; },
   assert.equal(saved.focus, focus.id);
   assert.doesNotMatch([...h.session.values()][0], /var n|source|prompt|credential/);
   h.elements.get('#agentPanel').scrollTop = 0;
+  disclosure.open = false; // Browser reload starts with a collapsed, non-scrollable disclosure.
   h.document.activeElement = {tagName: 'BODY'};
   h.restoreAgentView(saved);
-  assert.equal(h.elements.get('#agentPanel').scrollTop, 120);
+  assert.equal(h.elements.get('#agentPanel').scrollTop, 120, 'reopen disclosures before restoring browser-clamped scroll');
   assert.equal(h.document.activeElement, focus);
   const prompt = {tagName: 'TEXTAREA', id: 'prompt'};
   h.document.activeElement = prompt;

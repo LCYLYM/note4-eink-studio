@@ -1759,11 +1759,12 @@ function restoreAgentView(saved) {
   // A person may already be typing while the initial history request is loading.
   const focused = document.activeElement;
   if (focused && focused.tagName !== 'BODY' && focused.tagName !== 'HTML') return;
-  const panel = $('#agentPanel');
-  if (panel && Number.isFinite(saved.scroll)) panel.scrollTop = Math.max(0, Math.min(saved.scroll, 100000));
   const contracts = $('.agent-contracts'), repair = $('.agent-repair-details');
   if (contracts) contracts.open = saved.contracts === true;
   if (repair) repair.open = saved.repair === true;
+  // Closed disclosures shrink the scroll range. Expand them before setting the offset.
+  const panel = $('#agentPanel');
+  if (panel && Number.isFinite(saved.scroll)) panel.scrollTop = Math.max(0, Math.min(saved.scroll, 100000));
   const target = typeof saved.focus === 'string' ? document.getElementById(saved.focus) : null;
   if (S.agentOpen && target && $('#agentMount')?.contains(target) && !target.disabled) target.focus({preventScroll: true});
 }
