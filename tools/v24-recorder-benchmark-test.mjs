@@ -76,6 +76,8 @@ try {
   let executions = 0;
   let presented = true;
   let nextTick, focusRounds = 0;
+  let vmStore, heroLoad;
+  const keys = [];
   const listeners = new Map(), touches = [], utterances = [];
   const voiceInput = {value: '模拟语音'};
   const voiceSubmit = {}, voiceToggle = {};
@@ -85,9 +87,10 @@ try {
     getBoundingClientRect: () => ({left: 10, top: 20, width: 200, height: 150})};
   const browser = runInNewContext(code.slice(0, code.indexOf('\nboot().catch(')).replace(/^import .*;$/gm, '') + `
     vm = fakeVm;
-    ({S, recordPreviewInput, playtestTouchInput, playtestPoint, recorderHtml, save, syncRecorderVoice, animateLoop,
+    ({S, ACTS, press, recordPreviewInput, playtestTouchInput, playtestPoint, recorderHtml, save, syncRecorderVoice, animateLoop,
       stubPreview(restart, request) { run = restart; api = request; },
-      stubAfterRun(callback) { afterRun = callback; }});
+      stubAfterRun(callback) { afterRun = callback; },
+      stubRender(callback) { render = () => callback(runHero(S.heroId, true)); }});
   `, {
     document: {body: {insertAdjacentHTML() {}}, querySelector: selector => controls[selector] ?? null,
       addEventListener(type, listener) { listeners.set(type, listener); }},
@@ -95,8 +98,11 @@ try {
     createSimHardwareVoice: ({getCtx}) => { hardwareContext = getCtx; return {idleHint: () => ''}; }, structuredClone,
     runSimulatorVoiceTurn: ({utterance}) => utterances.push(utterance),
     setTimeout: callback => { nextTick = callback; }, clearTimeout: () => { nextTick = null; },
+    clearInterval() {}, interruptSimulatorVoice() {}, location: {hash: ''},
     fakeVm: {pixels: () => Uint8Array.of(executions), oob: () => ({count: 0}), dirty: () => presented,
-      tickMs: () => 1000, tick: () => { focusRounds++; return 0; }, store: () => ({focusRounds: String(focusRounds)}),
+      tickMs: () => 1000, tick: () => { focusRounds++; return 0; }, store: () => vmStore ?? {focusRounds: String(focusRounds)},
+      setClock() {}, start(source, store) { assert.equal(source, 'home-template'); vmStore = store; return 0; },
+      key(key) { keys.push(key); vmStore = {...vmStore, key}; return 0; },
       playtestTouch(...args) { touches.push(args); return run(); }},
   });
   const work = loaded[1];
@@ -217,6 +223,20 @@ try {
   assert.equal(focusRounds, 1);
   assert.deepEqual(browser.S.store, {focusRounds: '1'});
   console.log('ok review: an idle live tick syncs saved rounds and recording leaves the snapshot intact');
+  browser.S.heroStore = {home: 'preserved'};
+  browser.S.tplCache.set(browser.S.heroId, {source: 'home-template'});
+  browser.stubRender(load => { heroLoad = load; });
+  browser.stubPreview(null, async () => ({templates: [], works: []}));
+  const leaving = browser.ACTS.home();
+  assert.equal(browser.S.recording, null);
+  browser.press('up');
+  assert.deepEqual(keys, []);
+  await leaving;
+  await heroLoad;
+  browser.press('down');
+  assert.deepEqual(keys, ['down']);
+  assert.deepEqual(browser.S.heroStore, {home: 'preserved', key: 'down'});
+  console.log('ok review: leaving a recording clears its VM guard and home keys target the restored hero');
   console.log('V2.4 PASS: contrast linter, benchmark loader, and interactive Playtest recorder.');
 } finally {
   storage.close();

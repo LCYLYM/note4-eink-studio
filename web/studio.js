@@ -121,6 +121,7 @@ const S = {
 
 const usb = new Note4USB();
 let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false;
+let heroStarting = false;
 const previewAutoNetAt = new Map();
 const simHwVoice = createSimHardwareVoice({
   getCtx: () => ({vm, work: S.work, voiceMode: S.view === 'app' && !voiceSimulationBlocked() ? (S.work?.spec?.js?.voice?.mode || 'off') : 'off'}),
@@ -445,10 +446,12 @@ async function runHero(id = S.heroId, keepStore = false) {
   }
   if (S.view !== 'home' || S.heroId !== id) return;
   await attachFrames(tpl);
+  if (S.view !== 'home' || S.heroId !== id) return;
   vm.setClock(undefined);
   vm.onNet = q => pump(q);
   vm.start(tpl.source, keepStore ? S.heroStore : {}, tpl.refresh ?? 'fast', tpl.asset ? 64 : 0);
   S.heroStore = vm.store();
+  heroStarting = false;
   vm.dirty();
   paint();
   updateHeroMeta();
@@ -509,6 +512,7 @@ function press(k) {
     afterRun(code, '按键 ' + k);
     vm.dirty();
   } else if (S.view === 'home') {
+    if (heroStarting) return;
     vm.key(k);
     S.heroStore = vm.store();
     vm.dirty();
@@ -2271,6 +2275,11 @@ const ACTS = {
     stopFollow();
     S.task = null;
     interruptSimulatorVoice();
+    if (S.view === 'app') {
+      clearTimeout(tickTimer);
+      S.recording = null;
+      heroStarting = true;
+    }
     S.view = 'home';
     S.work = null;
     S.relay = null;
