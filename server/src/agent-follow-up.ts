@@ -10,7 +10,7 @@ export function newFollowUp(work: any, now = Date.now()): AgentFollowUp {
     target: {work_id: work.id, revision: work.rev, evidence: work.spec.kind === 'js' ? 'wasm' : 'compile',
       require_green: !!work.spec.js?.files},
     status: 'pending', last_known: 'awaiting_check', stop_when: 'revision_outcome_or_observation_window',
-    observe_until: now + 5 * minute, next_check_at: now + minute,
+    observe_until: now + 5 * minute, next_check_at: now,
   };
 }
 

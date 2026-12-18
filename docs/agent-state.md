@@ -44,7 +44,8 @@ at `next_check_at` and announce only materially new outcomes. Do not treat
 `pending` or a moved check time as a new progress message.
 
 The platform rechecks only the saved revision using fixture-only WASM/compile
-and, where relevant, its green marker. It stops on a confirmed outcome, a
+and, where relevant, its green marker. Task completion schedules the first
+check; temporary engine failures use bounded retry delays. It stops on a confirmed outcome, a
 replaced/cancelled/archived target, or the end of the five-minute local
 observation window. `POST /api/ai/tasks/:id/cancel` stops a pending check
 without cancelling the completed task. A `review_repair` proposal requires a
@@ -58,6 +59,9 @@ Each diagnostic is `{kind,path,line,related_paths,symbol?}`. The kind is
 for the affected reference. At most 12 files and eight diagnostics are public;
 no file contents or store keys are returned. Evidence is `not_checked`,
 `finish_gate_passed`, `finish_gate_failed`, or `verification_unavailable`.
+The server can prepare a candidate for one unambiguous identifier-only rename
+and its static direct callers. Other contract failures provide guidance; no
+replacement is guessed for ambiguous symbols, file paths or storage keys.
 
 Read the proposal via normal task GET/SSE. Only `pending` with
 `finish_gate_passed` is approvable. An explicit user decision sends
