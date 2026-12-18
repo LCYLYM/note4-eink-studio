@@ -57,7 +57,8 @@ export function ecosystemHtml(state, context, now = Date.now()) {
         const allowed = adapter.permission === 'browser-anonymous-read' && ['public', 'custom'].includes(adapter.kind);
         const status = !allowed ? 'denied' : Object.hasOwn(states, result?.state) ? result.state : null;
         return `<details id="adapterRecipe-${index}"><summary id="adapterRecipeToggle-${index}"><b>${clipped(adapter.id)}</b><span>${adapter.kind === 'custom' ? '自定义配方' : '公共'} · ${states[status] || '尚未请求'}</span></summary>
-          <dl><dt>端点</dt><dd><code>${clipped(adapter.method)} ${clipped(adapter.endpoint)}${clipped(adapter.path)}</code></dd>
+          <dl><dt>端点</dt><dd><code>${clipped(adapter.method)} ${clipped(adapter.endpoint)}</code></dd>
+          <dt>路径规则</dt><dd><code>${clipped(adapter.path)}</code></dd>
           <dt>权限</dt><dd>${allowed ? '匿名只读 · 不带凭据 · 不跟随跳转' : '未知权限，禁止请求'}</dd>
           <dt>限额</dt><dd>${duration(adapter.minIntervalMs)} / ${Number.isSafeInteger(adapter.burst) ? adapter.burst : 1} 次 · ${Number.isFinite(adapter.maxBytes) ? adapter.maxBytes : '—'} B</dd>
           <dt>缓存</dt><dd>保鲜 ${duration(adapter.freshMs)} · 最长 ${duration(adapter.maxAgeMs)}</dd>
