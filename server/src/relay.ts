@@ -119,7 +119,7 @@ export class RelayHub {
   }
 
   private parseRelayJsonHint(src: string): Record<string, unknown> | null {
-    const head = src.split('\n').slice(0, 8).join('\n');
+    const head = src.split(/\r\n|[\r\n\u2028\u2029]/u).slice(0, 8).join('\n');
     const m = head.match(/\/\/\s*RELAY_JSON\s*:\s*(\{[^\r\n]*\})/);
     if (!m) return null;
     try {
@@ -136,6 +136,14 @@ export class RelayHub {
     const src = String(work?.spec?.js?.source || '');
     const hint = this.parseRelayJsonHint(src);
     if (hint) return hint;
+    const files: Record<string, string> | undefined = work?.spec?.js?.files;
+    if (files) {
+      for (const path of Object.keys(files).sort()) {
+        if (!path.endsWith('.js')) continue;
+        const fileHint = this.parseRelayJsonHint(files[path]);
+        if (fileHint) return fileHint;
+      }
+    }
     if (gallery === 'monitor' || /\bcpu_name\b|\bmem\b/.test(src)) {
       return {cpu_name: 'My-Mac', cpu: 28, mem: 62, swap: 8, disk: 51};
     }

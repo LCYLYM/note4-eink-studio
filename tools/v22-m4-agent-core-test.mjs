@@ -92,6 +92,25 @@ try {
   storage = storageHost;
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
   const auth = {id: 'dev-user', works: null};
+  const relayHint = '// RELAY_JSON: {"boxes":3,"label":"仓库"}';
+  const relayFiles = {...files, 'state.js': '// padding\n'.repeat(9) + files['state.js'],
+    'ui.js': relayHint + '\r\n' + files['ui.js']};
+  async function relaySample(js) {
+    const saved = platform.save(auth.id, {...sample, js});
+    const response = await platform.fetch(new Request('http://localhost/api/works/' + saved.id + '/relay', {method: 'POST'}));
+    assert.equal(response.status, 200);
+    const {sample_payload, ai_doc} = await response.json();
+    return {sample_payload, ai_doc};
+  }
+  assert.ok(Spec.parse({...sample, js: {...sample.js, files: relayFiles}}).js.source.split('\n').findIndex(line => line === relayHint) >= 8);
+  const relay = await relaySample({...sample.js, files: relayFiles});
+  assert.deepEqual(relay.sample_payload, {boxes: 3, label: '仓库'});
+  assert.match(relay.ai_doc, /"boxes": 3/);
+  const {files: _files, ...legacyJs} = sample.js;
+  assert.deepEqual((await relaySample({...legacyJs, source: relayHint + '\n' + files['ui.js']})).sample_payload, relay.sample_payload);
+  const fallback = await relaySample({...sample.js, files: {...relayFiles, 'ui.js': '\n'.repeat(8) + relayFiles['ui.js']}});
+  assert.equal(fallback.sample_payload.boxes, undefined);
+  console.log('ok Relay sample: virtual file headers survive bundling; legacy and no-header behavior preserved');
   const work = platform.save(auth.id, sample);
   const ref = {work_id: work.id, base_rev: work.rev};
   assert.equal((await platform.callTool('read_file', {...ref, path: 'project.md'}, auth)).text, files['project.md']);
