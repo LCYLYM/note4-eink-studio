@@ -523,10 +523,10 @@ canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
 .target-empty p { margin:0; font-size:13px; }
 .target-summary { min-width:0; padding:14px 0; font-size:13px; }
 .target-summary code { overflow-wrap:anywhere; }
-#targetDialogMount { min-width:0; overflow-wrap:anywhere; }
-#targetDialogMount dl { display:grid; grid-template-columns:minmax(0,88px) minmax(0,1fr); gap:8px; }
-#targetDialogMount dt,#targetDialogMount dd { min-width:0; margin:0; overflow-wrap:anywhere; }
-#targetDialogMount code { white-space:normal; overflow-wrap:anywhere; word-break:break-word; }
+#targetDialogMount,#targetImportMount { min-width:0; overflow-wrap:anywhere; }
+#targetDialogMount dl,#targetImportMount dl { display:grid; grid-template-columns:minmax(0,88px) minmax(0,1fr); gap:8px; }
+#targetDialogMount dt,#targetDialogMount dd,#targetImportMount dt,#targetImportMount dd { min-width:0; margin:0; overflow-wrap:anywhere; }
+#targetDialogMount code,#targetImportMount code { white-space:normal; overflow-wrap:anywhere; word-break:break-word; }
 #targetDialogMount select { max-width:100%; }
 .target-meta { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 10px; }
 .target-meta>span,.target-meta>small { color:var(--muted); font-size:11px; }
