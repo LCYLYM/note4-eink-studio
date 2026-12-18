@@ -62,3 +62,35 @@
 ### 下一步：M3
 
 用相同的喝水声明与事件序列实现 A 共用播放器、B 独立包、C 纯原生三套最小 C/C++ 骨架，比较状态、包大小和内存。能实编时验证三个新机包并回放新机 Wasm；不能实编则先验证主机 C 逻辑，单列工具链与依赖缺口。
+
+## M3：三个新机候选的主机对照
+
+- 基线：`d20f323`（M2）。主机 Apple clang 21.0.0（arm64）、Node.js v24.21.0。目标 C/C++ SDK 0.5.1 / `note-app-4`，ESP-IDF 5.5.6、ELF Loader 2.1.0、Emscripten 4.0.15；SDK 的 LVGL 样例另需 9.6.0。
+
+### 已实跑看到
+
+| 命令 | 预期 | 实测与证据 |
+| --- | --- | --- |
+| `node tools/m3-run-host.mjs` | `clang -std=c11 -Wall -Wextra -Werror -Os` 构建 A/B/C；按 M2 固定事件逐步对照状态和显示。 | 三条路线均 8/8、每条 18 个检查点，100% 一致。应用堆峰值 A/B 5,304 B、C 4,536 B；最大 I/O A 1,024 B、B/C 696 B。[路线、细表及工具链审计](m3-abc-comparison.md)。 |
+| `node tools/m3-run-host.mjs --prepare-sdk "$candidate" 1 "$app_dir"`；`clang -std=c11 -Wall -Wextra -Werror -fsyntax-only -I"$NOTE_SDK_ROOT/tools/note_app_sdk/cpp" -I"$NOTE_SDK_ROOT/tools/note_app_sdk" "$app_dir"/src/*.c` | 候选依次为 A/B/C，创建仓外工程，用 SDK 0.5.1 官方头文件核对回调签名，不写入 SDK 目录。 | 三项目均通过主机语法检查；未链接。 |
+| `node tools/m2-water-replay.mjs` | 既有声明、ES5 沙箱和旧机 WASM 回放不变。 | `M2 PASS: 8/8 scenarios; unified reference runtime + ES5 sandbox + legacy NOTE4 WASM`。 |
+| `node tools/scan-templates.mjs --check`；`npm run check` | 旧库清单和 TypeScript 检查通过。 | 网站模板 48，缺失与重复均为空；`tsc --noEmit` 退出码 0。 |
+
+### 测出失败
+
+- SDK `python3 -B tools/note_app_sdk/sdk.py doctor --language cpp`：`NOTE App SDK doctor 失败：请先激活 ESP-IDF 5.5.6`。
+- SDK `python3 -B tools/note_app_sdk/sdk.py doctor --language cpp --target wasm`：`NOTE App SDK doctor 失败：请激活 Emscripten SDK，或通过 --emsdk 指定其安装目录`。
+- 主机负例按预期拒绝损坏的声明载荷和状态文件；模拟写失败不改变状态。
+
+### 未真跑过
+
+- 实机待验：两代兼容、48 款作品、安装更新回退、断电持久化、墨水刷新与触控、录音质量、弱网重传、内存峰值、功耗和长时稳定性。
+- 未实编或验证新机 .zxa，未运行新机浏览器 Wasm。主机 C 只验证逻辑及主机资源指标；SDK 回调只核对了 C 签名和语法，文件服务、中文字体、显示及实机安装均未验。
+
+### 外部卡住
+
+- 两条新机交叉编译工具链未激活：ESP-IDF 5.5.6（含 Xtensa、IDF Python 与 pyelftools）及 Emscripten 4.0.15。外部 SDK 已含 ELF Loader 2.1.0 脚本，Node 版本满足；官方 LVGL 样例另缺 LVGL 9.6.0。各候选的解锁步骤和准确命令见[工具链审计](m3-abc-comparison.md)，不阻塞 M4 的离线服务测试。
+
+### 下一步：M4
+
+实现服务端串行录音上传，按 64 ms 分片和请求总体 4,096 B 的约束重组与去重，覆盖超时、重传、乱序和丢片。用可替换 ASR 契约与离线测试；私密链接和二维码共用导入校验，真实服务与录音效果另验。
