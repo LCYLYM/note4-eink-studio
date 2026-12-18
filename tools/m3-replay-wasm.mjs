@@ -1,0 +1,276 @@
+import {execFileSync, spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+async function replay() {
+  const {readZxa} = await import('/sdk/zxa.js');
+  const abi = await import('/sdk/app-abi.js');
+  const {ids, startTime, scenario, expected} = await (await fetch('/fixture')).json();
+  const {CALL_OFFSETS: off, RESOURCE_OPS, ABI_VERSION, CALL_SIZE, RX_BYTES, TX_BYTES, PIXEL_BYTES, PIXEL_BLOCKS} = abi;
+  const events = {start: 0, close: 3, tick: 4, reply: 5, key: 7};
+  const keys = {up: 1, down: 2, ok: 3};
+  const ops = {read: 0x102, write: 0x103, clock: 0x400, asset: RESOURCE_OPS.ASSET_READ};
+  const width = 480, height = 800, stride = width / 4;
+  const decoder = new TextDecoder();
+  const files = new Map();
+  const frames = [];
+  const report = [];
+  let now;
+
+  function check(value, message) {
+    if (!value) throw new Error(message);
+  }
+  const equal = (actual, want, message) => check(JSON.stringify(actual) === JSON.stringify(want),
+    message + ': ' + JSON.stringify({actual, want}));
+  const hash = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
+    .map(byte => byte.toString(16).padStart(2, '0')).join('');
+
+  function state(bytes) {
+    check(bytes?.length === 696 && decoder.decode(bytes.subarray(0, 4)) === 'WTR1', 'Invalid state file');
+    const file = new DataView(bytes.buffer, bytes.byteOffset);
+    const u16 = offset => file.getUint16(offset, true);
+    const u32 = offset => file.getUint32(offset, true);
+    return {version: 1, utcOffsetMinutes: u16(4) - 720, count: u16(10),
+      history: Array.from({length: bytes[14]}, (_, i) => {
+        const offset = 16 + i * 8;
+        return {date: u32(offset), count: u16(offset + 4), target: u16(offset + 6)};
+      }), lastDate: u32(6), undoStack: Array.from({length: bytes[15]}, (_, i) => u16(496 + i * 2)),
+      params: {dailyTarget: u16(12)}};
+  }
+
+  function session(instance, pkg) {
+    const {memory, note_app_buffer: buffer, note_app_run: run} = instance.exports;
+    const id = pkg.info.id;
+    let requestBase = 1, frameId = 0, pixels;
+    const callback = (event, key = 0, reply) => {
+      const ptr = buffer();
+      const call = new Uint8Array(memory.buffer, ptr, CALL_SIZE);
+      const view = new DataView(memory.buffer, ptr, CALL_SIZE);
+      call.fill(0);
+      const put = (index, value) => view.setUint32(index, value, true);
+      const get = index => view.getUint32(index, true);
+      for (const [name, value] of Object.entries({version: ABI_VERSION, size: CALL_SIZE, event, width,
+        height, screen_width: width, screen_height: height, layout_generation: 1, pixel_format: 2,
+        input_key: key, request_base: requestBase, request_limit: 4, heap_limit: pkg.info.heap_bytes})) put(off[name], value);
+      if (reply) {
+        const s = off.service_result;
+        put(s, reply.op);
+        put(s + 4, reply.id);
+        put(s + 12, reply.status);
+        put(s + 16, reply.flags ?? 0);
+        put(s + 20, reply.arg0 ?? 0);
+        put(s + 36, reply.bytes.length);
+        check(reply.bytes.length <= RX_BYTES, 'SDK reply exceeds RX budget');
+        call.set(reply.bytes, off.rx);
+      }
+      check(run() === 0, 'SDK callback failed: ' + event);
+      check(get(off.log_count) === 0, 'SDK callback logged an error: ' + event);
+      const blocks = get(off.block_count);
+      const flags = get(off.frame_flags);
+      if (flags) {
+        check(flags === 3 && get(off.frame_id) > frameId && blocks > 0 && blocks <= PIXEL_BLOCKS,
+          'Expected one committed frame');
+        frameId = get(off.frame_id);
+        pixels = new Uint8Array(stride * height);
+        let nextY = 0;
+        for (let i = 0; i < blocks; i++) {
+          const b = off.blocks + i * 24;
+          const x = get(b), y = get(b + 4), w = get(b + 8), h = get(b + 12), s = get(b + 16), offset = get(b + 20);
+          check(x === 0 && y === nextY && w === width && h > 0 && y + h <= height && s === stride &&
+            offset + h * s <= PIXEL_BYTES, 'Invalid frame band');
+          pixels.set(call.subarray(off.pixels + offset, off.pixels + offset + h * s), y * stride);
+          nextY += h;
+        }
+        check(nextY === height, 'Incomplete frame');
+      } else check(blocks === 0, 'Frame band without commit');
+      const requests = get(off.request_count);
+      check(requests <= 1, 'Expected serial SDK services');
+      if (!requests) return null;
+      const r = off.requests, offset = get(r + 32), length = get(r + 36);
+      check(offset + length <= TX_BYTES && get(r + 4) === requestBase, 'Invalid request bounds or request ID');
+      return {op: get(r), id: requestBase++, flags: get(r + 16), arg0: get(r + 20), arg1: get(r + 24),
+        arg2: get(r + 28), bytes: call.slice(off.tx + offset, off.tx + offset + length)};
+    };
+    return {
+      drive(event) {
+        const prior = frameId;
+        let request = callback(events[event] ?? events.key, keys[event]);
+        let services = 0;
+        while (request) {
+          check(++services <= 4, 'Unexpected SDK service loop');
+          const {op, id: sequence, bytes} = request;
+          const reply = {op, id: sequence, status: 0, bytes: new Uint8Array()};
+          switch (op) {
+            case ops.asset: {
+              const path = decoder.decode(bytes);
+              const content = pkg.assets.find(asset => asset.path === path)?.content;
+              check(content && request.arg0 === 0 && content.length <= request.arg1 && request.arg1 <= RX_BYTES,
+                'Invalid asset request');
+              reply.bytes = content;
+              break;
+            }
+            case ops.read:
+              check(request.flags === 1 && request.arg0 === 0 && request.arg1 === 0 &&
+                request.arg2 === 697 && decoder.decode(bytes) === 'water-state.bin', 'Invalid file read');
+              if (files.has(id)) reply.bytes = files.get(id).bytes;
+              else reply.status = 4;
+              break;
+            case ops.write: {
+              const length = bytes[0] | bytes[1] << 8;
+              check(request.flags === 1 && request.arg0 === 0 && request.arg1 === 0 &&
+                decoder.decode(bytes.subarray(2, 2 + length)) === 'water-state.bin' && bytes.length - 2 - length === 696,
+              'Invalid file write');
+              files.set(id, {bytes: bytes.slice(2 + length), writes: (files.get(id)?.writes ?? 0) + 1});
+              break;
+            }
+            case ops.clock: {
+              reply.flags = 4;
+              reply.arg0 = 480;
+              reply.bytes = new Uint8Array(16);
+              const clock = new DataView(reply.bytes.buffer);
+              clock.setBigInt64(0, BigInt(now / 1000), true);
+              clock.setBigUint64(8, BigInt(now - startTime), true);
+              break;
+            }
+            default: throw new Error('Unexpected SDK service: ' + op);
+          }
+          request = callback(events.reply, 0, reply);
+        }
+        if (event !== 'close') check(frameId > prior && pixels, 'Missing frame after ' + event);
+        return pixels;
+      }
+    };
+  }
+
+  for (const [variant, id] of Object.entries(ids)) {
+    const packages = {};
+    for (const version of [1, 2]) {
+      const name = variant + '-v' + version;
+      const bytes = await (await fetch('/packages/' + name)).arrayBuffer();
+      const pkg = await readZxa(new File([bytes], name + '.zxa'));
+      check(pkg.info.id === id && pkg.info.version_code === version && pkg.info.heap_bytes === 262144, 'Wrong package ' + name);
+      equal(pkg.assets.map(asset => asset.path), variant === 'A' ? ['water-tracker.ink'] : [], 'Package assets');
+      packages[version] = pkg;
+      report.push('load ' + name + ': ' + pkg.sha256 + ' (' + bytes.byteLength + ' B)');
+    }
+    let version = 1, player, index = 0;
+    now = startTime;
+    for (const {name, steps, advance = 0, version: incoming = version} of scenario) {
+      now += advance;
+      for (const event of steps) {
+        if (event === 'start') {
+          const pkg = packages[incoming];
+          player = session(await WebAssembly.instantiate(pkg.module), pkg);
+        }
+        const pixels = player.drive(event);
+        if (event === 'close') continue;
+        const snapshot = expected[index];
+        const record = files.get(id);
+        const {appId, ...logicalState} = snapshot.state;
+        check(appId === 'water-tracker', 'Unexpected M2 fixture app ID');
+        equal(state(record.bytes), logicalState, variant + ' ' + name + ' state');
+        equal(record.writes, snapshot.writes, variant + ' ' + name + ' writes');
+        const {focus, count, target} = snapshot.display;
+        const pixel = (x, y) => pixels[y * stride + (x >> 2)] >> (6 - 2 * (x & 3)) & 3;
+        for (let action = 0; action < 5; action++) {
+          equal(pixel(240, Math.ceil(height * (410 + action * 95) / 1000)), action === focus ? 0 : 3, 'Focus pixel');
+        }
+        const progress = Math.floor(620 * Math.min(count, target) / target);
+        for (const x of [100, 125, 150, 240, 385]) {
+          const dx = Math.floor(1000 * x / width);
+          equal(pixel(x, 244), dx >= 805 || dx < 190 + progress ? 0 : 3, 'Progress pixel');
+        }
+        const digest = await hash(pixels);
+        if (variant === 'A') frames[index] = digest;
+        else equal(digest, frames[index], variant + ' ' + name + ' packed frame');
+        index++;
+      }
+      version = incoming;
+      const {display} = expected[index - 1];
+      report.push('ok ' + variant + ' ' + name + ': ' + display.count + ' / ' + display.target + ', focus ' + display.focus);
+    }
+    equal(index, expected.length, 'Checkpoint count');
+    report.push(variant + ': ' + index + ' state/frame checkpoints');
+  }
+  equal(files.size, 3, 'Storage namespace count');
+  report.push('BROWSER WASM PASS: 8 scenarios × 3 variants; 18 checkpoints each; SDK parser and real Wasm callbacks.');
+  return report;
+}
+
+const [sdk, artifacts, chrome] = process.argv.slice(2);
+if (!sdk || !artifacts || !chrome) throw new Error('Usage: node tools/m3-replay-wasm.mjs SDK_ROOT ARTIFACT_ROOT CHROME_BIN');
+const fixture = execFileSync(process.execPath, [fileURLToPath(new URL('./m3-run-host.mjs', import.meta.url)),
+  '--wasm-fixture']);
+const paths = new Map(['zxa.js', 'app-abi.js', 'app-preview-wasm.js'].map(name =>
+  ['/sdk/' + name, [join(sdk, 'docs/note/simulator', name), 'text/javascript']]));
+for (const variant of ['A', 'B', 'C']) for (const version of [1, 2]) {
+  const dir = variant + '-v' + version;
+  paths.set('/packages/' + dir, [join(artifacts, dir, 'build/note_app.zxa'), 'application/octet-stream']);
+}
+const server = createServer(async (request, response) => {
+  if (request.url === '/') return response.writeHead(200, {'Content-Type': 'text/html'}).end('<meta charset="utf-8">');
+  if (request.url === '/fixture') return response.writeHead(200, {'Content-Type': 'application/json'}).end(fixture);
+  if (!paths.has(request.url)) return response.writeHead(404).end();
+  const [path, type] = paths.get(request.url);
+  try {
+    const bytes = await readFile(path);
+    response.writeHead(200, {'Content-Type': type}).end(bytes);
+  }
+  catch { response.writeHead(404).end(); }
+}).listen(0, '127.0.0.1');
+await once(server, 'listening');
+const profile = await mkdtemp(join(tmpdir(), 'note-m3-chrome-'));
+const child = spawn(chrome, ['--headless', '--disable-background-networking', '--no-first-run',
+  '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
+const exited = once(child, 'exit').catch(() => {});
+let socket;
+try {
+  const port = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Chrome startup timed out')), 15000);
+    let stderr = '';
+    child.once('error', error => { clearTimeout(timeout); reject(error); });
+    child.stderr.on('data', chunk => {
+      stderr = (stderr + chunk).slice(-4096);
+      const match = stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
+      if (match) { clearTimeout(timeout); resolve(Number(match[1])); }
+    });
+  });
+  const tabs = await (await fetch('http://127.0.0.1:' + port + '/json/list', {signal: AbortSignal.timeout(10000)})).json();
+  socket = new WebSocket(tabs.find(tab => tab.type === 'page' && tab.url === 'about:blank').webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  let seq = 0, onLoad;
+  const pending = new Map();
+  socket.onmessage = ({data}) => {
+    const message = JSON.parse(data);
+    if (message.method === 'Page.loadEventFired') onLoad?.();
+    pending.get(message.id)?.(message);
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    const timeout = setTimeout(() => { pending.delete(id); reject(new Error(method + ' timed out')); }, 30000);
+    pending.set(id, message => {
+      clearTimeout(timeout);
+      pending.delete(id);
+      if (message.error) reject(new Error(message.error.message));
+      else resolve(message.result);
+    });
+    socket.send(JSON.stringify({id, method, params}));
+  });
+  await send('Page.enable');
+  const loaded = Promise.withResolvers();
+  onLoad = loaded.resolve;
+  await send('Page.navigate', {url: 'http://127.0.0.1:' + server.address().port});
+  await loaded.promise;
+  const result = await send('Runtime.evaluate', {expression: '(' + replay + ')()', awaitPromise: true, returnByValue: true});
+  if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception.description);
+  console.log(result.result.value.join('\n'));
+} finally {
+  socket?.close();
+  server.close();
+  if (child.kill()) await exited;
+  await rm(profile, {recursive: true, force: true, maxRetries: 4});
+}

@@ -264,5 +264,6 @@ function compare() {
 
 const [mode, ...args] = process.argv.slice(2);
 if (mode === '--prepare-sdk') sdkProject(...args);
+else if (mode === '--wasm-fixture' && !args.length) console.log(JSON.stringify({ids, startTime, scenario, expected: reference()}));
 else if (mode === undefined) compare();
-else throw new Error('Expected no arguments or --prepare-sdk A|B|C 1|2 <new-project-directory>');
+else throw new Error('Expected no arguments, --wasm-fixture, or --prepare-sdk A|B|C 1|2 <new-project-directory>');
