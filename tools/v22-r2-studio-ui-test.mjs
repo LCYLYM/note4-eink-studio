@@ -33,7 +33,7 @@ console.log('PASS: browser API adapter preserves HTTP status, bounds bytes and r
 const publishCalls = [];
 const publishTest = runInNewContext(source.slice(source.indexOf('async function publish()'), source.indexOf("usb.addEventListener('disconnected'")) + '\npush', {
   S: {config: {dev_mode: true}, work: {id: 'work', rev: 7}},
-  devicePublisher: null, createDevicePublisher: () => ({open: () => { publishCalls.push('review'); }}),
+  devicePublisher: null, projectTargets: null, createDevicePublisher: () => ({open: () => { publishCalls.push('review'); }}),
   openModal() {}, connect() {}, deviceDialog() {}, legacyDeviceInstall() {}, transferDevicePackage() {},
   usb: {device: null}, device: () => ({id: 'paired', wifi: true, sync_minutes: 5}),
   api: async (...args) => { publishCalls.push(args); return {build_id: 'build'}; },

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "scope": "local-state-table",
+  "source_commit": "a138508",
+  "examples": [
+    {"id": "water", "title": "饮水", "replay": {"passed": true, "actionsPerTarget": 27}, "packages": {"note4": "nd4a", "note-next": null}},
+    {"id": "game", "title": "寻宝", "replay": {"passed": true, "actionsPerTarget": 12}, "packages": {"note4": "nd4a", "note-next": null}},
+    {"id": "cockpit", "title": "驾驶舱", "replay": {"passed": true, "actionsPerTarget": 12}, "packages": {"note4": "nd4a", "note-next": null}}
+  ]
+}
