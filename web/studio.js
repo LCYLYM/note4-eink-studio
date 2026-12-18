@@ -128,7 +128,7 @@ const S = {
 
 const usb = new Note4USB();
 let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false;
-let followUpTimer, repairExpiryTimer, followUpGeneration = 0, workOpenGeneration = 0;
+let followUpTimer, followUpDeadlineTimer, repairExpiryTimer, followUpGeneration = 0, workOpenGeneration = 0;
 let heroStarting = false;
 const previewAutoNetAt = new Map();
 const simHwVoice = createSimHardwareVoice({
@@ -672,6 +672,7 @@ let pollVisHandler;
 function stopFollow() {
   clearTimeout(pollTimer);
   clearTimeout(followUpTimer);
+  clearTimeout(followUpDeadlineTimer);
   clearTimeout(repairExpiryTimer);
   followUpGeneration++;
   clearInterval(elapsedTimer);
@@ -749,6 +750,8 @@ function watchFollowUp(task) {
     };
     document.addEventListener('visibilitychange', pollVisHandler);
     schedule();
+    // Expiry must not wait for a pending HTTP request or its client timeout.
+    followUpDeadlineTimer = setTimeout(finishObserver, deadline - Date.now());
   }
 }
 

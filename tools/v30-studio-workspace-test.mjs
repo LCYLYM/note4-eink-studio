@@ -112,7 +112,7 @@ setApi(async (...args) => {
   return {...S.task, agent_state: {...S.task.agent_state, follow_up: {...S.task.agent_state.follow_up, status: 'verified', last_known: 'confirmed'}}};
 });
 watchFollowUp(S.task);
-assert.equal(timers.size, 1);
+assert.equal(timers.size, 2, 'polling and the independent observation deadline are scheduled');
 const [timer, scheduled] = [...timers][0];
 assert.equal(scheduled.delay, 5000, 'even overdue checks never hammer the endpoint');
 timers.delete(timer);

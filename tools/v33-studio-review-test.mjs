@@ -25,7 +25,7 @@ function harness() {
       captureAgentView, readAgentView, restoreAgentView, scheduleRepairExpiry, setApi: fn => { api = fn; }});`,
     {TextEncoder, Date: Clock, document, localStorage: storage(sharedLocal), sessionStorage: storage(session),
       window: {addEventListener() {}}, Note4USB: EventTarget, createSimHardwareVoice: () => ({}), messages, counters,
-      setTimeout: (fn, delay) => { timers.set(++timerId, {fn, delay}); return timerId; },
+      setTimeout: (fn, delay) => { timers.set(++timerId, {fn, delay, at: time + delay}); return timerId; },
       clearTimeout: id => timers.delete(id), clearInterval() {}});
   const {S} = exports;
   S.view = 'app'; S.user = {id: 'owner'};
@@ -37,7 +37,8 @@ function harness() {
   exports.setApi(async (...args) => { calls.push(args); return S.task; });
   const tick = async () => {
     assert.ok(timers.size, 'expected a scheduled check');
-    const [id, timer] = [...timers][0]; timers.delete(id); time += timer.delay; await timer.fn();
+    const [id, timer] = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
+    timers.delete(id); time = timer.at; await timer.fn();
   };
   const visible = async hidden => { document.hidden = hidden; await handlers.get('visibilitychange')?.(); await Promise.resolve(); };
   const proposal = () => {
@@ -51,6 +52,7 @@ function harness() {
     return S.task.agent_state.repair;
   };
   return {...exports, document, elements, handlers, session, messages, calls, counters, timers, tick, visible, proposal,
+    nextTimer: () => [...timers.values()].sort((a, b) => a.at - b.at)[0],
     advance: delta => { time += delta; }, now: () => time};
 }
 
@@ -59,7 +61,7 @@ function harness() {
   const h = harness();
   h.watchFollowUp(h.S.task);
   await h.visible(true);
-  assert.equal(h.timers.size, 0);
+  assert.equal(h.timers.size, 1, 'only the independent expiry remains while hidden');
   h.advance(10000);
   let resolve;
   h.setApi((...args) => { h.calls.push(args); return new Promise(done => { resolve = done; }); });
@@ -70,7 +72,7 @@ function harness() {
   await Promise.resolve(); await Promise.resolve();
   assert.equal(h.S.task.agent_state.follow_up.status, 'verified');
   assert.equal(h.messages.length, 1);
-  assert.equal(h.timers.size, 0);
+  assert.equal(h.timers.size, 0, 'terminal outcomes clear polling and deadline timers');
   assert.equal(h.calls[0].length, 1, 'observation is GET only');
   const reloaded = harness();
   reloaded.notifyFollowUpOutcome(reloaded.S.task, h.S.task);
@@ -87,7 +89,24 @@ function harness() {
   await pending;
   assert.equal(h.S.task.agent_state.follow_up.status, 'pending', 'hidden in-flight outcomes are deferred');
   assert.equal(h.messages.length, 0);
+  assert.equal(h.timers.size, 1, 'hidden in-flight checks retain only the expiry timer');
+}
+
+// Browser regression: an unresolved GET must not keep expired controls visible.
+{
+  const h = harness(), original = h.S.task;
+  h.watchFollowUp(original);
+  let resolve;
+  h.setApi(() => new Promise(done => { resolve = done; }));
+  const pending = h.tick();
+  await h.tick(); // The independent deadline fires while the HTTP promise is unresolved.
+  assert.match(h.agentWorkspaceHtml(), /观察已结束/);
+  assert.doesNotMatch(h.agentWorkspaceHtml(), /data-act="stopFollowUp"/);
   assert.equal(h.timers.size, 0);
+  resolve({...original, agent_state: {follow_up: {...original.agent_state.follow_up, status: 'blocked'}}});
+  await pending;
+  assert.equal(h.S.task, original);
+  assert.equal(h.messages.length, 0);
 }
 
 // Navigation, replacement and deadline paths reject late snapshots and never extend the window.
@@ -119,9 +138,9 @@ for (const invalidate of [h => { h.stopFollow(); h.S.work = {...h.S.work, id: 't
   h.watchFollowUp(h.S.task);
   h.setApi(async () => { throw Error('offline'); });
   await h.tick();
-  assert.equal([...h.timers.values()][0].delay, 10000);
+  assert.equal(h.nextTimer().delay, 10000);
   await h.tick();
-  assert.equal([...h.timers.values()][0].delay, 20000);
+  assert.equal(h.nextTimer().delay, 20000);
   assert.equal(h.messages.length, 0, 'backoff does not spam toasts');
 }
 
