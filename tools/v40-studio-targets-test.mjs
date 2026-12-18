@@ -206,8 +206,9 @@ for (const change of [h => h.dialog.close(), h => h.controller.select('note4-nd4
   await h.controller.act('confirmPublish'); assert.equal(h.calls.filter(c => c[0].endsWith('/target-publish')).length, 0, 'browser proof cannot publish');
 }
 const packagePreview = {target: 'next-zxa', work_id: null, rev: null, evidence: null, package_abi: 'note-app-4', digest: 'c'.repeat(64),
-  preview_token: 'package-token', expires_at: 1000, checks: [{id: 'package', status: 'pass'}]};
+  preview_token: 'package-token', expires_at: 1000, checks: ['package_digest', 'package_abi', 'elf_payload', 'wasm_payload'].map(id => ({id, status: 'pass'}))};
 assert.equal(packageImportReady(packagePreview, 0), true);
+assert.equal(packageImportReady({...packagePreview, checks: packagePreview.checks.slice(0, 3)}, 0), false, 'package import requires all four named package checks');
 for (const value of [{...packagePreview, rev: 1}, {...packagePreview, evidence: record.evidence}, {...packagePreview, expires_at: 0}, {...packagePreview, checks: []}]) assert.equal(packageImportReady(value, 0), false);
 {
   const h = harness(); const posts = [];

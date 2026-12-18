@@ -58,7 +58,7 @@ const action = (name, label, disabled = false, extra = '') => `<button type="but
 export function targetToolbarHtml(state, context) {
   return `<div class="target-toolbar"><div class="seg" role="group" aria-label="预览目标">${Object.entries(STUDIO_TARGETS).map(([key, name]) =>
     `<button type="button" id="target-pick-${key}" data-target-pick="${key}" aria-pressed="${state.selected === key}" aria-controls="${key === 'note4-nd4a' ? 'legacyPreview' : 'nextPreview'}">${name}</button>`).join('')}</div>
-    <button type="button" id="target-compare" class="target-icon" data-target-action="compare" aria-label="对比两个目标" title="对比两个目标" aria-pressed="${!!state.compare}">${icon('compare')}</button>
+    <button type="button" id="target-compare" class="target-icon" data-target-action="compare" aria-label="${state.compare ? '退出目标对比' : '对比两个目标'}" title="${state.compare ? '退出目标对比' : '对比两个目标'}" aria-pressed="${!!state.compare}">${icon('compare')}</button>
     <button type="button" id="target-refresh" class="target-icon" data-target-action="refresh" aria-label="重新读取目标状态" title="重新读取目标状态"${state.loading || state.busy ? ' disabled' : ''}>${icon('refresh')}</button>
     <span class="small num">v${context.work.rev}</span></div>`;
 }
@@ -123,7 +123,7 @@ const CHECK_NAMES = {source: '源文件', project: '统一工程', profile: '生
   preview_frame: '预览帧', native_evidence: '真机证据', device_target_transport: '设备与连接', package_compatibility: '安装包兼容',
   activation_history: '激活历史', state_compatibility: '状态兼容', 'daily-counter.cold-start': '冷启动', 'daily-counter.increment': '记录一次饮水', 'daily-counter.undo': '撤销一次记录',
   'daily-counter.readable-content': '标题、计数与操作可读', 'daily-counter.visible-count-change': '计数变化可见'};
-function checksHtml(checks) {
+export function targetChecksHtml(checks) {
   return `<ul class="target-checks">${list(checks).map(check => `<li><span>${esc(own(CHECK_NAMES, check?.id) ? CHECK_NAMES[check.id] : '目标检查')}${check?.code ? `<small>${esc(check.code)}</small>` : ''}</span><b>${({pass: '通过', fail: '未通过', not_checked: '未验证'})[check?.status] || '未验证'}</b></li>`).join('') || '<li>暂无检查记录</li>'}</ul>`;
 }
 const keyOf = context => JSON.stringify([context.view, context.userId, context.work?.id, context.work?.rev]);
@@ -276,7 +276,7 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
     let html = `<div class="target-meta"><b>${STUDIO_TARGETS[target]}</b><span>v${context.work.rev}</span></div>`;
     if (context.dirty) html += '<p class="target-warning" role="status">源码草稿未保存，不能确认操作。</p>';
     if (state.error) html += `<p class="target-warning" role="alert">${esc(state.error)}</p>`;
-    html += checksHtml(data?.checks || proof?.checks);
+    html += targetChecksHtml(data?.checks || proof?.checks);
     if (kind === 'build') {
       html += '<p class="small">生成该目标的安装包；不发布到设备，也不标记真机通过。</p>';
       if (data?.build_token) html += action('confirmBuild', '确认构建', !eligible || expired, 'solid');

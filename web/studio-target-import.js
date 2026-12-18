@@ -1,10 +1,12 @@
+import {targetChecksHtml} from './studio-targets.js?v=5';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const key = context => JSON.stringify([context.userId, context.view, context.work?.id, context.work?.rev]);
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 export function packageImportReady(preview, now = Date.now()) {
   return preview?.target === 'next-zxa' && preview.work_id === null && preview.rev === null && preview.evidence === null &&
     preview.package_abi === 'note-app-4' && digest(preview.digest) && typeof preview.preview_token === 'string' && preview.preview_token.length > 0 &&
-    Number.isFinite(preview.expires_at) && preview.expires_at > now && Array.isArray(preview.checks) && preview.checks.length > 0 && preview.checks.every(c => c?.status === 'pass');
+    Number.isFinite(preview.expires_at) && preview.expires_at > now && Array.isArray(preview.checks) && preview.checks.every(c => c?.status === 'pass') &&
+    ['package_digest', 'package_abi', 'elf_payload', 'wasm_payload'].every(id => preview.checks.some(c => c.id === id));
 }
 export function createTargetPackageImporter({api, getContext, openModal, download, document: doc = globalThis.document,
   fetcher = globalThis.fetch, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, origin = globalThis.location?.origin}) {
@@ -13,11 +15,10 @@ export function createTargetPackageImporter({api, getContext, openModal, downloa
   function paint() {
     const root = doc.getElementById('targetImportMount'); if (!root) return;
     const focused = root.contains(doc.activeElement) ? doc.activeElement?.id : null, top = doc.getElementById('dialog').scrollTop;
-    root.innerHTML = `<p class="small">独立安装包，不含可编辑源码、设备绑定或真机验证。</p>
-      ${busy ? '<p role="status">正在校验安装包…</p>' : ''}${error ? `<p role="alert">${esc(error)}</p>` : ''}
+    root.innerHTML = `${busy ? '<p role="status">正在校验安装包…</p>' : ''}${error ? `<p role="alert">${esc(error)}</p>` : ''}
       ${currentPreview ? `<dl><dt>格式</dt><dd>NOTE Next · .zxa · note-app-4</dd><dt>安装包摘要</dt><dd><code>${currentPreview.digest}</code></dd></dl>
-        <ul class="target-checks">${currentPreview.checks.map(c => `<li><span>安装包检查${c.code ? ' · ' + esc(c.code) : ''}</span><b>${c.status === 'pass' ? '通过' : '未通过'}</b></li>`).join('')}</ul>` : ''}
-      ${result ? '<p role="status">已导入独立安装包，当前工程未改变。</p><button type="button" id="targetImportDownload" class="btn sm">下载安装包</button>' : currentPreview ? `<button type="button" id="targetImportConfirm" class="btn solid"${busy || getContext().dirty || getContext().busy || !packageImportReady(currentPreview, now()) ? ' disabled' : ''}>确认导入独立安装包</button>${currentPreview.expires_at <= now() ? '<p>预览已过期，请重新选择文件。</p>' : ''}` : ''}`;
+        ${targetChecksHtml(currentPreview.checks)}` : ''}
+      ${result ? '<p role="status">已导入安装包</p><button type="button" id="targetImportDownload" class="btn sm">下载安装包</button>' : currentPreview ? `<button type="button" id="targetImportConfirm" class="btn solid"${busy || getContext().dirty || getContext().busy || !packageImportReady(currentPreview, now()) ? ' disabled' : ''}>确认导入独立安装包</button>${currentPreview.expires_at <= now() ? '<p>预览已过期，请重新选择文件。</p>' : ''}` : ''}`;
     const confirm = doc.getElementById('targetImportConfirm'); if (confirm) confirm.onclick = confirmImport;
     const link = doc.getElementById('targetImportDownload'); if (link) link.onclick = () => { if (current(generation) && result) download(result.artifact_url, 'application.zxa'); };
     if (focused) doc.getElementById(focused)?.focus({preventScroll: true});
