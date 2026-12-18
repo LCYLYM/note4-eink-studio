@@ -16,7 +16,8 @@ function compatible(app, original) {
   return app;
 }
 
-function openPreview(app, data, clock) {
+function openPreview(app, data, clock, params) {
+  if (params) data = JSON.stringify({...JSON.parse(data), params});
   const sandbox = {data, clock};
   sandbox.runtime = createUnifiedRuntime(app, {
     now: () => clock,
@@ -29,7 +30,7 @@ function openPreview(app, data, clock) {
 export function createLocalAgent({seed, store, now}) {
   const base = compatible(clone(seed), seed);
   let phase = 'blank', error = null, original, draft, preview, side, voiceId = 0, selection = null, trial = false;
-  let lastSaved;
+  let lastSaved, previewParams;
 
   function read() {
     const record = clone(store.read());
@@ -45,7 +46,7 @@ export function createLocalAgent({seed, store, now}) {
   const before = () => original?.app ?? base;
   function leave() {
     phase = 'blank';
-    original = draft = preview = side = lastSaved = undefined;
+    original = draft = preview = side = lastSaved = previewParams = undefined;
     trial = false;
     selection = error = null;
   }
@@ -95,7 +96,7 @@ export function createLocalAgent({seed, store, now}) {
       store.write(clone(next));
       lastSaved = next;
       phase = undo ? 'restored' : 'saved';
-      original = draft = preview = side = undefined;
+      original = draft = preview = side = previewParams = undefined;
       trial = false;
       selection = error = null;
     } catch {
@@ -168,6 +169,7 @@ export function createLocalAgent({seed, store, now}) {
         } else if (type === 'PREVIEW') {
           try {
             preview = openPreview(draft, original?.data ?? null, now());
+            previewParams = original?.data == null ? {} : undefined;
             trial = false;
             side = 'after';
             error = null;
@@ -179,13 +181,19 @@ export function createLocalAgent({seed, store, now}) {
         break;
       case 'preview':
         if (type === 'BACK') {
-          preview = side = undefined;
+          preview = side = previewParams = undefined;
           error = null;
           phase = 'draft';
         } else if (type === 'SIDE' && (event.side === 'before' || event.side === 'after') && event.side !== side) {
           try {
-            preview = openPreview(event.side === 'before' ? before() : draft,
-              trial ? preview.data : original?.data ?? null, preview.clock);
+            const app = event.side === 'before' ? before() : draft;
+            let params;
+            if (trial && previewParams) {
+              previewParams[side] = JSON.parse(preview.data).params;
+              params = previewParams[event.side] ??
+                Object.fromEntries(Object.entries(app.params).map(([key, param]) => [key, param.default]));
+            }
+            preview = openPreview(app, trial ? preview.data : original?.data ?? null, preview.clock, params);
             side = event.side;
             error = null;
           } catch {

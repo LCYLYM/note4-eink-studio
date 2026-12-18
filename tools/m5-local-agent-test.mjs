@@ -146,6 +146,18 @@ blank.send('WRITE');
 blank.send('PARAM', {key: 'dailyTarget', value: 10});
 assert.equal(blank.send('PREVIEW').screen.target, 10);
 assert.equal(blank.send('SIDE', {side: 'before'}).screen.target, 8);
+const oneCup = blank.send('TRY', {key: 'ok'});
+assert.equal(oneCup.screen.count, 1);
+assert.deepEqual(
+  (({day, screen: {count, target}}) => ({day, count, target}))(blank.send('SIDE', {side: 'after'})),
+  {day: oneCup.day, count: 1, target: 10}
+);
+blank.send('TRY', {key: 'down'});
+blank.send('TRY', {key: 'down'});
+assert.equal(blank.send('TRY', {key: 'ok'}).screen.target, 11);
+assert.equal(blank.send('SIDE', {side: 'before'}).screen.target, 8);
+assert.equal(blank.send('SIDE', {side: 'after'}).screen.target, 11);
+assert.equal(blank.official(), null);
 assert.equal(blank.send('CONFIRM').phase, 'saved');
 assert.equal(blank.official().app.params.dailyTarget.default, 10);
 assert.equal(blank.official().data, null);
