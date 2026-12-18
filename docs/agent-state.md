@@ -16,6 +16,7 @@ adapters may omit it; keep the current UI fallback.
 | `changeset.{base_rev,revision,status,files}` | Latest atomic operation, its resulting revision if saved, and manifest of `{path,action}` entries. Status: `checking`, `applied`, `rejected`, or `rolled_back`. |
 | `checkpoint.{revision,at}` | Persisted work revision and Unix time in milliseconds. |
 | `recovery[]` | Latest recovery events, oldest first. An event is `{round,at,kind,code?}`; `code` is machine-readable, not display copy. |
+| `follow_up?` | Post-completion evidence for the exact saved `target.{work_id,revision,evidence,require_green}`. Includes `status` (`pending`, `verified`, `blocked`, `stopped`), `last_known`, `stop_when`, `observe_until`, and optional `next_check_at`, `checked_at`, and `proposal`. Timestamps are Unix milliseconds. |
 
 Event kinds: `context_compacted`, `model_retry`, `tool_failed`,
 `changeset_rejected`, `changeset_rolled_back`, `interrupted`, `resumed`, and
@@ -26,3 +27,17 @@ means the file change wasn't attributed to an Agent round.
 JavaScript files may include up to 12 top-level `symbols`, not their source.
 The snapshot has at most 12 files/documents and 12 recovery events. It does not
 include prompts, project file bodies, tool arguments, or credentials.
+
+Follow-up does not change the top-level `completed` state or add a chat reply.
+The task SSE still closes on completion; read later follow-up changes from
+`GET /api/ai/tasks/:id`. A client that is already showing the task can refresh
+at `next_check_at` and announce only materially new outcomes. Do not treat
+`pending` or a moved check time as a new progress message.
+
+The platform rechecks only the saved revision using fixture-only WASM/compile
+and, where relevant, its green marker. It stops on a confirmed outcome, a
+replaced/cancelled/archived target, or the end of the five-minute local
+observation window. `POST /api/ai/tasks/:id/cancel` stops a pending check
+without cancelling the completed task. A `review_repair` proposal requires a
+new, explicit user request; the scheduler never edits, publishes, or performs
+external actions.
