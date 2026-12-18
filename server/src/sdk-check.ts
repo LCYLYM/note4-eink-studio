@@ -1,11 +1,15 @@
 import {parse, type Node, type MemberExpression} from 'acorn';
 import {ancestor} from 'acorn-walk';
 import sdk from '../../web/note4-sdk.json';
-import {sdkAliases, sdkPreamble} from '../../web/sdk-compat.js';
+import {sdkAliases} from '../../web/sdk-compat.js';
 import {finishError, type FixHint} from './finish-diagnostic';
 
 export function assertSdkSource(source: string, abi = sdk.legacyAbi) {
-  sdkPreamble(abi);
+  if (!sdk.compatibleAbis.includes(abi)) {
+    const fix = 'Target js.sdk_abi=' + sdk.abi + ' and replace calls not listed by discover_capabilities.';
+    throw finishError('Unsupported NOTE4 SDK ABI ' + abi + '. ' + fix,
+      {code: 'SDK_UNSUPPORTED_ABI', subject: 'js.sdk_abi', fix});
+  }
   const methods = new Map(sdk.apis.map(({namespace, signatures}) => [
     namespace, signatures.map(signature => signature.split('(')[0]),
   ]));

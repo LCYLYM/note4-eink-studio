@@ -63,8 +63,10 @@ function checkPublicRequest(request: Note4Vm['netQueue'][number], spec: any) {
 
 function checkPublicResponse(adapter: ReturnType<typeof publicAdapter>, status: number, body: string) {
   if (adapter && (new TextEncoder().encode(body).length > adapter.maxBytes ||
-      (status >= 200 && status < 300 && !adapterResponseMatches(adapter, body)))) {
-    throw Error('Invalid fixture for ' + adapter.id + ': use its response shape and byte limit from lookup_public_api.');
+      ((status >= 200 && status < 300 || status === sdk.adapterStatuses.stale) && !adapterResponseMatches(adapter, body)))) {
+    const fix = 'Use the response shape and byte limit from lookup_public_api for fresh and stale fixtures.';
+    throw finishError('Invalid fixture for ' + adapter.id + ': ' + fix,
+      {code: 'API_INVALID_FIXTURE', subject: adapter.id, fix});
   }
 }
 
@@ -116,7 +118,8 @@ function mockNetPreamble(connMode: string | undefined) {
 function assertScreenFit(v: Note4Vm, where: string) {
   const off = v.oob();
   if (off.count) {
-    const fix = 'Keep shapes (including stroke/radius) within x=0..399, y=0..299; measure text with ui.measure() in its active font, then fit it to the available width and line count.';
+    const fix = 'Keep shapes (including stroke/radius) within x=0..399, y=0..299; measure text with ui.measure() in its active font, then fit it to the available width and line count.' +
+      (where.startsWith('on_net') ? ' For remote text, use label()/block() from the layout recipe in a fixed slot; replay the same status with long text.' : '');
     throw finishError(`${where}: out-of-bounds drawing near x=${off.x}, y=${off.y} on the 400x300 screen. ${fix}`,
       {code: 'SCREEN_BOUNDS', subject: where, x: off.x, y: off.y, fix});
   }
@@ -467,7 +470,9 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   };
 
   // 1. Offline + interactive check
-  timed(() => v.start(jsSrc, {}, mode, frames), 'on_start', true);
+  const offlineSrc = spec.js.conn_mode === 'relay' ? mockNetPreamble('relay') + jsSrc : jsSrc;
+  activeSrc = offlineSrc;
+  timed(() => v.start(offlineSrc, {}, mode, frames), 'on_start', true);
   if (!v.dirty()) throw Error('on_start must draw the first screen and call ui.present()');
   const firstPixels = v.pixels(false);
   mergeLayout('on_start', firstPixels);
@@ -522,8 +527,8 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   // 3. Declarative Voice Agent (agent.config) tool-probe & Finish Gate verification
   let agentToolsProbed = 0;
   let agentRole = '';
-  activeSrc = jsSrc;
-  timed(() => v.start(jsSrc, {}, mode, frames), 'on_start(agent_probe)', true);
+  activeSrc = offlineSrc;
+  timed(() => v.start(offlineSrc, {}, mode, frames), 'on_start(agent_probe)', true);
   v.dirty();
   const agInfo = (v as any).agent?.() ?? {configured: false, toolCount: 0, role: '', tools: []};
   if (spec.js.voice && spec.js.voice.mode && spec.js.voice.mode !== 'off' && !agInfo.configured) {
