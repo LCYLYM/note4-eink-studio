@@ -51,6 +51,25 @@ assert.deepEqual(preflightVirtualProject(files('async function f(){ await /let x
   ['es5-async', 'es5-await']);
 console.log('ok syntax: exact file and CRLF line locations; strings, comments, and regex literals are ignored');
 
+const afterStatements = files([
+  'var value = 1',
+  "function done() {} /['`]/.test('x');",
+  'let count = 1',
+  "{ value++; } /[`\"]/ .test('x');",
+  'const base = 2;',
+].join('\n'));
+assert.deepEqual(preflightVirtualProject(afterStatements).map(({file, line, code}) => [file, line, code]),
+  [['src/ui.js', 3, 'es5-let'], ['src/ui.js', 5, 'es5-const']]);
+const division = files([
+  'var a = function ()',
+  '{} / 2; let x = 1;',
+  'var b = {} / 2; const y = 2;',
+  'var c = a / 2 + 4 / 2 + (4) / 2 + [4][0] / 2; var f = () => 1;',
+].join('\n'));
+assert.deepEqual(preflightVirtualProject(division).map(({line, code}) => [line, code]),
+  [[2, 'es5-let'], [3, 'es5-const'], [4, 'es5-arrow']]);
+console.log('ok review: regex literals after semicolon-free statements preserve later diagnostics; expression slashes remain division');
+
 assert.deepEqual(preflightVirtualProject(files('while /* guard? */ (true) {}\nfor ( ; ; ) {}')).map(({line, code}) => [line, code]),
   [[1, 'unguarded-loop'], [2, 'unguarded-loop']]);
 assert.deepEqual(preflightVirtualProject(files('function f(){ while (true) { break; } }')), []);

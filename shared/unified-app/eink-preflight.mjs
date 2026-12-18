@@ -81,10 +81,14 @@ function scan(source) {
       continue;
     }
 
+    const statementStart = !prev || prev.blockEdge || prev.head === 'control' ||
+      [';', 'else', 'do', 'try', 'finally'].includes(prev.value) ||
+      (prev.value === ':' && before?.statementStart) ||
+      (line > prev.line && ((!expression && prev.value !== '.' && prev.head !== 'function') || prev.value === 'return'));
     const ident = read(word);
     if (ident) {
       const token = emit(ident, i + ident.length);
-      token.statementStart = !prev || prev.blockEdge || prev.value === ';' || prev.head === 'control' || prev.value === 'else';
+      token.statementStart = statementStart;
       token.await = ident === 'await' && prev?.value !== '.' && (inAsync || (prev?.value === '=>' && prev.async));
       expression = prev?.value !== '.' && (token.await || prefixWords.has(ident));
       continue;
@@ -100,11 +104,13 @@ function scan(source) {
     const token = emit(value, i + value.length);
     if (value === '(') {
       const fnIndex = prev?.value === 'function' ? tokens.length - 2 : before?.value === 'function' ? tokens.length - 3 : -1;
-      const asyncFn = fnIndex >= 0 && tokens[fnIndex - 1]?.value === 'async';
+      const lead = tokens[fnIndex - 1];
+      const asyncFn = fnIndex >= 0 && lead?.value === 'async' && lead.line === tokens[fnIndex].line;
+      const fnStart = tokens[fnIndex - (asyncFn ? 1 : 0)];
       stack.push({kind: prev?.value && before?.value !== '.' && controlHeads.has(prev.value) ? 'control' :
         fnIndex >= 0 ? 'function' : 'paren', token,
         async: asyncFn || prev?.value === 'async' || before?.value === 'async',
-        declaration: fnIndex >= 0 && /^(?:;|\{|\}|export|default)$/.test(tokens[fnIndex - (asyncFn ? 2 : 1)]?.value ?? ';')});
+        declaration: fnIndex >= 0 && (fnStart.statementStart || ['export', 'default'].includes(tokens[fnIndex - (asyncFn ? 2 : 1)]?.value))});
       expression = true;
     } else if (value === ')') {
       const head = stack.pop();
@@ -114,11 +120,7 @@ function scan(source) {
       if (head?.token) head.token.close = tokens.length - 1;
       expression = token.head === 'control';
     } else if (value === '{') {
-      const block = prev?.head === 'control' || prev?.declaration || !prev ||
-        [';', 'else', 'do', 'try', 'finally'].includes(prev.value) ||
-        (prev.value === ':' && before?.statementStart) ||
-        (prev.value === '}' && prev.blockEdge) ||
-        (prev.value === '{' && stack.at(-1)?.kind === 'block');
+      const block = statementStart || prev?.declaration;
       stack.push({kind: block ? 'block' : 'object', inAsync});
       if (prev?.head === 'function' || prev?.value === '=>') inAsync = !!prev.async;
       else if (prev?.value === ')' && prev.async) inAsync = true;
