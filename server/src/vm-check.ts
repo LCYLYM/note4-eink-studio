@@ -126,12 +126,13 @@ function assertScreenFit(v: Note4Vm, where: string) {
 }
 
 function replay(v: Note4Vm, spec: any, steps: PlaytestStep[], mockNet?: MockNetMap,
-  inspectFrame?: (pixels: Uint8Array, screen: unknown) => void) {
+  inspectFrame?: (pixels: Uint8Array, screen: unknown) => void, provisionRelay = false) {
   const bundle = spec.js.files ? bundleProject(spec.js) : undefined;
   const source = bundle?.source ?? spec.js.source;
   assertSdkSource(source, spec.js.sdk_abi);
   const fixtures = mockNet && Object.keys(mockNet).length ? mockNet : undefined;
-  const src = (fixtures || steps.some(step => step.type === 'net_mock') ? mockNetPreamble(spec.js.conn_mode) : '') +
+  const src = (fixtures || steps.some(step => step.type === 'net_mock') ||
+    (provisionRelay && spec.js.conn_mode === 'relay') ? mockNetPreamble(spec.js.conn_mode) : '') +
     sdkPreamble(spec.js.sdk_abi) + buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
   const prefixLines = src.slice(0, src.length - source.length).split('\n').length - 1;
   const locate = bundle ? (line: number) => {
@@ -606,7 +607,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
       verifiedIcons.add(screen);
     };
     for (const action of interactionCases(layout)) {
-      const result = replay(v, spec, action.steps, mockNet, slots.size ? inspectFrame : undefined);
+      const result = replay(v, spec, action.steps, mockNet, slots.size ? inspectFrame : undefined, true);
       for (const hint of result.einkSummary.waveformBudget.hints) refreshHints.add(hint);
       if (result.initial && result.initial.state?.screen !== root) {
         layoutErrors.push(`Interaction: on_start must render screen "${root}" and on_playtest_state() must return its actual ID as screen.`);
@@ -618,7 +619,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
         layoutErrors.push(`Interaction ${action.label}: replay step ${step} from "${expected}" failed: ${result.error}. Match the declared action and target screen.`);
         break;
       }
-      const failedEdge = action.edgeSteps.find(steps => !replay(v, spec, steps, mockNet).ok);
+      const failedEdge = action.edgeSteps.find(steps => !replay(v, spec, steps, mockNet, undefined, true).ok);
       if (failedEdge) {
         const point = failedEdge.at(-1);
         if (point?.type === 'touch') layoutErrors.push(`Interaction ${action.label}: tap at (${point.x},${point.y}) did not verify. Implement the whole declared touch target, not just its center.`);

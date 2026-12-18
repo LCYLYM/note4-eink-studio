@@ -226,12 +226,15 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     if (task.is_resume) recovery('resumed');
 
     const pureQ = isPureQuestion(task.message);
+    const publicApis = !pureQ && initial.spec.kind === 'js' ? suggestPublicApiHint(task.message) : undefined;
+    const wantsRelay = /\b(?:relay|push.doc)\b|推送(?:文档|通道|数据)/i.test(task.message);
+    const wantsReplay = /\b(?:playtest|regression)\b|锁定回归/i.test(task.message);
     const hints = {
       intent_hint: pureQ ? 'User appears to be asking about capabilities/usage rather than requesting code edits. Answer directly without calling tools.' : undefined,
       voice_component_enabled: task.voice_component && !pureQ
         ? '请围绕本应用独立设计专属界面（切勿套用待办列表样式），启用 js.voice={mode:"both",long_trigger:"double_click",tts:"stella",search:true} 并用内置无头组件 var V=voice({role,state,tools}) 定义本应用专属工具（保留上下/单击确认/挥手原交互）。'
         : undefined,
-      available_public_apis_hint: !pureQ && initial.spec.kind === 'js' ? suggestPublicApiHint(task.message) : undefined,
+      available_public_apis_hint: publicApis,
       reference_template: !pureQ && initial.spec.kind === 'js' && !initial.spec.js?.files && String(initial.spec.js?.source ?? '').length < 1500
         ? JS_TEMPLATES[pickTemplate(task.message)] : undefined,
     };
@@ -273,23 +276,38 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const focused = recoveringOutput || malformedRetries >= 2;
       const planningStarter = !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
       const splittingStarter = recoveringOutput && !planningStarter && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
+      const adapterWork = !pureQ && work.spec.kind === 'js' && (publicApis || wantsRelay ||
+        ['public', 'relay'].includes(work.spec.js?.conn_mode));
+      const buildingAdapter = adapterWork && !planningStarter && !work.spec.js?.files && work.spec.js?.source === STARTER_JS;
+      const adapterStage = buildingAdapter ? [
+        publicApis && 'Call lookup_public_api once with the exact adapter id from the hint. The matched card is sufficient; no template or SDK read is needed.',
+        wantsRelay && 'For relay GET use N4_RELAY guarded by typeof; read the requested field from JSON state. No public API lookup.',
+        'Draw the loading frame before requesting. Use net.result(status); measure and shorten remote text before drawing.',
+        wantsReplay && 'Save only the short runtime first: patch_fields changes {"js.conn_mode":"public or relay","js.files":{"ui.js":"<complete ES5>"}}. Do not include tests in that write.',
+      ].filter(Boolean).join(' ') : adapterWork && wantsReplay && work.spec.js?.files?.['tests/playtest.json'] === undefined && work.spec.js?.files
+        ? 'Add only tests/playtest.json with apply_changeset action:add and new containing {"cases":[{"id":"network","regression":true,"steps":[...]}]}. Start with a net_mock for the pending on_start request; after changing fixtures, trigger another request (e.g. tick) before asserting its response. Use the same request key; status -100 is stale. Do not rewrite ui.js unless replay identifies a defect.'
+        : undefined;
       const focusTools = work.spec.js?.files ? ['read_file', 'apply_changeset', 'check_work']
          : ['get_work', 'check_work', work.spec.kind === 'js' ? 'edit_source' : 'patch_fields',
+            ...(buildingAdapter && wantsReplay ? ['patch_fields'] : []),
             ...(!task.layout_spec && work.spec.js?.source === STARTER_JS ? [APP_LAYOUT_TOOL.name] : [])];
       const unfinishedPlan = task.plan?.some((step: any) => step.status !== 'done');
       if (unfinishedPlan) focusTools.push('plan_step');
       const offered = focused ? toolPayload.filter((tool: any) => focusTools.includes(tool.function.name)) : toolPayload;
-      const correctionHint = splittingStarter
+      const correctionHint = splittingStarter && buildingAdapter && wantsReplay
+        ? 'The truncated write was discarded. Save only a short ES5 ui.js with patch_fields; add the regression file in a separate turn. Do not read or copy a full template.'
+        : splittingStarter
         ? 'The truncated write was discarded. Use one edit_source with one short replacement of the starter on_start function. Write complete ES5 functions, only the essential UI. On the next turn, replace the empty on_key and add handlers in separate short edits. Do not paste a full template or SDK. Verify only after the handlers are in place.'
         : focused ? 'Use one tool per response. Make short exact replacements instead of rewriting files. Keep dependent virtual-file edits in one changeset.'
           : undefined;
       const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
         requirements: canonical.requirements, originalRequest: task.original_request,
-        hints: {...hints, reference_template: calls || planningStarter ? undefined : hints.reference_template},
+        hints: {...hints, reference_template: calls || planningStarter || adapterWork ? undefined : hints.reference_template,
+          adapter_stage: adapterStage},
         layoutSpec: task.layout_spec,
         generationStage: planningStarter ? 'Only submit layout_spec. Use the one-board example for each screen, with required keys that change its initial frame. Omit separate title, icon and footer boxes; draw them within the board later.'
           : work.spec.js?.source === STARTER_JS && !work.spec.js?.files && output <= 4096
-            ? 'Write the smallest complete app first. Keep each source write under 80 short lines; split longer code into edit_source calls. Reuse drawing helpers; never copy the whole template or SDK.'
+            ? 'Write the smallest complete app first. For icons copy and call the matching recipe: play/pause for timers, next/flip for cards, plus for scoring. Define any helper you call. Keep each write short; never copy the whole template or SDK.'
             : undefined,
         plan: task.plan, services: serviceIds, budget, tools: offered, restart, correctionHint});
       if (restart) {
@@ -496,7 +514,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       messages.push(msg);
       const pendingToolIds = new Set<string>(msg.tool_calls.map(c => c.id));
       const repeatedRead = msg.tool_calls.every(call =>
-        ['get_work', 'read_file', 'get_template', 'lookup_public_api', 'discover_capabilities', 'check_work', 'run_playtest', 'get_service'].includes(call.function.name));
+        ['get_work', 'read_file', 'get_template', 'get_ui_kit', 'lookup_public_api', 'discover_capabilities', 'check_work', 'run_playtest', 'get_service'].includes(call.function.name));
       const readSignature = repeatedRead ? JSON.stringify([work.rev, msg.tool_calls.map(call => call.function)]) : '';
       noProgressCount = readSignature && readSignature === lastNoProgress ? noProgressCount + 1 : 1;
       lastNoProgress = readSignature;
@@ -707,7 +725,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
       // Smarter, gentle loop guard: pause cleanly instead of crashing on 2nd retry
       if (noProgressCount === 2 && repeatedRead) {
-        messages.push({role: 'user', content: 'The last read/check repeated without new evidence. Change approach, or answer if no more work is needed.'});
+        messages.push({role: 'user', content: 'The last read/check repeated without new evidence. Use the result already in context and make the requested edit now, or answer if no more work is needed.'});
       }
       if (sameSigCount >= 3 || sameErrCount >= 4 || projectFailure?.count >= 3 || (repeatedRead && noProgressCount >= 4)) {
         throw Object.assign(Error('LOOP_GUARD_PAUSED: ' + (lastFailErr || 'Repeated identical reads without progress')),
