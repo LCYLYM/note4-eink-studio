@@ -1,0 +1,36 @@
+{
+  "cases": [
+    {
+      "id": "focus-and-checklist",
+      "title": "暂停、完成和任务勾选",
+      "regression": true,
+      "steps": [
+        {"type":"key","key":"up","expect":{"state":{"minutes":5,"seconds":300}}},
+        {"type":"touch","gesture":"tap","x":60,"y":260,"expect":{"state":{"running":true}}},
+        {"type":"tick","ms":1000,"expect":{"state":{"seconds":299}}},
+        {"type":"key","key":"ok","expect":{"state":{"running":false}}},
+        {"type":"tick","ms":1000,"expect":{"changed":false,"state":{"seconds":299}}},
+        {"type":"key","key":"ok","expect":{"state":{"running":true}}},
+        {"type":"tick","ms":299000,"expect":{"state":{"seconds":0,"rounds":1,"focus":5,"running":false}}},
+        {"type":"key","key":"long_ok","expect":{"state":{"scene":1}}},
+        {"type":"key","key":"ok","expect":{"state":{"tasks":1,"done":0}}},
+        {"type":"touch","gesture":"tap","x":60,"y":76,"expect":{"state":{"tasks":1,"done":1}}},
+        {"type":"touch","gesture":"tap","x":325,"y":24,"expect":{"state":{"scene":2,"rounds":1,"focus":5}}}
+      ]
+    },
+    {
+      "id": "three-buttons-pages",
+      "title": "传统三键切换全部页面",
+      "regression": true,
+      "steps": [
+        {"type":"key","key":"down","expect":{"state":{"scene":0,"minutes":15}}},
+        {"type":"key","key":"down","expect":{"state":{"scene":0,"minutes":5}}},
+        {"type":"key","key":"down","expect":{"state":{"scene":1}}},
+        {"type":"key","key":"ok","expect":{"state":{"scene":1,"tasks":1}}},
+        {"type":"key","key":"down","expect":{"state":{"scene":1}}},
+        {"type":"key","key":"down","expect":{"state":{"scene":2}}},
+        {"type":"key","key":"ok","expect":{"state":{"scene":0,"minutes":5}}}
+      ]
+    }
+  ]
+}

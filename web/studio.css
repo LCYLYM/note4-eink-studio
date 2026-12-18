@@ -418,6 +418,22 @@ canvas.eink {
   border-radius: 2px;
 }
 canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
+.playtest-surface { position: relative; }
+.playtest-dirty {
+  position: absolute;
+  pointer-events: none;
+  outline: 2px solid #d88c29;
+  outline-offset: -1px;
+  background: #d88c2924;
+}
+.playtest-steps { max-height: 12rem; overflow: auto; padding-inline-start: 2rem; }
+.playtest-steps li { margin-block: 3px; }
+.preview-touch { touch-action: none; }
+.recorder-controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-block: 6px; }
+.recording-source { width: 100%; min-height: 12rem; }
+.green-diff-file { margin-block: 8px; overflow-wrap: anywhere; }
+.green-diff-file pre { max-height: 12rem; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+.project-bundle-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .hw-bar {
   display: flex;

@@ -1,5 +1,6 @@
 import {parse} from '../../server/node_modules/acorn/dist/acorn.mjs';
 import {GAME_RUNTIME_SOURCE} from './game-runtime.mjs';
+import {appendPreflightHints} from './eink-preflight.mjs';
 
 const encoder = new TextEncoder();
 const bytes = text => encoder.encode(text).length;
@@ -10,6 +11,52 @@ const validPath = path => typeof path === 'string' && path.length <= 100 &&
 const quote = text => JSON.stringify(text).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 const lines = text => text.split(/\r\n|[\r\n\u2028\u2029]/u);
 const physicalLines = text => text.split(/\r\n|[\r\n]/);
+
+function diffLines(before, after) {
+  const split = text => text ? text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) : [];
+  const a = split(before), b = split(after);
+  let start = 0, endA = a.length, endB = b.length;
+  while (start < endA && start < endB && a[start] === b[start]) start++;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  const width = endB - start + 1;
+  const cells = (endA - start + 1) * width;
+  const lengths = cells <= 1_000_000 ? new Uint32Array(cells) : null;
+  const at = (i, j) => (i - start) * width + (j - start);
+  if (lengths) for (let i = endA - 1; i >= start; i--) for (let j = endB - 1; j >= start; j--) {
+    lengths[at(i, j)] = a[i] === b[j] ? 1 + lengths[at(i + 1, j + 1)]
+      : Math.max(lengths[at(i + 1, j)], lengths[at(i, j + 1)]);
+  }
+  let linesAdded = 0, linesRemoved = 0;
+  const previewLines = [];
+  const preview = (sign, line) => {
+    if (previewLines.length < 12) previewLines.push(sign + line.replace(/[\r\n]+$/, '').slice(0, 160));
+  };
+  let i = start, j = start;
+  while (i < endA || j < endB) {
+    if (i < endA && j < endB && a[i] === b[j]) { i++; j++; }
+    else if (i < endA && (j === endB || !lengths || lengths[at(i + 1, j)] >= lengths[at(i, j + 1)])) {
+      linesRemoved++; preview('- ', a[i++]);
+    } else {
+      linesAdded++; preview('+ ', b[j++]);
+    }
+  }
+  return {linesAdded, linesRemoved, previewLines};
+}
+
+export function diffVirtualProject(prevFiles, nextFiles) {
+  const summary = {added: 0, removed: 0, modified: 0, linesAdded: 0, linesRemoved: 0};
+  const files = [...new Set([...Object.keys(prevFiles), ...Object.keys(nextFiles)])].sort().map(path => {
+    const before = Object.hasOwn(prevFiles, path) ? prevFiles[path] : undefined;
+    const after = Object.hasOwn(nextFiles, path) ? nextFiles[path] : undefined;
+    const status = before === undefined ? 'added' : after === undefined ? 'removed' : before === after ? 'unchanged' : 'modified';
+    const delta = status === 'unchanged' ? {linesAdded: 0, linesRemoved: 0, previewLines: []} : diffLines(before ?? '', after ?? '');
+    if (status !== 'unchanged') summary[status]++;
+    summary.linesAdded += delta.linesAdded;
+    summary.linesRemoved += delta.linesRemoved;
+    return {path, status, bytesDelta: bytes(after ?? '') - bytes(before ?? ''), ...delta};
+  });
+  return {changed: !!(summary.added + summary.removed + summary.modified), summary, files};
+}
 
 export function projectTree(files) {
   if (!files || typeof files !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(files))) {
@@ -28,6 +75,47 @@ export function projectTree(files) {
   });
   if (total > 131072) throw new Error('Virtual project exceeds 128 KiB');
   return {files: tree, total_bytes: total};
+}
+
+const projectBundleFormat = 'note4-virtual-project/v1';
+
+function bundleMetadata({title, exported_at}) {
+  if (title !== undefined && (typeof title !== 'string' || !title.length || title.length > 100)) {
+    throw new Error('工程标题须为 1–100 字符');
+  }
+  if (exported_at !== undefined && typeof exported_at !== 'string') {
+    throw new Error('无效的工程导出时间');
+  }
+  return {...(title === undefined ? {} : {title}), ...(exported_at === undefined ? {} : {exported_at})};
+}
+
+function portableFiles(files) {
+  try {
+    return Object.fromEntries(projectTree(files).files.map(({path}) => [path, files[path]]));
+  } catch (error) {
+    throw new Error('工程文件无效：需有 1–12 个安全相对路径的文本文件，总大小不超过 128 KB，project.md 不超过 4 KB。' + error.message);
+  }
+}
+
+export function exportVirtualProjectBundle(files, meta = {}) {
+  return JSON.stringify({format: projectBundleFormat, ...bundleMetadata(meta), files: portableFiles(files)}, null, 2) + '\n';
+}
+
+export function importVirtualProjectBundle(raw) {
+  let bundle;
+  try { bundle = typeof raw === 'string' ? JSON.parse(raw) : raw; }
+  catch { return {ok: false, error: '工程文件不是有效的 JSON'}; }
+  try {
+    if (!bundle || typeof bundle !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(bundle)) ||
+        !Object.hasOwn(bundle, 'format') || bundle.format !== projectBundleFormat || !Object.hasOwn(bundle, 'files') ||
+        Object.keys(bundle).some(key => !['format', 'title', 'exported_at', 'files'].includes(key))) {
+      throw new Error('不支持的工程文件格式');
+    }
+    const {title} = bundleMetadata(bundle);
+    return {ok: true, title, files: portableFiles(bundle.files)};
+  } catch (error) {
+    return {ok: false, error: error.message};
+  }
 }
 
 export function bundleProject(js) {
@@ -65,7 +153,7 @@ export function bundleProject(js) {
         quote(line + (index + 1 < raw.length ? '\n' : '')) + (index + 1 < raw.length ? ' +' : ');')));
     } else {
       try { parse(text, {ecmaVersion: 5, locations: true}); }
-      catch (error) { throw new Error(path + ':' + (error.loc?.line ?? 1) + ': ' + error.message); }
+      catch (error) { throw new Error(appendPreflightHints(path + ':' + (error.loc?.line ?? 1) + ': ' + error.message, files)); }
       output.push(...raw);
     }
     spans.push({path, start, end: output.length});
@@ -75,7 +163,7 @@ export function bundleProject(js) {
   try { parse(bundled.source, {ecmaVersion: 5, locations: true}); }
   catch (error) {
     const location = resolveBundleLine(bundled, error.loc?.line);
-    throw new Error((location ? location.path + ':' + location.line : 'Bundle') + ': ' + error.message);
+    throw new Error(appendPreflightHints((location ? location.path + ':' + location.line : 'Bundle') + ': ' + error.message, files));
   }
   return bundled;
 }

@@ -1,0 +1,72 @@
+{
+  "cases": [
+    {
+      "id": "dungeon-mixed",
+      "regression": true,
+      "steps": [
+        {"type":"key","key":"ok","expect":{"state":{"floor":1,"hp":8,"pos":10}}},
+        {"type":"touch","gesture":"drag","x":150,"y":110,"end_x":190,"end_y":110,"expect":{"state":{"keys":1,"pos":11}}},
+        {"type":"touch","gesture":"tap","x":280,"y":270,"expect":{"state":{"keys":0,"pos":10}}},
+        {"type":"key","key":"ok","expect":{"state":{"keys":1}}},
+        {"type":"key","key":"long_ok","expect":{"state":{"keys":0,"pos":10}}},
+        {"type":"key","key":"ok","expect":{"state":{"keys":1}}},
+        {"type":"key","key":"ok","expect":{"state":{"keys":0,"pos":12}}},
+        {"type":"key","key":"ok","expect":{"state":{"score":10}}},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok","expect":{"state":{"floor":2,"bestFloor":2,"score":25}}},
+        {"type":"key","key":"ok"},
+        {"type":"touch","gesture":"tap","x":92,"y":270,"expect":{"state":{"keys":1}}},
+        {"type":"key","key":"ok","expect":{"state":{"keys":0}}},
+        {"type":"key","key":"ok","expect":{"state":{"hp":6,"score":25}}},
+        {"type":"key","key":"ok","expect":{"state":{"hp":6,"score":35}}},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok","expect":{"state":{"hp":8}}},
+        {"type":"key","key":"ok"},
+        {"type":"touch","gesture":"drag","x":180,"y":150,"end_x":180,"end_y":105,"expect":{"state":{"floor":3,"bestFloor":3}}},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok","expect":{"state":{"hp":5}}},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok","expect":{"state":{"hp":2}}},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok","expect":{"state":{"hp":6}}},
+        {"type":"key","key":"ok","expect":{"state":{"scene":"victory","score":85,"bestScore":85}}},
+        {"type":"key","key":"ok","expect":{"state":{"scene":"floor","floor":1,"bestFloor":3,"bestScore":85}}}
+      ]
+    },
+    {
+      "id": "dungeon-buttons",
+      "regression": true,
+      "steps": [
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok","expect":{"state":{"floor":2}}},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"down"},
+        {"type":"key","key":"ok","expect":{"state":{"keys":1}}},
+        {"type":"key","key":"up"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"up"},
+        {"type":"key","key":"up"},
+        {"type":"key","key":"up"},
+        {"type":"key","key":"ok","expect":{"state":{"floor":3}}},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok","expect":{"state":{"scene":"victory","bestScore":85}}}
+      ]
+    }
+  ]
+}

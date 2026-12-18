@@ -3,7 +3,9 @@ import {Note4Vm} from '../../web/vm.js';
 import {fontData} from './font';
 import {ensureVoiceComponentSource, buildFontPreamble} from './compiler';
 import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual-project.mjs';
+import {appendPreflightHints} from '../../shared/unified-app/eink-preflight.mjs';
 import {lockedRegressionCases, playtestSteps, type PlaytestStep} from './playtest';
+import {lintEinkContrast, measureEinkFrame, summarizeEink} from './playtest-eink';
 import {existsSync, readFileSync} from 'node:fs';
 
 // wasm takes about 8 ms on the benchmark the device runs in 292 ms.
@@ -82,7 +84,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   let elapsed_ms = 0, callbackMs = 0, previous: Uint8Array, index = -1;
   let network: Extract<PlaytestStep, {type: 'net_mock'}> | undefined;
   let initial;
-  const evidence = [];
+  const contrastFrames: ReturnType<typeof lintEinkContrast>[] = [];
   const invoke = (where: string, fn: () => number) => {
     v.clearLog();
     const start = performance.now();
@@ -98,12 +100,12 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   const frame = (step?: PlaytestStep) => {
     const presented = v.dirty();
     const pixels = presented ? v.pixels(false) : previous;
-    const changed = !!presented && (!previous || pixels.some((pixel, i) => pixel !== previous[i]));
-    if (!pixels || !pixels.some(pixel => pixel !== pixels[0])) throw Error('Blank Playtest frame');
-    const expectedChange = step?.expect?.changed ?? (step?.type === 'net_mock' ? undefined : true);
-    if (expectedChange !== undefined && changed !== expectedChange) {
-      throw Error(expectedChange ? 'Frozen Playtest frame: expected screen change' : 'Unexpected Playtest screen change');
-    }
+    const eink = previous ? measureEinkFrame(previous, pixels, presented) : undefined;
+    const changed = eink ? eink.changedPixelRatio > 0 : presented;
+    if (!pixels) throw Error('Blank Playtest frame');
+    const contrast = presented ? lintEinkContrast(pixels) : contrastFrames.at(-1);
+    if (presented && contrast) contrastFrames.push(contrast);
+    const non_blank = pixels.some(pixel => pixel !== pixels[0]);
     previous = pixels;
     const frame_ms = callbackMs;
     invoke('on_playtest_state', () => v.playtestState());
@@ -114,22 +116,20 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
       try { state = JSON.parse(json); }
       catch { throw Error('on_playtest_state returned invalid JSON'); }
     }
-    for (const [key, value] of Object.entries(step?.expect?.state ?? {})) {
-      if (!state || !Object.hasOwn(state, key) || state[key] !== value) {
-        throw Error('Playtest state mismatch: ' + key);
-      }
-    }
     return {
-      elapsed_ms, changed, non_blank: true, frame_ms, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
-      memory: v.playtestMemory(), ...(json ? {state} : {}),
+      elapsed_ms, changed, non_blank, frame_ms, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
+      memory: v.playtestMemory(), contrast, ...(json ? {state} : {}), ...(eink ? {eink} : {}),
       ...((step?.sketch ?? (!step || step.type === 'key' || step.type === 'touch')) ? {sketch: sketch(pixels)} : {}),
     };
   };
 
+  const evidence: ({index: number; type: PlaytestStep['type']} & ReturnType<typeof frame>)[] = [];
+  const summary = () => summarizeEink(evidence.flatMap(step => step.eink ? [step.eink] : []), contrastFrames);
   try {
     v.setClock(PLAYTEST_EPOCH_MS);
     invoke('on_start', () => v.start(src, {}, spec.js.refresh ?? 'fast', spec.js.asset ? 64 : (spec.js.photos?.length ?? 0)));
     initial = frame();
+    if (!initial.non_blank) throw Error('Blank Playtest frame');
     for (const step of steps) {
       index++;
       callbackMs = 0;
@@ -154,11 +154,23 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
           invoke('on_net', () => v.net(key, response?.status ?? 0, body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body)));
         }
       } else if (v.netQueue.length > 8) throw Error('Playtest network queue exceeds eight pending requests');
-      evidence.push({index: index + 1, type: step.type, ...frame(step)});
+      const measured = frame(step);
+      evidence.push({index: index + 1, type: step.type, ...measured});
+      if (!measured.non_blank) throw Error('Blank Playtest frame');
+      const expectedChange = step.expect?.changed ?? (step.type === 'net_mock' ? undefined : true);
+      if (expectedChange !== undefined && measured.changed !== expectedChange) {
+        throw Error(expectedChange ? 'Frozen Playtest frame: expected screen change' : 'Unexpected Playtest screen change');
+      }
+      for (const [key, value] of Object.entries(step.expect?.state ?? {})) {
+        if (!measured.state || !Object.hasOwn(measured.state, key) || measured.state[key] !== value) {
+          throw Error('Playtest state mismatch: ' + key);
+        }
+      }
     }
-    return {ok: true as const, initial, steps: evidence};
+    return {ok: true as const, initial, steps: evidence, einkSummary: summary()};
   } catch (e) {
-    return {ok: false as const, initial, steps: evidence, failed_step: index + 1, error: (e as Error).message};
+    return {ok: false as const, initial, steps: evidence, einkSummary: summary(),
+      failed_step: index + 1, error: (e as Error).message};
   } finally {
     v.setClock(undefined);
   }
@@ -260,7 +272,17 @@ export function checkJs(spec: any, mockNet?: MockNetMap, options?: VmCheckOption
   pendingChecks++;
   const run = queue.then(async () => {
     const env = await getWorkerEnv();
-    return env ? runInWorker(env.Worker, env.workerPath, spec, mockNet, options) : runCheckDirect(spec, mockNet, options);
+    const files = spec.js?.files;
+    try {
+      const report = await (env ? runInWorker(env.Worker, env.workerPath, spec, mockNet, options) : runCheckDirect(spec, mockNet, options));
+      if (files && report?.ok === false && typeof report.error === 'string') {
+        report.error = appendPreflightHints(report.error, files);
+      }
+      return report;
+    } catch (error) {
+      if (files && error instanceof Error) error.message = appendPreflightHints(error.message, files);
+      throw error;
+    }
   });
   queue = run.catch(() => {});
   return run.finally(() => { pendingChecks = Math.max(0, pendingChecks - 1); });
@@ -446,10 +468,12 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   }
 
   const regressionCases: string[] = [];
+  let einkSummary: ReturnType<typeof summarizeEink> | undefined;
   for (const test of regressions) {
     const result = replay(v, spec, test.steps);
     if (!result.ok) throw Error('Playtest regression ' + test.id + ' failed at step ' + result.failed_step + ': ' + result.error);
     regressionCases.push(test.id);
+    if (!einkSummary || result.einkSummary.einkScore < einkSummary.einkScore) einkSummary = result.einkSummary;
   }
 
   return {
@@ -462,6 +486,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     oob_pixels: 0,
     finish_gate_passed: layoutErrors.length === 0,
     ...(regressionCases.length ? {regression_cases: regressionCases} : {}),
+    ...(einkSummary ? {einkSummary} : {}),
     ...(layoutErrors.length ? {layout_errors: layoutErrors} : {}),
     ...(layoutHints.length ? {layout_hints: layoutHints} : {}),
     store_keys: Object.keys(store).length,

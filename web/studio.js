@@ -121,9 +121,10 @@ const S = {
 
 const usb = new Note4USB();
 let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false;
+let heroStarting = false;
 const previewAutoNetAt = new Map();
 const simHwVoice = createSimHardwareVoice({
-  getCtx: () => ({vm, work: S.work, voiceMode: S.view === 'app' ? (S.work?.spec?.js?.voice?.mode || 'off') : 'off'}),
+  getCtx: () => ({vm, work: S.work, voiceMode: S.view === 'app' && !voiceSimulationBlocked() ? (S.work?.spec?.js?.voice?.mode || 'off') : 'off'}),
   onKeyOk: () => press('ok'),
   onRevoked: () => { S.aiCred = null; render(); },
   api, paint, tell, usb,
@@ -373,7 +374,7 @@ function afterRun(code, where) {
     : off.count
       ? `画面超出 400x300 边界（约 x=${off.x}, y=${off.y}，共 ${off.count} 像素），点右侧「让 AI 修复」即可`
       : '';
-  S.store = vm.store();
+  if (!S.recording?.active && !S.recording?.stopping) S.store = vm.store();
   paint();
   renderLive();
 }
@@ -445,39 +446,56 @@ async function runHero(id = S.heroId, keepStore = false) {
   }
   if (S.view !== 'home' || S.heroId !== id) return;
   await attachFrames(tpl);
+  if (S.view !== 'home' || S.heroId !== id) return;
+  vm.setClock(undefined);
   vm.onNet = q => pump(q);
   vm.start(tpl.source, keepStore ? S.heroStore : {}, tpl.refresh ?? 'fast', tpl.asset ? 64 : 0);
   S.heroStore = vm.store();
+  heroStarting = false;
   vm.dirty();
   paint();
   updateHeroMeta();
   animateLoop();
 }
 
-async function run(keepStore) {
+async function run(keepStore, recording) {
   if (S.work?.spec.kind !== 'js') return;
+  const work = S.work;
+  if (!recording && S.recording?.active) {
+    S.recording = null;
+    drawRecorder();
+  }
   await engine();
   const store = keepStore ? S.store : {};
   if (!keepStore) S.netLogs = [];
-  const j = S.work.spec.js;
+  const j = work.spec.js;
   await attachFrames(j);
-  vm.onNet = q => pump(q);
-  const code = vm.start(buildPreamble(j) + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
+  if (S.work !== work || (recording && (!recording.active || currentRecording() !== recording))) return;
+  vm.setClock(recording ? Date.UTC(2026, 0, 1) : undefined);
+  vm.onNet = recording ? null : q => pump(q);
+  const preamble = buildPreamble(recording ? {...j, secret: undefined, relay_url: undefined} : j);
+  const code = vm.start(preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
+  if (!recording && S.recording?.stopping) S.recording.stopping = false;
+  if (!recording) syncRecorderVoice();
   afterRun(code, '启动');
-  vm.dirty();
-  animateLoop();
+  const presented = vm.dirty();
+  if (recording && presented) recording.submittedPixels = vm.pixels(false);
+  if (recording) clearTimeout(tickTimer);
+  else animateLoop();
 }
 
 function animateLoop() {
   clearTimeout(tickTimer);
   const step = () => {
-    if (!vm) return;
+    if (!vm || S.recording?.active || S.recording?.stopping) return;
     const ms = vm.tickMs();
     if (ms && !document.hidden) {
       inAutoTick = true;
       let r = 0;
       try { r = vm.tick(); } finally { inAutoTick = false; }
       if (r !== 0) return afterRun(r, '定时刷新');
+      if (S.view === 'app') S.store = vm.store();
+      else if (S.view === 'home') S.heroStore = vm.store();
       if (vm.dirty()) paint();
     }
     tickTimer = setTimeout(step, document.hidden ? 2000 : Math.max(ms || 250, 250));
@@ -486,12 +504,15 @@ function animateLoop() {
 }
 
 function press(k) {
-  if (!vm) return;
+  if (!vm || S.recording?.stopping || (S.recording?.active && !currentRecording())) return;
   if (S.view === 'app') {
     if (k === 'wave' && !S.work?.spec.js.wave) return;
-    afterRun(vm.key(k), '按键 ' + k);
+    const code = ['up', 'down', 'ok', 'back', 'long_ok'].includes(k)
+      ? recordPreviewInput({type: 'key', key: k}, () => vm.key(k)) : currentRecording()?.active ? 0 : vm.key(k);
+    afterRun(code, '按键 ' + k);
     vm.dirty();
   } else if (S.view === 'home') {
+    if (heroStarting) return;
     vm.key(k);
     S.heroStore = vm.store();
     vm.dirty();
@@ -518,6 +539,7 @@ async function loadRelay() {
 }
 
 async function ensureRelay(rotate = false) {
+  await discardActiveRecording();
   const res = await api(`/works/${S.work.id}/relay${rotate ? '/rotate' : ''}`, 'POST', {});
   S.relay = res;
   S.work = await api('/works/' + S.work.id);
@@ -549,6 +571,7 @@ async function openWork(id, known) {
   S.revisions = [];
   S.tasks = [];
   S.inspectorFile = '';
+  S.recording = null;
   S.relay = null;
   S.openDet = {settings: false, code: false};
   S.liveDraftRev = S.work.rev;
@@ -568,6 +591,7 @@ async function openWork(id, known) {
 }
 
 async function save(mut) {
+  await discardActiveRecording();
   const attempt = async () => {
     const spec = structuredClone(S.work.spec);
     mut(spec);
@@ -585,6 +609,7 @@ async function save(mut) {
 }
 
 async function reload(keepStore) {
+  await discardActiveRecording();
   S.work = await api('/works/' + S.work.id);
   S.liveDraftRev = S.work.rev;
   await Promise.all([history(), loadRelay()]);
@@ -790,6 +815,7 @@ async function ask(text, opts = {}) {
   renderStream();
 
   const sendTask = async () => {
+    await discardActiveRecording();
     const fresh = await api('/works/' + S.work.id);
     S.work = fresh;
     S.liveDraftRev = fresh.rev;
@@ -1297,6 +1323,8 @@ function homeHtml() {
         <span class="small num">${(S.templates ?? []).length} 款模板，点开即可改装</span>
       </div>
       <div class="filter-row">
+        <button type="button" class="btn sm" data-act="benchmarks">复杂应用示例</button>
+        <button type="button" class="btn sm" data-act="chooseProjectBundle">导入工程</button>
         <div class="clip-tabs" id="catTabs" role="tablist">
           ${cats.map(c => `<button type="button" class="clip-tab" role="tab" data-act="catFilter" data-cat="${esc(c)}" aria-selected="${S.catFilter === c}">${esc(c)}</button>`).join('')}
         </div>
@@ -1527,13 +1555,17 @@ function renderInspectorBody() {
       ${files ? '<span class="small">只读</span>' : '<button type="button" class="btn sm soft" data-act="saveSource">保存并运行</button>'}
     </div>
     ${filePicker}
+    <div class="project-bundle-actions">${greenDiffButtonHtml()}
+      ${files ? '<button type="button" class="btn sm soft" data-act="exportProjectBundle">导出工程</button>' : ''}
+      <button type="button" class="btn sm soft" data-act="chooseProjectBundle">导入工程</button>
+    </div>
     <textarea id="source" class="code-ed" spellcheck="false" aria-label="${files ? '源码预览' : '应用源码'}" ${files ? 'readonly' : ''}>\n${esc(path ? files[path] : j.source)}</textarea>`;
     return;
   }
 
   if (tab === 'rev') {
     const byRev = new Map(S.tasks.filter(t => t.actual_rev && t.actual_rev !== t.base_rev).map(t => [t.actual_rev, t.message]));
-    box.innerHTML = greenRestoreHtml() + (S.revisions.length ? S.revisions.map((r, i) => `<div class="kv-row">
+    box.innerHTML = greenRestoreHtml() + greenDiffButtonHtml() + (S.revisions.length ? S.revisions.map((r, i) => `<div class="kv-row">
       <div style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
         <b class="num">v${r.rev}</b> · ${esc(byRev.get(r.rev) ?? (r.rev === 1 ? '初始版本' : '手动修改'))}
       </div>
@@ -1558,12 +1590,219 @@ function greenRestoreHtml() {
   return `<button type="button" class="btn sm soft" data-act="restore" data-rev="last_green">恢复已验证版本 v${rev}</button>`;
 }
 
+function greenDiffButtonHtml() {
+  const work = S.work;
+  return work?.spec.js?.files && Number.isSafeInteger(work.last_green_rev) && work.last_green_rev > 0
+    ? '<button type="button" class="btn sm soft" data-act="greenDiff">对比绿灯</button>' : '';
+}
+
+function greenDiffHtml(diff) {
+  if (!diff.changed) return '<p class="small">虚拟文件与绿灯版本一致。</p>';
+  const {added, removed, modified, linesAdded, linesRemoved} = diff.summary;
+  const statuses = {added: '新增', removed: '删除', modified: '修改'};
+  return `<p class="small">新增 ${added} · 删除 ${removed} · 修改 ${modified} · +${linesAdded}/−${linesRemoved} 行</p>
+    ${diff.files.filter(file => file.status !== 'unchanged').map(file => `<details class="green-diff-file">
+      <summary>${esc(file.path)} · ${statuses[file.status]} · +${file.linesAdded}/−${file.linesRemoved}</summary>
+      <pre>${esc(file.previewLines.join('\n'))}</pre>
+    </details>`).join('')}`;
+}
+
+async function exportProjectBundle() {
+  const work = S.work;
+  if (!work?.spec.js?.files) return;
+  const {bundle, revision} = await api('/works/' + encodeURIComponent(work.id) + '/project-bundle');
+  if (S.work?.id !== work.id || S.work.rev !== revision) throw Error('作品已更新，请重新导出');
+  const url = URL.createObjectURL(new Blob([bundle], {type: 'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = work.id + '.note4proj.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function importProjectBundle(file) {
+  if (!file) return;
+  if (file.size > 1024 * 1024) throw Error('工程文件过大（上限 1 MB）');
+  const view = S.view, workId = S.work?.id;
+  let raw, bundle;
+  try { raw = await file.text(); }
+  catch { throw Error('无法读取工程文件'); }
+  try { bundle = JSON.parse(raw); }
+  catch { throw Error('工程文件不是有效的 JSON'); }
+  const work = await api('/project-bundles', 'POST', {bundle});
+  if (S.view === view && S.work?.id === workId &&
+      (!sourceDirty() || window.confirm('源码框中有未保存的修改，确定放弃修改切换作品吗？'))) {
+    await openWork(work.id, work);
+  }
+  tell('已导入为新作品');
+}
+
+function playtestCaseIds(work) {
+  try {
+    const {cases} = JSON.parse(work?.spec?.js?.files?.['tests/playtest.json']);
+    return Array.isArray(cases) ? [...new Set(cases.map(test => test?.id)
+      .filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(id)))].slice(0, 8) : [];
+  } catch { return []; }
+}
+
+function playtestDirtyStyle(rect) {
+  if (!rect) return '';
+  const {x, y, w, h} = rect;
+  if (![x, y, w, h].every(Number.isInteger) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 400 || y + h > 300) return '';
+  return `left:${x / 4}%;top:${y / 3}%;width:${w / 4}%;height:${h / 3}%`;
+}
+
+function currentPlaytest() {
+  const replay = S.playtest;
+  return replay?.workId === S.work?.id && replay?.revision === S.work?.rev ? replay : null;
+}
+
+const MAX_RECORDED_STEPS = 32;
+function currentRecording() {
+  const record = S.recording;
+  return S.view === 'app' && record?.workId === S.work?.id && record?.revision === S.work?.rev ? record : null;
+}
+
+function voiceSimulationBlocked() {
+  return !!(S.recording?.active || S.recording?.stopping);
+}
+
+function syncRecorderVoice() {
+  const disabled = voiceSimulationBlocked();
+  for (const selector of ['[data-act="toggleSimText"]', '#voiceSimInput', '#voiceSimForm button[type="submit"]']) {
+    const control = $(selector);
+    if (control) control.disabled = disabled;
+  }
+}
+
+function recordPreviewInput(step, execute) {
+  const record = currentRecording();
+  if (!record?.active) return execute();
+  if (!record.ready || record.steps.length >= MAX_RECORDED_STEPS) return 0;
+  const code = execute();
+  if (code === 0 && !vm.oob().count) {
+    let changed = false;
+    if (vm.dirty()) {
+      const pixels = vm.pixels(false), previous = record.submittedPixels;
+      changed = !previous || pixels.some((pixel, index) => pixel !== previous[index]);
+      record.submittedPixels = pixels;
+    }
+    record.steps.push({...step, expect: {changed}});
+    drawRecorder();
+  } else {
+    record.ready = false;
+  }
+  return code;
+}
+
+function recorderHtml(record) {
+  const count = record?.steps.length ?? 0;
+  return `<div class="recorder-controls">
+    <button type="button" class="btn sm" data-act="toggleRecording" aria-pressed="${!!record?.active}">${record?.active ? '停止录制' : '录制剧本'}</button>
+    <button type="button" class="btn sm" data-act="generateRecording"${count ? '' : ' disabled'}>生成用例</button>
+    <span class="small">${count}/${MAX_RECORDED_STEPS} 步</span>
+    </div>${record?.active ? '<p class="small">从空存档开始，录制时暂停联网和定时刷新；画面可点按、拖动。退格撤销，Shift + 回车模拟长按。</p>' : ''}`;
+}
+
+function drawRecorder() {
+  const panel = $('#recorderMount');
+  if (panel) panel.innerHTML = recorderHtml(currentRecording());
+  syncRecorderVoice();
+}
+
+async function stopRecording(record) {
+  record.active = false;
+  record.ready = false;
+  record.stopping = true;
+  drawRecorder();
+  await run(true);
+}
+
+async function discardActiveRecording() {
+  const record = currentRecording();
+  if (!record?.active) return;
+  try {
+    await stopRecording(record);
+  } finally {
+    if (S.recording === record) {
+      S.recording = null;
+      drawRecorder();
+    }
+  }
+}
+
+function playtestTouchInput(start, end) {
+  return Math.hypot(end.x - start.x, end.y - start.y) >= 12
+    ? {type: 'touch', gesture: 'drag', ...start, end_x: end.x, end_y: end.y}
+    : {type: 'touch', gesture: 'tap', ...start};
+}
+
+function playtestPoint(event, canvas) {
+  const {left, top, width, height} = canvas.getBoundingClientRect();
+  if (!width || !height) return null;
+  return {x: Math.max(0, Math.min(399, Math.floor((event.clientX - left) * 400 / width))),
+    y: Math.max(0, Math.min(299, Math.floor((event.clientY - top) * 300 / height)))};
+}
+
+function playtestResultsHtml(replay) {
+  if (!replay) return '';
+  if (replay.pending) return '<p>正在回放…</p>';
+  if (replay.error) return `<p role="alert">${esc(replay.error)}</p>`;
+  const {steps, einkSummary: ink, failed_step, ok, error} = replay.result;
+  const classes = {idle: '无变化', partial: '局刷候选', full: '全刷候选'};
+  const state = steps[replay.selected]?.state;
+  const stateText = state && typeof state === 'object' && !Array.isArray(state)
+    ? Object.entries(state).slice(0, 12).map(([key, value]) => key.slice(0, 40) + '=' +
+      (typeof value === 'string' ? value : JSON.stringify(value) ?? '').slice(0, 65)).join(' · ')
+    : typeof state === 'string' ? state.slice(0, 300) : '';
+  return `<p>${ok ? '回放通过' : `第 ${failed_step} 步失败：${esc(error)}`}</p>
+    <p>局刷 ${ink.partialCount} · 全刷 ${ink.fullCount} · 残影风险：${ink.ghostingRisk ? '偏高' : '低'} · 墨水屏评分 ${ink.einkScore}/100</p>
+    <p class="small">基于帧差估算；标框为回放坐标，不是当前预览帧的实机刷新区域。</p>
+    ${ink.coachingHints.length ? `<p>优化提示：${ink.coachingHints.map(esc).join(' ')}</p>` : ''}
+    <ol class="playtest-steps">${steps.map((step, index) => `<li><button type="button" class="btn sm" data-act="playtestStep" data-index="${index}" aria-pressed="${replay.selected === index}">${esc(classes[step.eink?.refreshClass] ?? '通过')} · ${Number((100 * (step.eink?.changedPixelRatio ?? 0)).toFixed(1))}%</button></li>`).join('')}</ol>
+    ${stateText ? `<p class="small">第 ${replay.selected + 1} 步状态：${esc(stateText)}</p>` : ''}`;
+}
+
+function drawPlaytest() {
+  const replay = currentPlaytest();
+  const panel = $('#playtestResults'), overlay = $('#playtestDirty'), run = $('#playtestRun');
+  if (panel) panel.innerHTML = playtestResultsHtml(replay);
+  if (run) run.disabled = !!replay?.pending;
+  if (overlay) {
+    overlay.style.cssText = playtestDirtyStyle(replay?.result?.steps[replay.selected]?.eink?.dirtyRect);
+    overlay.hidden = !overlay.style.cssText;
+  }
+}
+
+async function replayPlaytest() {
+  const work = S.work, caseId = $('#playtestCase')?.value;
+  if (!work || currentPlaytest()?.pending || !playtestCaseIds(work).includes(caseId)) return;
+  const replay = S.playtest = {workId: work.id, revision: work.rev, caseId, pending: true};
+  drawPlaytest();
+  try {
+    const result = await api(`/works/${encodeURIComponent(work.id)}/playtest`, 'POST', {base_rev: work.rev, case_id: caseId});
+    if (result.revision !== replay.revision) throw Error('回放版本已更新，请重新运行');
+    replay.result = result;
+    const failingIndex = result.steps.findIndex(step => step.index === result.failed_step);
+    replay.selected = failingIndex >= 0 ? failingIndex : result.steps.findIndex(step => step.eink?.dirtyRect);
+  } catch (error) {
+    replay.error = error.message;
+  } finally {
+    replay.pending = false;
+    if (currentPlaytest() === replay) drawPlaytest();
+  }
+}
+
 function appHtml() {
   const w = S.work, j = w.spec.js, busy = ACTIVE.includes(S.task?.state);
   const tpl = templateMeta(j.gallery);
   const isRelay = S.relay?.enabled || resolveConnMode(j, tpl) === 'relay';
   const chips = smartFollowupChips();
   const suggestions = nextSuggestions();
+  const playtests = playtestCaseIds(w), replay = currentPlaytest();
+  const recording = currentRecording();
+  const disableVoice = voiceSimulationBlocked() ? ' disabled' : '';
+  const dirtyStyle = playtestDirtyStyle(replay?.result?.steps[replay.selected]?.eink?.dirtyRect);
 
   return `<main class="shell">
     ${topbarHtml()}
@@ -1604,7 +1843,10 @@ function appHtml() {
       <div class="ws-right">
         <div class="bezel">
           <div class="screen-well">
-            <canvas id="screen" class="eink" width="400" height="300" aria-label="设备实时预览"></canvas>
+            <div class="playtest-surface">
+              <canvas id="screen" class="eink preview-touch" width="400" height="300" aria-label="设备实时预览"></canvas>
+              <div id="playtestDirty" class="playtest-dirty" aria-hidden="true" ${dirtyStyle ? `style="${dirtyStyle}"` : 'hidden'}></div>
+            </div>
           </div>
           <div class="hw-bar">
             <span id="simLed" class="sim-led" data-mode="off" title="状态灯：待机熄灭"></span>
@@ -1621,11 +1863,11 @@ function appHtml() {
               <span class="hw-voice-txt">${esc(simHwVoice.idleHint(j.voice.mode))}</span>
             </span>
             <button type="button" class="hw-voice-btn" data-act="hwVoiceCancel" hidden>取消</button>
-            <button type="button" class="hw-voice-btn" data-act="toggleSimText">${S.simTextOpen ? '收起打字' : '打字模拟'}</button>
+            <button type="button" class="hw-voice-btn" data-act="toggleSimText"${disableVoice}>${S.simTextOpen ? '收起打字' : '打字模拟'}</button>
           </div>
           ${S.simTextOpen ? `<form class="voice-sim-bar" id="voiceSimForm">
-            <input id="voiceSimInput" type="text" placeholder="没开麦时可在此打字模拟语音指令…" autocomplete="off">
-            <button type="submit" class="btn sm solid">发送</button>
+            <input id="voiceSimInput" type="text" placeholder="没开麦时可在此打字模拟语音指令…" autocomplete="off"${disableVoice}>
+            <button type="submit" class="btn sm solid"${disableVoice}>发送</button>
           </form>` : ''}` : ''}
         </div>
 
@@ -1635,6 +1877,14 @@ function appHtml() {
         </div>
 
         <div class="quiet-panel">
+          ${j.files ? `<details${replay || recording ? ' open' : ''}>
+            <summary>回放 Playtest</summary>
+            <div class="quiet-body">
+              ${playtests.length ? `<select id="playtestCase" aria-label="回放用例">${playtests.map(id => `<option${replay?.caseId === id ? ' selected' : ''}>${esc(id)}</option>`).join('')}</select>
+              <button type="button" id="playtestRun" class="btn sm" data-act="replayPlaytest"${replay?.pending ? ' disabled' : ''}>运行</button>` : ''}
+              <div id="recorderMount">${recorderHtml(recording)}</div>
+              <div id="playtestResults" aria-live="polite">${playtestResultsHtml(replay)}</div>
+            </div></details>` : ''}
           <details id="detSettings"${S.openDet.settings ? ' open' : ''}>
             <summary>应用设置</summary>
             <div class="quiet-body">
@@ -1817,6 +2067,76 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
+  exportProjectBundle,
+  chooseProjectBundle: () => $('#projectBundleInput')?.click(),
+  greenDiff: async () => {
+    const work = S.work;
+    if (!greenDiffButtonHtml()) return;
+    const diff = await api('/works/' + encodeURIComponent(work.id) + '/green-diff');
+    if (S.view !== 'app' || S.work?.id !== work.id || S.work.rev !== diff.revision ||
+        S.work.last_green_rev !== diff.green_revision) return;
+    openModal('对比绿灯 v' + diff.green_revision, greenDiffHtml(diff));
+  },
+  toggleRecording: async () => {
+    if (!S.work?.spec?.js?.files) return;
+    const current = currentRecording();
+    if (current?.stopping) return;
+    if (current?.active) return stopRecording(current);
+    if (S.work.spec.js.voice?.mode && S.work.spec.js.voice.mode !== 'off') simHwVoice.cancelVoice();
+    else interruptSimulatorVoice();
+    clearTimeout(tickTimer);
+    const record = S.recording = {workId: S.work.id, revision: S.work.rev, steps: [], active: true};
+    drawRecorder();
+    await run(false, record);
+    if (currentRecording() === record && !S.error && record.submittedPixels) record.ready = true;
+    else if (currentRecording() === record) await stopRecording(record);
+  },
+  generateRecording: async () => {
+    const record = currentRecording();
+    if (!record?.steps.length) return;
+    if (record.active) await stopRecording(record);
+    const generated = await api(`/works/${encodeURIComponent(record.workId)}/playtest/recording`, 'POST',
+      {base_rev: record.revision, steps: record.steps});
+    if (currentRecording() !== record) return;
+    openModal('录制用例', `<textarea id="recordingSource" class="recording-source" readonly aria-label="tests/playtest.json">${esc(generated.source)}</textarea>
+      <button type="button" class="btn sm" data-act="copyRecording">复制 JSON</button>
+      <button type="button" class="btn sm solid" data-act="saveRecording">保存用例</button>`);
+  },
+  copyRecording: () => copyText($('#recordingSource')?.value ?? ''),
+  saveRecording: async () => {
+    const record = currentRecording();
+    if (!record?.steps.length || record.active) return;
+    const response = await api(`/works/${encodeURIComponent(record.workId)}/playtest/recording`, 'POST',
+      {base_rev: record.revision, steps: record.steps, save: true});
+    if (currentRecording() !== record) return;
+    S.recording = null;
+    S.work = response.work;
+    S.liveDraftRev = response.work.rev;
+    $('#dialog')?.close();
+    await history();
+    render();
+    tell('已保存回归用例 ' + response.case_id);
+  },
+  benchmarks: async () => {
+    const {benchmarks} = await api('/benchmarks');
+    openModal('复杂应用示例', benchmarks.map(item =>
+      `<button type="button" class="btn" data-act="loadBenchmark" data-id="${esc(item.id)}">试玩${esc(item.title)}</button>`).join(' '));
+  },
+  loadBenchmark: async button => {
+    const {files, title} = await api('/benchmarks/' + encodeURIComponent(button.dataset.id));
+    const {runtime, ...manifest} = JSON.parse(files['manifest.json']);
+    const work = await api('/works', 'POST', {spec: {...manifest, title,
+      js: {...manifest.js, app_id: crypto.randomUUID().slice(0, 8), files}}});
+    $('#dialog')?.close();
+    await openWork(work.id, work);
+  },
+  replayPlaytest,
+  playtestStep: button => {
+    const replay = currentPlaytest(), index = Number(button.dataset.index);
+    if (!replay?.result?.steps[index]) return;
+    replay.selected = index;
+    drawPlaytest();
+  },
   connect,
   disconnect: async () => { await usb.disconnect(); renderTopbar(); renderLive(); if ($('#dialog')?.open) deviceDialog(); tell('已断开 USB 连接'); },
   push,
@@ -1991,6 +2311,11 @@ const ACTS = {
     stopFollow();
     S.task = null;
     interruptSimulatorVoice();
+    if (S.view === 'app') {
+      clearTimeout(tickTimer);
+      S.recording = null;
+      heroStarting = true;
+    }
     S.view = 'home';
     S.work = null;
     S.relay = null;
@@ -2114,6 +2439,7 @@ const ACTS = {
   },
   hwVoiceCancel: () => simHwVoice.cancelVoice(),
   toggleSimText: () => {
+    if (voiceSimulationBlocked()) return;
     S.simTextOpen = !S.simTextOpen;
     render();
     paint();
@@ -2135,11 +2461,13 @@ const ACTS = {
     }
   }),
   voiceMic: () => {
+    if (voiceSimulationBlocked()) return;
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { $('#voiceSimInput')?.focus(); return tell('当前浏览器不支持原生听写，请直接在输入框打字模拟语音'); }
     const rec = new SR(); rec.lang = 'zh-CN'; rec.interimResults = false;
     setSimLed('ptt');
     rec.onresult = ev => {
+      if (voiceSimulationBlocked()) return setSimLed('off');
       const txt = ev.results?.[0]?.[0]?.transcript || '';
       if ($('#voiceSimInput')) $('#voiceSimInput').value = txt;
       if (txt) runSimulatorVoiceTurn({utterance: txt, vm, work: S.work, api, paint, tell, usb, onRevoked: () => { S.aiCred = null; render(); }});
@@ -2205,15 +2533,41 @@ document.addEventListener('toggle', e => {
   }
 }, true);
 
+let previewPointer;
 document.addEventListener('pointerdown', e => {
+  const record = currentRecording();
+  if (vm && S.view === 'app' && e.target.id === 'screen' && e.isPrimary && e.button === 0) {
+    if (S.recording?.stopping || (S.recording?.active && !record?.ready)) return;
+    const start = playtestPoint(e, e.target);
+    if (start) {
+      previewPointer = {id: e.pointerId, record, start, canvas: e.target, work: S.work, generation: vm.gen};
+      e.target.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    }
+    return;
+  }
   const ok = e.target.closest('[data-hw-ok]');
   if (ok) {
     e.preventDefault();
     simHwVoice.onOkDown(e);
   }
 });
-document.addEventListener('pointerup', () => simHwVoice.onOkUp());
-document.addEventListener('pointercancel', () => simHwVoice.onOkCancel());
+document.addEventListener('pointerup', e => {
+  if (previewPointer?.id === e.pointerId) {
+    const {record, start, canvas, work, generation} = previewPointer;
+    previewPointer = null;
+    const end = playtestPoint(e, canvas);
+    if (end && S.view === 'app' && S.work === work && vm.gen === generation && currentRecording() === record &&
+        !S.recording?.stopping && (!S.recording?.active || record?.ready)) {
+      const step = playtestTouchInput(start, end);
+      afterRun(recordPreviewInput(step, () => vm.playtestTouch(step.gesture, step.x, step.y, step.end_x ?? step.x, step.end_y ?? step.y)), '触摸');
+      vm.dirty();
+    }
+    return;
+  }
+  simHwVoice.onOkUp();
+});
+document.addEventListener('pointercancel', () => { previewPointer = null; simHwVoice.onOkCancel(); });
 window.addEventListener('blur', () => {
   kbEnterDown = false;
   simHwVoice.onOkCancel();
@@ -2279,6 +2633,7 @@ document.addEventListener('submit', e => {
   }
 
   if (e.target.id === 'voiceSimForm') {
+    if (voiceSimulationBlocked()) return;
     const inp = $('#voiceSimInput'), txt = inp?.value.trim() || '';
     if (!txt) return;
     inp.value = '';
@@ -2296,6 +2651,12 @@ document.addEventListener('submit', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.id === 'projectBundleInput') {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) act('nav', null, () => importProjectBundle(file));
+    return;
+  }
   if (e.target.id === 'virtualFile') {
     const j = S.work?.spec.js, source = $('#source'), path = e.target.value;
     if (!j?.files || !source?.readOnly || (path !== '' && !Object.hasOwn(j.files, path))) return;
@@ -2342,6 +2703,11 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.target.blur(); return; }
   }
   if ($('#dialog')?.open || e.target.matches('input,textarea,select') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (currentRecording()?.active && !e.target.closest('button') && ['Backspace', 'Enter'].includes(e.key)) {
+    e.preventDefault();
+    if (!e.repeat) press(e.key === 'Backspace' ? 'back' : e.shiftKey ? 'long_ok' : 'ok');
+    return;
+  }
   if (e.key === 'Enter' && S.view === 'app' && !e.target.closest('button')) {
     e.preventDefault();
     if (!e.repeat && !kbEnterDown) {

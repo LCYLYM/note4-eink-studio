@@ -30,8 +30,10 @@ export type PlaytestStep = z.infer<typeof step>;
 export const playtestCaseId = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
 const suite = z.object({cases: z.array(z.object({
   id: playtestCaseId,
+  title: z.string().trim().min(1).max(120).optional(),
   regression: z.boolean(),
   steps: playtestSteps,
+  expect: expected.optional(),
 }).strict()).max(8).default([])}).strict();
 
 export function parsePlaytestSuite(source: string | undefined) {
@@ -41,10 +43,32 @@ export function parsePlaytestSuite(source: string | undefined) {
     const {cases} = suite.parse(JSON.parse(source));
     if (new Set(cases.map(c => c.id)).size !== cases.length) throw Error('duplicate case id');
     if (cases.reduce((n, c) => n + c.steps.length, 0) > 64) throw Error('suite exceeds 64 steps');
-    return cases;
+    return cases.map(test => {
+      if (!test.expect) return test;
+      const last = test.steps.at(-1)!;
+      const {changed, state} = test.expect;
+      return {...test, steps: [...test.steps.slice(0, -1), {...last, expect: {
+        ...last.expect, ...(changed === undefined ? {} : {changed}),
+        ...(state ? {state: {...last.expect?.state, ...state}} : {}),
+      }}]};
+    });
   } catch (e) {
     throw Error('Invalid tests/playtest.json: ' + (e as Error).message.slice(0, 480));
   }
+}
+
+export function mergeRecordedPlaytest(source: string | undefined, steps: unknown) {
+  const cases = parsePlaytestSuite(source);
+  let suffix = 1;
+  while (cases.some(test => test.id === 'recording-' + suffix)) suffix++;
+  const parsed = playtestSteps.parse(steps);
+  const {expect = {}, ...last} = parsed.at(-1)!;
+  const recorded = {id: 'recording-' + suffix, title: '录制回放 ' + suffix, regression: true,
+    steps: [...parsed.slice(0, -1), last], expect};
+  const existing = source === undefined ? [] : JSON.parse(source).cases ?? [];
+  const merged = JSON.stringify({cases: [...existing, recorded]}, null, 2) + '\n';
+  parsePlaytestSuite(merged);
+  return {source: merged, case_id: recorded.id};
 }
 
 function canonical(value: any): string {
