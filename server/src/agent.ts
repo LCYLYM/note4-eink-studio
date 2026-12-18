@@ -144,6 +144,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let truncatedRetries = 0;
   let truncatedRev: number | undefined;
   let verifiedStarterRev: number | undefined;
+  let verifiedChangesetRev: number | undefined;
   let malformedRetries = 0;
   let lastNoProgress = '';
   let noProgressCount = 0;
@@ -282,6 +283,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const recoveringOutput = truncatedRev === work.rev;
       const verifiedStarter = verifiedStarterRev === work.rev;
       const starterFinish = 'This saved revision already passed Finish Gate and locked replay. If the request is satisfied, reply with a short confirmation now. Do not read code or run checks again unless a specific requested feature is missing.';
+      const verifiedChangeset = verifiedChangesetRev === work.rev && !task.plan?.some(step => step.status !== 'done');
+      const changesetFinish = 'The saved changeset passed Finish Gate, including locked regression cases. If the requested edit is done, reply now; final verification is automatic. Only use another tool for a specific unmet requirement.';
       const focused = recoveringOutput || malformedRetries >= 2;
       const planningStarter = !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
       const useAdapterStarter = planningStarter && starterAdapter;
@@ -322,6 +325,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         generationStage: useAdapterStarter
           ? `Call start_adapter with adapter="${useAdapterStarter}" first. It saves a compact editable runtime, two-screen navigation and locked offline network replay; no template or capability reads are needed. Then customize only what the user still needs.`
           : verifiedStarter ? starterFinish
+          : verifiedChangeset ? changesetFinish
           : planningStarter ? 'Only submit layout_spec. Use the one-board example for each screen and omit separate title, icon and footer boxes.' +
             (flashcards ? ' Use distinct front and answer screens: ok flips front → answer and back to front; up/down select previous/next from either side and show that card’s front. Declare each action on both screens. Wrap at deck ends so every action visibly changes the frame.' : ' Declare only keys that change the initial frame.')
             + (timer ? ' For a start/pause-only timer declare only ok; reset at the starting value is a no-op.' : '')
@@ -638,8 +642,12 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 if (rollback) {
                   delete task.applied_changeset;
                   recovery('changeset_rolled_back');
-                } else task.applied_changeset = manifest;
-                result = {ok: true, rev: updated.rev, changeset: manifest};
+                } else {
+                  task.applied_changeset = manifest;
+                  verifiedChangesetRev = updated.rev;
+                }
+                result = {ok: true, rev: updated.rev, changeset: manifest,
+                  ...(rollback ? {} : {finish_gate_passed: true, ...(!unfinishedPlan ? {next_action: changesetFinish} : {})})};
               } else if (call.function.name === 'plan') {
                 if (task.plan?.length) throw Error('This round already has a plan');
                 task.plan = createPlan(args.steps);

@@ -103,6 +103,10 @@ try {
           error.fix_hints?.[0]?.code === 'SDK_UNSUPPORTED_ABI');
         const unknown = {...spec, js: {...spec.js, files: {...spec.js.files, 'ui.js': source + '\nfunction future(){ui.futureDraw();}'}}};
         await assert.rejects(api.runCheckDirect(unknown), error => error.fix_hints?.[0]?.subject === 'ui.futureDraw');
+        const missingHelper = {...spec, js: {...spec.js, files: {...spec.js.files,
+          'ui.js': 'function on_start(){label(16,16,368,"Title",0,false);}'} }};
+        await assert.rejects(api.runCheckDirect(missingHelper), error =>
+          error.fix_hints?.[0]?.code === 'JS_UNDEFINED_HELPER' && error.fix_hints[0].subject === 'label');
       }
     }
     console.log('ok adapter quality: three public adapters and relay pass 13-step WASM regressions; long-text overflow, malformed stale fixtures and unsupported SDK fail with repair hints');

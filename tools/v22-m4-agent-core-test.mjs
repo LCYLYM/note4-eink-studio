@@ -438,6 +438,16 @@ try {
   assert.deepEqual(current().spec.js.files, edited);
   assert.ok(current().rev > draftRev);
   assert.equal(current().last_green_rev, current().rev);
+  const miniEdit = current();
+  const miniChange = await runRound('finish-verified-edit', [
+    tool('apply_changeset', {work_id: miniEdit.id, base_rev: miniEdit.rev,
+      changes: [{path: 'project.md', action: 'edit', old: miniEdit.spec.js.files['project.md'],
+        new: miniEdit.spec.js.files['project.md'] + '\n保留三键。'}]}),
+    '已更新。',
+  ], undefined, undefined, miniEdit, '给项目笔记补充三键约束。');
+  assert.equal(miniChange.task.state, 'completed', miniChange.task.error);
+  assert.match(JSON.stringify(miniChange.inputs[1].messages), /final verification is automatic/);
+  assert.ok(miniChange.task.steps.some(step => step.tool === 'platform_final_check'));
   const source = 'function on_start(){ui.clear(15);ui.rect(16,16,60,30,0);ui.present();}function on_key(){on_start();}';
   const single = platform.save(auth.id, uiSpec(source));
   const autoRepair = await runRound('single-file-overflow-repair', [
