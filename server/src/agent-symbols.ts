@@ -14,7 +14,7 @@ function inspect(text: string) {
     const refs: (Use & {scopes: Node[]; called: boolean})[] = [];
     const paths: Use[] = [];
     const stores: StoreUse[] = [];
-    const storeCalls: {arg: any; scopes: Node[]; write: boolean; line: number}[] = [];
+    const storeCalls: {arg: any; scopes: Node[]; direct: boolean; write: boolean; line: number}[] = [];
     const constants = new Map<string, string | undefined>();
     const writes: {name: string; scopes: Node[]}[] = [];
     const scopes = (parents: Node[]) => parents.filter(node =>
@@ -74,17 +74,19 @@ function inspect(text: string) {
         if (callee.type !== 'MemberExpression' || callee.computed || callee.property.type !== 'Identifier') return;
         const store = callee.object;
         const method = callee.property.name;
+        const direct = store.type === 'Identifier' && store.name === 'store';
         if (['get', 'set'].includes(method) &&
-          ((store.type === 'Identifier' && store.name === 'store') ||
+          (direct ||
             (store.type === 'MemberExpression' && !store.computed && store.property.type === 'Identifier' && store.property.name === 'store'))) {
-          storeCalls.push({arg: node.arguments[0], line: node.loc?.start.line ?? 1, scopes: scopes(parents), write: method === 'set'});
+          storeCalls.push({arg: node.arguments[0], line: node.loc?.start.line ?? 1, scopes: scopes(parents), direct, write: method === 'set'});
         }
       },
     });
     for (const write of writes) {
       (localBinding(write.name, write.scopes) ?? constants).set(write.name, undefined);
     }
-    for (const {arg, scopes, line, write} of storeCalls) {
+    for (const {arg, scopes, direct, line, write} of storeCalls) {
+      if (direct && localBinding('store', scopes)) continue;
       const local = arg?.type === 'Identifier' ? localBinding(arg.name, scopes) : undefined;
       const name = arg?.type === 'Literal' ? arg.value :
         arg?.type === 'Identifier' ? local ? local.get(arg.name) : arg.name : undefined;

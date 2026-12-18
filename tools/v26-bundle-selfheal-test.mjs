@@ -399,6 +399,17 @@ try {
     'logic.js': storeAfter['logic.js'], 'ui.js': 'function display(next){var KEY="score";KEY=next;return store.get(KEY);}',
   }));
   console.log('ok review: moving Store keys into function scope preserves valid reader and writer contracts');
+  for (const source of [
+    'function display(store){return store.get(SCORE_KEY);}',
+    'function display(cache){var store=cache;return (function(){return store.get(SCORE_KEY);})();}',
+  ]) {
+    const localStoreReader = {...storeBefore, 'ui.js': source};
+    assert.doesNotThrow(() => checkProjectContracts(localStoreReader, {...storeAfter, 'ui.js': source}));
+  }
+  assert.throws(() => checkProjectContracts(storeBefore, {...storeAfter,
+    'logic.js': 'function saveScore(store){store.set(SCORE_KEY, 1);}',
+  }), /ui\.js:1: reads a store key no longer written by logic\.js/);
+  console.log('ok review: locally shadowed store calls neither require nor supply device Store writers');
 
   const before = coordinated.rev;
   const changeset = (id, base_rev, changes) => toolTurn(id, 'apply_changeset', {work_id: coordinated.id, base_rev, changes});
