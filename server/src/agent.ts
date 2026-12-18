@@ -7,6 +7,8 @@ import {advancePlan, createPlan, trackProjectError, validateSuggestions, type Pl
 import {parsePlaytestSuite} from './playtest';
 import {runPlaytest} from './vm-check';
 import {deriveSmartSuggestions, type EinkSuggestionBudget} from './playtest-eink';
+import {STARTER_JS} from './compiler';
+import {APP_LAYOUT_TOOL, validateAppLayout} from './app-layout';
 
 const enc = new TextEncoder();
 const estimate = (v: any) => Math.ceil(enc.encode(JSON.stringify(v)).length / 2) + 128;
@@ -20,6 +22,18 @@ const projectTools = [
   {name: 'next_suggestions', description: 'Propose up to three actions of at most 14 characters for the next green revision, without editing it.',
     parameters: {type: 'object', properties: {items: {type: 'array', maxItems: 3, items: {type: 'string', maxLength: 14}}}, required: ['items']}},
 ];
+
+function writesNewJs(name: string, args: Record<string, any>, work: any): boolean {
+  const isJs = work.spec.kind === 'js';
+  if (isJs && (work.spec.js?.files || work.spec.js?.source !== STARTER_JS)) return false;
+  if (name === 'edit_source') return isJs && !!args.edits?.length;
+  if (name === 'patch_work') return args.spec?.kind === 'js' && (!isJs || !!args.spec.js?.files || args.spec.js?.source !== STARTER_JS);
+  if (name !== 'patch_fields' || !args.changes) return false;
+  const c = args.changes;
+  if ((c.kind ?? work.spec.kind) !== 'js') return false;
+  return !isJs || Object.keys(c).some(key => key === 'js.source' || key === 'js.files' || key.startsWith('js.files.')) ||
+    (c.js && (Object.hasOwn(c.js, 'source') || Object.hasOwn(c.js, 'files')));
+}
 
 function finishGateSummary(report: any) {
   const cases = report.js?.regression_cases;
@@ -174,7 +188,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     delete task.error;
 
     if (initial.spec.js?.files && task.parent_id && !task.started_from_project_checkpoint) {
-      messages = compactContext(staticSystem, canonical, initial, serviceIds, task.steps, messages, task.plan);
+      messages = compactContext(staticSystem, canonical, initial, serviceIds, task.steps, messages, task.plan, task.layout_spec);
       task.started_from_project_checkpoint = true;
     } else if (!messages.length) {
       const pureQ = isPureQuestion(task.message);
@@ -191,6 +205,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
               ? {voice_component_enabled: '请围绕本应用独立设计专属界面（切勿套用待办列表样式），启用 js.voice={mode:"both",long_trigger:"double_click",tts:"stella",search:true} 并用内置无头组件 var V=voice({role,state,tools}) 定义本应用专属工具（保留上下/单击确认/挥手原交互）。'}
               : {}),
             current_work: modelWork(initial),
+            ...(task.layout_spec ? {layout_spec: task.layout_spec} : {}),
+            ...(!pureQ && initial.spec.js?.source === STARTER_JS && !initial.spec.js?.files
+              ? {generation_stage: 'Submit layout_spec before writing this starter app.'}
+              : {}),
             ...(!pureQ && initial.spec.kind === 'js' && !initial.spec.js?.files && String(initial.spec.js?.source ?? '').length < 1500
               ? {reference_template: JS_TEMPLATES[pickTemplate(task.message)]}
               : {}),
@@ -211,7 +229,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       .toolDefs()
       .filter((v: any) => v.name !== 'create_work')
       .map((v: any) => ({type: 'function', function: {name: v.name, description: v.description, parameters: v.inputSchema}}))
-      .concat(projectTools.map(tool => ({type: 'function', function: tool})));
+      .concat([...projectTools, APP_LAYOUT_TOOL].map(tool => ({type: 'function', function: tool})));
 
     while (calls < AGENT_LIMITS.max_calls && tools < AGENT_LIMITS.max_tools) {
       live();
@@ -230,7 +248,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const threshold = Math.min(Math.floor(context * 0.70), context - output - 2048);
 
       if (estimate(messages) >= threshold) {
-        messages = compactContext(staticSystem, canonical, work, serviceIds, task.steps, messages, task.plan);
+        messages = compactContext(staticSystem, canonical, work, serviceIds, task.steps, messages, task.plan, task.layout_spec);
         task.compactions = (task.compactions ?? 0) + 1;
         if (estimate(messages) > context * 0.5) throw Error('CONTEXT_REQUIRES_SLICES');
         checkpoint();
@@ -401,6 +419,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       // Transactional tool batch execution: ensure every tool_call_id gets a matching tool reply even if cancelled mid-batch!
       messages.push(msg);
       const pendingToolIds = new Set<string>(msg.tool_calls.map((c: any) => c.id));
+      const layoutBeforeBatch = task.layout_spec;
       let inReply = 0;
       try {
         for (const call of msg.tool_calls) {
@@ -416,7 +435,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             if (args.service_id && !serviceIds.includes(args.service_id)) {
               throw Error('To create a new service OMIT service_id and base_rev; the server generates the ID. Updates require a returned service_id.');
             }
-            if (projectTools.some(tool => tool.name === call.function.name)) {
+            if (call.function.name === APP_LAYOUT_TOOL.name) {
+              task.layout_spec = validateAppLayout(args);
+              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write the ES5 app against the accepted layout; then verify on_start and changed states with check_work. Repair concrete gate errors and recheck before reporting completion.'};
+            } else if (projectTools.some(tool => tool.name === call.function.name)) {
               if (initial.spec.kind !== 'js') throw Error('Project tools require a JS work');
               if (call.function.name === 'plan') {
                 if (task.plan?.length) throw Error('This round already has a plan');
@@ -448,6 +470,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 result = {ok: true, plan, last_green_rev: task.last_green_rev};
               }
             } else {
+              if ((!layoutBeforeBatch || layoutBeforeBatch !== task.layout_spec) &&
+                  writesNewJs(call.function.name, args, s.work(auth.id, task.work_id, auth.works))) {
+                throw Error('Submit a valid layout_spec before writing a new JS app. Wait for the accepted spec, then resend this edit.');
+              }
               result = await s.callTool(call.function.name, args, {...auth, task_work_id: task.work_id, origin: task.origin}, control.signal);
               if (call.function.name === 'run_playtest' && args.work_id === task.work_id && result.ok && result.einkSummary) {
                 rememberBudget(result.revision, result.einkSummary);

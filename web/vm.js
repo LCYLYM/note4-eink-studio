@@ -60,6 +60,7 @@ export class Note4Vm {
     return {minX: g(0), minY: g(1), maxX: g(2), maxY: g(3), issues};
   }
   dirty() { return !!this.m.vm_take_dirty(); }
+  takeClear() { return !!this.m.vm_take_clear?.(); }
   // 400x300 grays, 0 black to 15 white; fast=true applies the device's 4-level partial mapping.
   pixels(fast) {
     const f = new Uint8Array(this.m.memory.buffer, this.m.vm_frame(), 60000), out = new Uint8Array(120000);
