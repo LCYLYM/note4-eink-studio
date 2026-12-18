@@ -12,7 +12,7 @@ import {taskSkills} from './skills';
 import {Hosted,SERVICE_TEMPLATES} from './hosted';
 import {CAPABILITIES} from './capabilities';
 import {checkJs,runPlaytest} from './vm-check';
-import {lockedRegressionCases,mergeRecordedPlaytest,parsePlaytestSuite,playtestCaseId} from './playtest';
+import {lockedRegressionCases,mergeRecordedPlaytest,parsePlaytestSuite} from './playtest';
 import benchmarks from '../../examples/benchmarks.generated.json';
 import {ModelRouter,AGENT_LIMITS} from './model-router';
 import {RelayHub} from './relay';
@@ -43,7 +43,7 @@ import {StudioConfirm,confirmToken,studioError} from './studio-confirm';
 import {finishHints} from './finish-diagnostic';
 import {assertSdkSource,unsupportedSdk} from './sdk-check';
 import {bundleProject,diffVirtualProject,editProjectFile,exportVirtualProjectBundle,importVirtualProjectBundle,readProjectFile} from '../../shared/unified-app/virtual-project.mjs';
-import {hashProjectFiles,validateSuggestions,type RevisionNode} from './project-agent';
+import {hashProjectFiles,validPlanCase,validateSuggestions,type RevisionNode} from './project-agent';
 interface Env extends NoteNextEnv {PLATFORM:any;NEXT_TARGET?:NextBinding;ASSETS:Fetcher;DEV_MODE?:string;API_TOKEN?:string;DEVICE_TOKENS?:string;MODEL_API_KEY?:string;MODEL_BASE_URL?:string;MODEL_NAME?:string;MODEL_THINKING?:string;MODEL_MAX_CONCURRENT?:string;MODEL_ROUTING?:string;MAX_ACCOUNTS?:string;MCP_GRANTS?:string;BOOTSTRAP_TOKEN?:string;APP_SEAL_KEY?:string;SSO_ISSUER?:string;SSO_CLIENT_ID?:string;SSO_KEY_ID?:string;SSO_REDIRECT_URI?:string;SSO_CLIENT_HMAC_SECRET?:string;safeFetch?:typeof fetch;modelFetch?:typeof fetch;hostMetrics?:()=>Promise<any>;modelProbe?:(model:string,transport:string)=>Promise<any>;MODEL_CANDIDATES?:string;MODEL_BACKENDS_JSON?:string}
 const enc=new TextEncoder();const id=(p:string)=>p+'_'+crypto.randomUUID();const now=()=>Date.now();const json=(v:any,status=200)=>Response.json(v,{status});const fail=(m:string,status=400):never=>{throw Object.assign(Error(m),{status});};
 export default {async fetch(r:Request,e:Env){const u=new URL(r.url);if(u.pathname.startsWith('/api/')||u.pathname==='/mcp')return e.PLATFORM.get(e.PLATFORM.idFromName('single-user-v1')).fetch(r);return e.ASSETS.fetch(r);}} satisfies ExportedHandler<Env>;
@@ -96,7 +96,7 @@ export class Platform {
  async getProjectWiki(w:any,round?:number,persist=true){
   const prior=this.get('project_wiki',w.id)?.wiki;
   const priorFiles=prior&&prior.revision!==w.rev?this.get('revision',w.id+':'+prior.revision)?.spec.js?.files:w.spec.js?.files;
-  const wiki=await projectWiki(w,prior,round,priorFiles);
+  const wiki=await projectWiki(w,prior,round,priorFiles,this.inspectTargetState);
   const latest=this.get('work',w.id);
   if(persist&&wiki&&wiki!==prior&&latest?.rev===w.rev&&latest.last_green_rev===w.last_green_rev){
    this.put('project_wiki',{id:w.id,owner:w.owner,wiki});
@@ -433,7 +433,7 @@ export class Platform {
  default:fail('Unknown tool');}}
  createTask(auth:any,b:any,parent?:any,origin?:string,userRt?:any){const w=this.work(auth.id,b.work_id,auth.works);if(w.rev!==b.base_rev)fail('应用版本已更新，请刷新后重试',409);const message=String(b.message??'');const maxMsg=w.spec.kind==='reader'?131072:16384;if(textBytes(message)>maxMsg)fail(w.spec.kind==='reader'?'创作输入超过128KiB，请拆分请求':'单次对话输入超过16KiB，请精简描述',413);this.budget.checkStorage(auth.id,1048576);const previous=this.get('work_context',w.id);if(this.owned('task',auth.id).some(t=>['queued','running'].includes(t.state)))fail('当前已有 AI 任务正在运行，请稍候或先点停止',429);const canQueue=!!userRt||this.router.configured();const task:any={id:id('task'),owner:auth.id,work_id:w.id,base_rev:w.rev,message,voice_component:b.voice_component===true||(parent?.voice_component===true),self_funded:!!userRt,...(userRt?{user_model:userRt.model}:{}),origin:origin||parent?.origin,state:canQueue?'queued':'unconfigured',steps:parent?.steps??(w.spec.js?.files?previous?.project_receipts??[]:[]),created_at:now(),requirements:[...(parent?.requirements??previous?.requirements??[]),{id:id('req'),text:message}],service_ids:parent?.service_ids??this.hosted.list(auth.id).filter((x:any)=>x.spec.work_id===w.id).map((x:any)=>x.id)};
  if(parent||previous){task.parent_id=parent?.id??previous.last_task_id;const context=parent?.context??previous;task.context={messages:sanitizeMessages(structuredClone(context?.messages??[])),summary:context?.summary,sdk:context?.sdk};task.is_resume=!!parent;if(parent?.agent_state)task.agent_state={...parent.agent_state,round:0,context:undefined,follow_up:undefined,repair:undefined,sdk_migration:parent.agent_state.sdk_migration?.target.revision===w.rev?parent.agent_state.sdk_migration:undefined};if(parent?.applied_changeset?.revision===w.rev)task.applied_changeset=parent.applied_changeset;}
- if(Array.isArray(parent?.plan)&&parent.plan.every((step:any)=>playtestCaseId.safeParse(step.verify_case).success))task.plan=structuredClone(parent.plan);
+ if(Array.isArray(parent?.plan)&&parent.plan.every((step:any)=>validPlanCase(step.verify_case,!!w.spec.unified_project)))task.plan=structuredClone(parent.plan);
  const repair=parent?.agent_state?.repair;
  if(w.last_green_rev!==w.rev&&(parent?.finalize_repair_rev===w.rev||
   (repair?.status==='applied'&&repair.target.work_id===w.id&&repair.applied_revision===w.rev)))task.finalize_repair_rev=w.rev;

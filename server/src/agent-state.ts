@@ -2,6 +2,26 @@ import type {PlanStep} from './project-agent';
 
 export type AgentProjectSdk = {source_abi: number; current_abi: number; registry_version?: string; abi: number; version?: string};
 
+export type AgentTarget = 'note4-nd4a' | 'next-zxa';
+export type AgentTargetKey = {work_id: string; rev: number; target: AgentTarget};
+export type AgentTargetEvidence = Pick<AgentTargetKey, 'rev' | 'target'> & {
+  level: 'static' | 'simulated' | 'browser_wasm' | 'native_device';
+  checks: {id: string; status: 'pass' | 'fail' | 'not_checked'; code?: string}[];
+  digest: string;
+  recorded_at: number;
+};
+export type AgentTargetState = AgentTargetKey & {
+  verification: 'reported' | 'verification_unavailable';
+  capability?: {target: AgentTarget; supported: boolean; sdk_version: string;
+    reason?: 'TOOLCHAIN_UNAVAILABLE' | 'TOOLCHAIN_MISMATCH' | 'TARGET_DISABLED'};
+  evidence?: AgentTargetEvidence;
+  checks_blocked?: true;
+  semantic_state?: {schema_version: number; digest: string};
+  last_green_rev?: number;
+  migration?: {source_rev: number; from_abi: number; to_abi: number; diagnostics_digest: string};
+  rollback?: {source_rev: number; requires_approval: true};
+};
+
 export type AgentSdkMigration = {
   target: {work_id: string; revision: number};
   source_rev: number;
@@ -16,6 +36,7 @@ export type AgentSdkMigration = {
 
 export type AgentWiki = {
   revision: number;
+  targets?: Partial<Record<AgentTarget, AgentTargetState>>;
   purpose: string;
   documents: {path: string; bytes: number}[];
   files: {path: string; role: string; bytes: number; hash: string; last_changed_round?: number; symbols?: string[]}[];
@@ -50,6 +71,7 @@ export type AgentRecoveryEvent = {
   kind: 'context_compacted' | 'model_retry' | 'tool_failed' | 'changeset_rejected' |
     'changeset_rolled_back' | 'interrupted' | 'resumed' | 'stalled';
   code?: string;
+  target?: AgentTargetKey;
 };
 
 export type AgentFollowUp = {
@@ -87,6 +109,7 @@ export type AgentRepair = {
 
 export type AgentState = {
   round: number;
+  targets?: AgentWiki['targets'];
   sdk?: AgentProjectSdk;
   context?: {used_tokens: number; budget_tokens: number; compactions: number; pinned: boolean; deduped_tokens?: number};
   wiki?: {revision: number; files: number; has_notes: boolean};
@@ -100,6 +123,6 @@ export type AgentState = {
   sdk_migration?: AgentSdkMigration;
 };
 
-export function appendAgentRecovery(state: AgentState, kind: AgentRecoveryEvent['kind'], round: number, code?: string) {
-  state.recovery = [...state.recovery, {round, at: Date.now(), kind, code}].slice(-12);
+export function appendAgentRecovery(state: AgentState, kind: AgentRecoveryEvent['kind'], round: number, code?: string, target?: AgentTargetKey) {
+  state.recovery = [...state.recovery, {round, at: Date.now(), kind, code, target}].slice(-12);
 }

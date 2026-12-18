@@ -14,6 +14,9 @@ export function agentProjectSdk(spec: any): AgentProjectSdk | undefined {
 }
 
 export function validateAgentSdkWrite(previous: any, next: any) {
+  if (previous.unified_project !== undefined || next.unified_project !== undefined) {
+    throw Object.assign(Error('Unified project changes must update the shared model via Studio; generated target source is read-only.'), {code: 'UNIFIED_MODEL_REQUIRED'});
+  }
   const from = agentProjectSdk(previous), to = agentProjectSdk(next);
   if (!to) return;
   if (from && from.source_abi !== to.source_abi) {
