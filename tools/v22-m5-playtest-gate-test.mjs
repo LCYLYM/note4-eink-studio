@@ -125,7 +125,21 @@ try {
     assert.equal(rejected.plan[0].status, 'doing');
     assert.match(rejected.steps.find(s => s.tool === 'plan_step' && s.result.ok === false).result.error, error);
     assert.equal(platform.work(auth.id, work.id).last_green_rev, undefined);
+    const resumed = await platform.fetch(new Request('http://localhost/api/ai/tasks/' + rejected.id + '/resume', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+    }));
+    assert.equal(resumed.status, 202);
+    const child = await resumed.json();
+    assert.equal(child.parent_id, rejected.id);
+    assert.deepEqual(child.plan, rejected.plan);
+    assert.deepEqual(child.steps, rejected.steps);
   }
+  const followup = await platform.fetch(new Request('http://localhost/api/ai/tasks', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({...ref, message: '另做新功能'}),
+  }));
+  assert.equal(followup.status, 202);
+  assert.equal((await followup.json()).plan, undefined);
+  console.log('ok resume: an explicit repair keeps the paused plan and receipts; a new follow-up does not inherit the plan');
   const plan = await round('verify', [
     {name: 'plan', args: {steps: [{id: 'baseline', title: '设置基线', verify_case: 'score-and-inputs'}]}},
     {name: 'plan_step', args: {id: 'baseline', action: 'start', base_rev: work.rev}},
