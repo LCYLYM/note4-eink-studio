@@ -8,6 +8,7 @@ import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual
 import {appendPreflightHints} from '../../shared/unified-app/eink-preflight.mjs';
 import {lockedRegressionCases, playtestSteps, type PlaytestStep} from './playtest';
 import {auditEinkFrame, lintEinkContrast, measureEinkFrame, summarizeEink} from './playtest-eink';
+import {interactionCases, type AppLayout} from './app-layout';
 import {existsSync, readFileSync} from 'node:fs';
 import sdk from '../../web/note4-sdk.json';
 import {sdkPreamble} from '../../web/sdk-compat.js';
@@ -96,7 +97,7 @@ const fail = (where: string, log: string, srcForCtx?: string, locate?: (line: nu
 };
 
 export type MockNetMap = Record<string, {status?: number; body?: unknown}>;
-export type VmCheckOptions = {steps?: PlaytestStep[]; lockedPlaytest?: string};
+export type VmCheckOptions = {steps?: PlaytestStep[]; lockedPlaytest?: string; appLayout?: AppLayout};
 
 const PLAYTEST_DEVICE_LIMIT_MS = 750;
 const PLAYTEST_EPOCH_MS = Date.UTC(2026, 0, 1);
@@ -518,6 +519,25 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   }
 
   const regressionCases: string[] = [];
+  const verifiedActions: string[] = [];
+  const layout = options?.appLayout;
+  if (layout?.screens.some(screen => screen.actions)) {
+    const root = layout.screens[0].id;
+    for (const action of interactionCases(layout)) {
+      const result = replay(v, spec, action.steps);
+      if (result.initial && result.initial.state?.screen !== root) {
+        layoutErrors.push(`Interaction: on_start must render screen "${root}" and on_playtest_state() must return its actual ID as screen.`);
+        break;
+      }
+      if (!result.ok) {
+        const step = Math.max(0, result.failed_step - 1);
+        const expected = action.steps[step - 1]?.expect?.state?.screen ?? root;
+        layoutErrors.push(`Interaction ${action.label}: replay step ${step} from "${expected}" failed: ${result.error}. Match the declared action and target screen.`);
+        break;
+      }
+      verifiedActions.push(action.label);
+    }
+  }
   let einkSummary: ReturnType<typeof summarizeEink> | undefined;
   for (const test of regressions) {
     const result = replay(v, spec, test.steps);
@@ -536,6 +556,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     oob_pixels: 0,
     finish_gate_passed: layoutErrors.length === 0,
     ...(regressionCases.length ? {regression_cases: regressionCases} : {}),
+    ...(verifiedActions.length ? {verified_actions: verifiedActions} : {}),
     ...(einkSummary ? {einkSummary} : {}),
     ...(layoutErrors.length ? {layout_errors: layoutErrors} : {}),
     ...(layoutHints.length ? {layout_hints: layoutHints} : {}),

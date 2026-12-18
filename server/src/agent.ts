@@ -388,13 +388,13 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           let checked: any = null;
           if (editedInThisTask || latest.rev !== initial.rev || task.plan?.length) {
             checkingJsEdit = latest.spec.kind === 'js';
-            checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works);
+            checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works, undefined, task.layout_spec);
             if (checked?.js && checked.js.finish_gate_passed === false) {
               throw Error('Finish Gate layout check failed: ' + (checked.js.layout_errors ?? []).slice(0, 4).join(' | '));
             }
             checkingJsEdit = false;
           } else {
-            checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works).catch(() => null);
+            checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works, undefined, task.layout_spec).catch(() => null);
           }
           if (task.plan?.length) {
             if (!checked?.ok) throw Error('Finish Gate failed for the project plan');
@@ -512,7 +512,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                     lockedRegressionCases(spec.js.files['tests/playtest.json'], locked);
                   }
                 } else {
-                  const report = await s.checkWorkCandidate(current, spec);
+                  const report = await s.checkWorkCandidate(current, spec, undefined, task.layout_spec);
                   if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
                 }
                 live();
@@ -540,7 +540,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 if (args.action === 'verify') {
                   const suggestions = args.next_suggestions === undefined ? task.next_suggestions : validateSuggestions(args.next_suggestions);
                   const step = plan.find(step => step.id === args.id)!;
-                  const report = await s.checkWork(auth.id, current.id, current.rev, auth.works);
+                  const report = await s.checkWork(auth.id, current.id, current.rev, auth.works, undefined, task.layout_spec);
                   if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
                   plan = await verifyPlanAtRevision(s, plan, current, report, live, rememberBudget);
                   live();
@@ -559,7 +559,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   writesNewJs(call.function.name, args, s.work(auth.id, task.work_id, auth.works))) {
                 throw Error('Submit a valid layout_spec before writing a new JS app. Wait for the accepted spec, then resend this edit.');
               }
-              result = await s.callTool(call.function.name, args, {...auth, task_work_id: task.work_id, origin: task.origin}, control.signal);
+              result = await s.callTool(call.function.name, args, {...auth, task_work_id: task.work_id, origin: task.origin, app_layout: task.layout_spec}, control.signal);
               if (call.function.name === 'run_playtest' && args.work_id === task.work_id && result.ok && result.einkSummary) {
                 rememberBudget(result.revision, result.einkSummary);
               }
@@ -713,6 +713,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         latestRev = work.rev;
         virtual = !!work.spec.js?.files;
       } catch {}
+      const prior = s.get('work_context', task.work_id);
+      const acceptedLayout = saved.state === 'completed' && saved.changed && saved.check?.ok ? saved.layout_spec : undefined;
       s.put('work_context', {
         id: task.work_id,
         owner: auth.id,
@@ -721,6 +723,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         messages: cleanMessages,
         summary: saved.context?.summary ?? summary,
         ...(virtual ? {project_receipts: projectReceipts(task.steps).history} : {}),
+        ...(acceptedLayout ? {layout_spec: acceptedLayout, layout_rev: saved.check.revision}
+          : prior?.layout_spec ? {layout_spec: prior.layout_spec, layout_rev: prior.layout_rev} : {}),
         last_model_rev: latestRev ?? saved.checkpoint.work_rev,
         last_task_id: task.id,
         updated_at: Date.now(),
