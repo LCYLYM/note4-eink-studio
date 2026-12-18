@@ -23,11 +23,13 @@ export function adapterStarter(adapter: string, repository = 'LCYLYM/note4-eink-
     'var screen="main", status="loading", value="", updated=0;',
     'var labels={loading:"加载中",fresh:"已更新",stale:"旧数据",empty:"暂无数据",offline:"离线",error:"加载失败",limit:"稍后重试"};',
     'function prefix(s,n){return s.slice(0,n).replace(/[\\uD800-\\uDBFF]$/,"");}',
-    'function line(y,s){s=String(s).replace(/\\s+/g," ");if(s.length>736||ui.measure(s,1)>368){var lo=0,hi=Math.min(s.length,736),m;while(lo<hi){m=(lo+hi+1)>>1;if(ui.measure(prefix(s,m)+"..",1)<=368)lo=m;else hi=m-1;}s=prefix(s,lo)+"..";}ui.text(16,y,s,1,0,368);}',
+    'function line(y,s,wrap){var tail="";if(s.length>736||ui.measure(s,1)>368){tail=wrap?"":"..";var lo=0,hi=Math.min(s.length,736),m;while(lo<hi){m=(lo+hi+1)>>1;if(ui.measure(prefix(s,m)+tail,1)<=368)lo=m;else hi=m-1;}s=prefix(s,lo);}ui.text(16,y,s+tail,1,0,368);return s.length;}',
     'function n4Icon(x,y,back){var d=back?-1:1;ui.line(x+8-4*d,y+3,x+8+4*d,y+8,0,2);ui.line(x+8+4*d,y+8,x+8-4*d,y+13,0,2);}',
     'function draw(){ui.clear(15);ui.font("serif");line(16,screen==="main"?' + JSON.stringify(title) + ':"详情");',
-    'ui.font("sans");line(62,labels[status]);ui.line(16,102,384,102,0,1);line(124,value||"—");',
-    'if(screen==="detail"&&value)line(174,' + (relay ? 'value.slice(34)' : '"Stars  "+stars') + ');n4Icon(16,262,screen==="detail");ui.present();}',
+    'ui.font("sans");line(62,labels[status]);ui.line(16,102,384,102,0,1);',
+    relay ? 'var used=line(124,value||"—",screen==="detail");if(screen==="detail"&&used<value.length)line(174,value.slice(used));'
+      : 'line(124,value||"—");if(screen==="detail"&&value)line(174,"Stars "+stars);',
+    'n4Icon(16,262,screen==="detail");ui.present();}',
     ...(!relay ? ['var stars=0;'] : []),
     'function request(){' + (relay ? 'if(typeof N4_RELAY==="string"&&N4_RELAY)' : '') +
       'net.request({key:"feed",url:' + (relay ? 'N4_RELAY' : JSON.stringify(endpoint)) + '});}',
@@ -35,7 +37,7 @@ export function adapterStarter(adapter: string, repository = 'LCYLYM/note4-eink-
     'function on_key(k){if(k==="ok"){screen=screen==="main"?"detail":"main";draw();}else if(k==="up")request();}',
     'function on_net(k,s,b){var r=net.result(s),j=null,v="";if(r.ok){try{j=JSON.parse(b);}catch(e){status="error";draw();return;}',
     relay ? 'v=j&&j.state&&j.state.title;' : 'v=j&&j.full_name;if(v)stars=j.stargazers_count;',
-    'if(typeof v==="string"&&v){value=v;status=r.stale?"stale":"fresh";if(!r.stale)updated++;}else{value="";status="empty";}}',
+    'if(typeof v==="string"&&v){value=v.replace(/\\s+/g," ");status=r.stale?"stale":"fresh";if(!r.stale)updated++;}else{value="";status="empty";}}',
     'else{status=s===0||r.error==="network"?"offline":s===429||r.error==="rate-limit"?"limit":"error";}draw();}',
     'function on_playtest_state(){return JSON.stringify({screen:screen,status:status,updated:updated});}',
   ].join('\n');

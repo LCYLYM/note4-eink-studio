@@ -522,7 +522,7 @@ try {
     const lines = new Map(), measured = [];
     const width = text => Array.from(text).reduce((sum, ch) => sum + (ch.codePointAt(0) < 128 ? 8 : 16), 0);
     const app = vm.runInNewContext(source + '\n({on_net,on_key,on_playtest_state});', {
-      ui: {clear() {}, font() {}, line() {}, present() {},
+      ui: {clear() { lines.clear(); }, font() {}, line() {}, present() {},
         text(_x, y, text) { lines.set(y, text); },
         measure(text) { measured.push(text.length); return width(text); }},
       net: {result: status => ({ok: status === 200})},
@@ -554,11 +554,22 @@ try {
       preview.measured.length = 0;
       preview.receive('文'.repeat(10000));
       assert.equal(JSON.parse(preview.app.on_playtest_state()).status, 'fresh');
-      assert.match(preview.lines.get(124), /^文+\.\.$/);
+      assert.match(preview.lines.get(174), /^文+\.\.$/);
       assert.ok(preview.width(preview.lines.get(124)) <= 368);
       assert.ok(preview.measured.length < 30 && Math.max(...preview.measured) < 1000,
         'two detail lines require only a bounded number of short measurements');
       console.log('ok Agent relay preview: 10,000 characters render with bounded text measurement');
+
+      const wideTitle = Array.from({length: 45}, (_, i) => String.fromCharCode(0x4e00 + i)).join('');
+      preview.receive(wideTitle);
+      const first = preview.lines.get(124), second = preview.lines.get(174);
+      assert.equal(first.length, 23);
+      assert.equal(first + second, wideTitle, 'detail text continues at the fitted first-line boundary');
+      assert.ok(preview.width(first) <= 368 && preview.width(second) <= 368);
+      preview.receive('短文');
+      assert.equal(preview.lines.get(124), '短文');
+      assert.equal(preview.lines.has(174), false);
+      console.log('ok Agent relay preview: wide CJK detail wraps onto the second line without losing text');
     }
     assert.equal(saved.last_green_rev, saved.rev);
   }
