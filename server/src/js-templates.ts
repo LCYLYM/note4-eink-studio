@@ -7,7 +7,8 @@ function mdays(y,m){return m===2?((y%4===0&&y%100!==0)||y%400===0?29:28):(m===4|
 function pad(n){return (n<10?'0':'')+n;}
 function hm(){var c=clock();return c.ok?pad(c.h)+':'+pad(c.mi):'';}
 function stamp(at){return OFF?(at?'离线 '+at:'未联网'):(at?'更新 '+at:'等待联网');}
-function parse(st,b){if(st!==${sdk.adapterStatuses.stale}&&(st<200||st>=300))return null;try{return JSON.parse(b);}catch(e){return null;}}
+function isStale(st){return st===${sdk.adapterStatuses.stale};}
+function parse(st,b){if(!isStale(st)&&(st<200||st>=300))return null;try{return JSON.parse(b);}catch(e){return null;}}
 function cached(k,v){try{store.set(k,JSON.stringify(v));}catch(e){}}
 function need(t,a,b){page(t,'待配置','确认重试','重试');ui.text(M,70,a,2,0,W-2*M);ui.rect(M,132,60,2,0);ui.text(M,150,b,1,0,W-2*M);ui.present();}
 var HASAA=typeof ui.font==='function'&&typeof ui.measure==='function';

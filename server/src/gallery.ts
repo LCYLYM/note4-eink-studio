@@ -91,7 +91,7 @@ function draw(){var t=A[cur],all=D[cur],D2=all.slice(-(line?60:26)),n=D2.length,
  else for(i=0;i<n;i++){var d=D2[i],x2=M+2+i*14,up=d[3]>=d[0],t1=Y(Math.max(d[0],d[3])),b1=Y(Math.min(d[0],d[3]));ui.rect(x2+4,Y(d[1]),1,t1-Y(d[1]),0);ui.rect(x2+4,b1,1,Y(d[2])-b1+1,0);var bh=Math.max(2,b1-t1);if(up)box(x2,t1,9,bh,0);else ui.rect(x2,t1,9,bh,0);}
  ui.present();}
 function pull(){var i;for(i=0;i<A.length;i++)net.request({key:'k'+i,url:'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param='+A[i][1]+',day,,,60,qfq'});}
-function on_net(k,st,b){var i=+k.slice(1),j=parse(st,b),d=j&&j.data&&j.data[A[i][1]],q=d&&(d.qfqday||d.day),a=[],n;if(!q){OFF=true;if(i===cur)draw();return;}OFF=false;for(n=0;n<q.length;n++)a.push([+q[n][1],+q[n][3],+q[n][4],+q[n][2]]);D[i]=a;at=hm();cached('k'+i,a);save('at',at);if(i===cur)draw();}
+function on_net(k,st,b){var i=+k.slice(1),j=parse(st,b),d=j&&j.data&&j.data[A[i][1]],q=d&&(d.qfqday||d.day),a=[],n;if(!q){OFF=true;if(i===cur)draw();return;}OFF=isStale(st);for(n=0;n<q.length;n++)a.push([+q[n][1],+q[n][3],+q[n][4],+q[n][2]]);D[i]=a;cached('k'+i,a);if(!OFF){at=hm();save('at',at);}if(i===cur)draw();}
 function on_tick(){pull();}
 function on_start(){draw();pull();ui.tick(60000);}
 function on_key(k){var n=A.length;if(k==='up')cur=(cur+n-1)%n;else if(k==='down')cur=(cur+1)%n;else if(k==='ok'||k==='wave')line=!line;else return;draw();}`;

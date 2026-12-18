@@ -189,6 +189,27 @@ try {
   assert.ok(staleScreen);
   assert.notEqual(staleScreen, await stockScreen(404));
   console.log('ok review: stock renders cached quotes but rejects the same payload on HTTP 404');
+  const stockStore = new Map();
+  const stockLabels = [];
+  let stockTime = Date.UTC(2026, 10, 19, 1, 30);
+  const stockRuntime = vm.createContext({
+    Date: {now: () => stockTime},
+    ui: {text: (_x, _y, value) => stockLabels.push(value), clear() {}, rect() {}, present() {}},
+    store: {get: key => stockStore.get(key), set: (key, value) => stockStore.set(key, value)},
+    quote: JSON.stringify(stockBody(symbols[0])),
+    staleStatus: adapterSdkStatus({status: 200, stale: true}),
+  });
+  vm.runInContext(stock.source, stockRuntime);
+  vm.runInContext('on_net("k0",staleStatus,quote)', stockRuntime);
+  assert.ok(stockStore.has('k0'));
+  assert.equal(stockStore.has('at'), false);
+  vm.runInContext('on_net("k0",200,quote)', stockRuntime);
+  assert.equal(JSON.parse(stockStore.get('at')), '09:30');
+  stockTime += 60000;
+  vm.runInContext('on_net("k0",staleStatus,quote)', stockRuntime);
+  assert.equal(JSON.parse(stockStore.get('at')), '09:30');
+  assert.ok(stockLabels.includes('离线 09:30'));
+  console.log('ok review: stale stock quotes render without creating or advancing the last fresh timestamp');
   for (const [url, body] of [
     ['https://open.er-api.com/v6/latest/CNY', {rates: {USD: 0.14}}],
     ['https://uapis.cn/api/v1/misc/hotboard?type=weibo', {list: []}],
