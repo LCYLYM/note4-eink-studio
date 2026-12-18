@@ -49,21 +49,16 @@ export function virtualSymbols(text: string) {
 }
 
 export function checkRemovedGlobals(before: VirtualFiles, after: VirtualFiles) {
-  const previous = new Map<string, Set<string>>();
+  const previous = new Set<string>();
   for (const [path, content] of Object.entries(before)) {
     if (!path.endsWith('.js')) continue;
-    for (const name of inspect(content)?.globals ?? []) {
-      let paths = previous.get(name);
-      if (!paths) previous.set(name, paths = new Set());
-      paths.add(path);
-    }
+    for (const name of inspect(content)?.globals ?? []) previous.add(name);
   }
   const next = Object.entries(after).filter(([path]) => path.endsWith('.js')).map(([path, text]) => ({path, ast: inspect(text)}));
   const globals = new Set(next.flatMap(({ast}) => [...(ast?.globals ?? [])]));
   for (const {path, ast} of next) {
     for (const {name, line} of ast?.calls ?? []) {
-      const sources = previous.get(name);
-      if (sources && !sources.has(path) && !globals.has(name)) {
+      if (previous.has(name) && !globals.has(name)) {
         throw Error(path + ':' + line + ': still calls removed project symbol ' + name);
       }
     }

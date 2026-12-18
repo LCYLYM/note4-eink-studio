@@ -47,11 +47,12 @@ try {
       "export {Platform} from './server/src/index.ts';",
       "export {runAgent} from './server/src/agent.ts';",
       "export {buildAgentRound, projectWiki, boundToolResult} from './server/src/agent-round.ts';",
+      "export {checkRemovedGlobals} from './server/src/agent-symbols.ts';",
       "export {defaults} from './server/src/compiler.ts';",
     ].join('\n')}}),
     build({...opts, outfile: join(temp, 'vm-check-worker.mjs'), entryPoints: [join(root, 'server/src/vm-check-worker.ts')]}),
   ]);
-  const {Platform, runAgent, defaults, buildAgentRound, projectWiki, boundToolResult} = await import(pathToFileURL(outfile));
+  const {Platform, runAgent, defaults, buildAgentRound, projectWiki, boundToolResult, checkRemovedGlobals} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
   const auth = {id: 'dev-user', works: null};
   async function request(path, method = 'GET', body) {
@@ -253,6 +254,15 @@ try {
   assert.equal(largeResult.path, 'ui.js');
   assert.ok(largeResult.truncated && largeResult.preview.length > 0 && Buffer.byteLength(JSON.stringify(largeResult)) <= 16384);
   console.log('ok Agent round: deterministic budget, pinned wiki and constraints, compacted history and paired tool results');
+
+  const helperBefore = {'logic.js': 'function paint() {}\nfunction redraw() { paint(); }'};
+  assert.throws(() => checkRemovedGlobals(helperBefore, {'logic.js': 'function redraw() { paint(); }'}),
+    /logic\.js:1: still calls removed project symbol paint/);
+  assert.doesNotThrow(() => checkRemovedGlobals(helperBefore, {'logic.js': 'function redraw(paint) { paint(); }'}));
+  assert.doesNotThrow(() => checkRemovedGlobals(helperBefore, {
+    'logic.js': 'function redraw() { paint(); }', 'ui.js': 'function paint() {}',
+  }));
+  console.log('ok review: same-file dangling calls are rejected without rejecting moved or shadowed helpers');
 
   const before = coordinated.rev;
   const changeset = (id, base_rev, changes) => toolTurn(id, 'apply_changeset', {work_id: coordinated.id, base_rev, changes});
