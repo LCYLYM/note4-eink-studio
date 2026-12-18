@@ -63,7 +63,7 @@
 
 用相同的喝水声明与事件序列实现 A 共用播放器、B 独立包、C 纯原生三套最小 C/C++ 骨架，比较状态、包大小和内存。能实编时验证三个新机包并回放新机 Wasm；不能实编则先验证主机 C 逻辑，单列工具链与依赖缺口。
 
-## M3：三个新机候选的主机对照
+## M3：三个新机候选的主机对照与目标构建
 
 - 基线：`d20f323`（M2）。主机 Apple clang 21.0.0（arm64）、Node.js v24.21.0。目标 C/C++ SDK 0.5.1 / `note-app-4`，ESP-IDF 5.5.6、ELF Loader 2.1.0、Emscripten 4.0.15；SDK 的 LVGL 样例另需 9.6.0。
 
@@ -73,23 +73,24 @@
 | --- | --- | --- |
 | `node tools/m3-run-host.mjs` | `clang -std=c11 -Wall -Wextra -Werror -Os` 构建 A/B/C；按 M2 固定事件逐步对照状态和显示。 | 三条路线均 8/8、每条 18 个检查点，100% 一致。应用堆峰值 A/B 5,304 B、C 4,536 B；最大 I/O A 1,024 B、B/C 696 B。[路线、细表及工具链审计](m3-abc-comparison.md)。 |
 | `node tools/m3-run-host.mjs --prepare-sdk "$candidate" 1 "$app_dir"`；`clang -std=c11 -Wall -Wextra -Werror -fsyntax-only -I"$NOTE_SDK_ROOT/tools/note_app_sdk/cpp" -I"$NOTE_SDK_ROOT/tools/note_app_sdk" "$app_dir"/src/*.c` | 候选依次为 A/B/C，创建仓外工程，用 SDK 0.5.1 官方头文件核对回调签名，不写入 SDK 目录。 | 三项目均通过主机语法检查；未链接。 |
+| `python3 -B "$sdk" doctor --language c`；`python3 -B "$sdk" build "$app_dir" --target both`；SDK `pack` 与 `node "${sdk%/*}/verify.mjs" "$app_dir/build/note_app.zxa"` | ESP-IDF 5.5.6、Emscripten 4.0.15 激活后，构建、打包及校验 A/B/C 的 v1/v2。 | SDK 0.5.1 成功生成六个 Xtensa ELF + 浏览器 Wasm 双载荷包；六次校验退出码均为 0。v1 整包分别为 35,928、35,723、34,491 B。[完整命令、版本、包和载荷大小、SHA-256 与校验输出](m3-abc-comparison.md)。 |
+| `node tools/m3-replay-wasm.mjs "$NOTE_SDK_ROOT" "$M3_OUT" "$CHROME_BIN"` | Chrome 用 SDK 校验器加载真实 .zxa，重放 M2 的 8 个场景。 | 三条路线各 18 个状态/像素检查点；核对持久记录、写入次数、进度、焦点及逐步帧摘要。升级和回退使用真实 v2/v1 Wasm，保留数据。 |
 | `node tools/m2-water-replay.mjs` | 既有声明、ES5 沙箱和旧机 WASM 回放不变。 | `M2 PASS: 8/8 scenarios; unified reference runtime + ES5 sandbox + legacy NOTE4 WASM`。 |
 | `node tools/scan-templates.mjs --check`；`npm run check` | 旧库清单和 TypeScript 检查通过。 | 网站模板 48，缺失与重复均为空；`tsc --noEmit` 退出码 0。 |
 
 ### 测出失败
 
-- SDK `python3 -B tools/note_app_sdk/sdk.py doctor --language cpp`：`NOTE App SDK doctor 失败：请先激活 ESP-IDF 5.5.6`。
-- SDK `python3 -B tools/note_app_sdk/sdk.py doctor --language cpp --target wasm`：`NOTE App SDK doctor 失败：请激活 Emscripten SDK，或通过 --emsdk 指定其安装目录`。
+- 原先 SDK `doctor` 因 ESP-IDF 5.5.6 与 Emscripten 4.0.15 未激活而失败；仓外安装后对实际 C 工程的双目标诊断通过。
 - 主机负例按预期拒绝损坏的声明载荷和状态文件；模拟写失败不改变状态。
 
 ### 未真跑过
 
 - 实机待验：两代兼容、48 款作品、安装更新回退、断电持久化、墨水刷新与触控、录音质量、弱网重传、内存峰值、功耗和长时稳定性。
-- 未实编或验证新机 .zxa，未运行新机浏览器 Wasm。主机 C 只验证逻辑及主机资源指标；SDK 回调只核对了 C 签名和语法，文件服务、中文字体、显示及实机安装均未验。
+- 目标交叉构建和 SDK 校验不等于运行原生 ELF。Chrome 只验证 Wasm 与模拟的文件、时钟和像素输出；真实文件服务、中文字体、墨水刷新和实机安装均未验。
 
 ### 外部卡住
 
-- 两条新机交叉编译工具链未激活：ESP-IDF 5.5.6（含 Xtensa、IDF Python 与 pyelftools）及 Emscripten 4.0.15。外部 SDK 已含 ELF Loader 2.1.0 脚本，Node 版本满足；官方 LVGL 样例另缺 LVGL 9.6.0。各候选的解锁步骤和准确命令见[工具链审计](m3-abc-comparison.md)，不阻塞 M4 的离线服务测试。
+- 工具链已解锁。官方 LVGL 样例未跑（另需 LVGL 9.6.0，不是 A/B/C 的依赖）；实机验证仍需设备。
 
 ### 下一步：M4
 
@@ -121,12 +122,12 @@
 ### 未真跑过
 
 - 实机待验：两代兼容、48 款作品、安装更新回退、断电持久化、墨水刷新与触控、录音质量、弱网重传、内存峰值、功耗和长时稳定性。
-- 未连接真实 DeepSeek ASR，未部署 Worker，未用摄像头扫描实体二维码。离线仅验证 multipart WAV 合约和扫码文本与粘贴链接走同一校验。
+- 尚未取得真实 ASR 转写，未部署 Worker，未用摄像头扫描实体二维码。离线仅验证 multipart WAV 合约和扫码文本与粘贴链接走同一校验。
 
 ### 外部卡住
 
-- 真实 ASR 需在可信服务端配置 `NOTE_NEXT_ASR_ENDPOINT`（HTTPS DeepSeek ASR 接口）及 `NOTE_NEXT_ASR_TOKEN`（部署密钥），真实服务可用性及凭据授权未验；未配置时上传返回 503。生产私密导入需要固定的 HTTPS `NOTE_NEXT_SHARE_ORIGIN`，仅允许该来源；本地开发允许本机来源。
-- 新机交叉编译工具链及实机验收仍见 [M3 工具链审计](m3-abc-comparison.md)，不阻塞 M5 离线实现。
+- **在线冒烟未通过。** 对 `kfccrazythursday.com`、模型 `deepseek-flash`，网关串行接收四个 64 ms 合成 PCM 分片并提交完整 WAV；现有 `/v1/tools/asr` 合约和兼容性探测 `/v1/audio/transcriptions` 各发起一次上游请求，均为 HTTP 404；网关均返回 502，无转写。不能据此判断令牌授权或模型是否支持语音；需可用、明确支持音频转写的端点。未改生产适配器。
+- 真实 ASR 需在可信服务端配置 `NOTE_NEXT_ASR_ENDPOINT`（HTTPS DeepSeek ASR 接口）及 `NOTE_NEXT_ASR_TOKEN`（部署密钥）；未配置时上传返回 503。生产私密导入需要固定的 HTTPS `NOTE_NEXT_SHARE_ORIGIN`，仅允许该来源；本地开发允许本机来源。
 
 ### 下一步：M5
 
@@ -159,11 +160,11 @@
 ### 未真跑过
 
 - 实机待验：两代兼容、48 款作品、安装更新回退、断电持久化、墨水刷新与触控、录音质量、弱网重传、内存峰值、功耗和长时稳定性。
-- 未用真实麦克风验证成功转写；未用摄像头扫码。独立网页没有离线安装缓存，断网验证从已打开的页面开始。未部署 Worker，未构建或验证新机 .zxa / Wasm。
+- 未用真实麦克风验证成功转写；未用摄像头扫码。独立网页没有离线安装缓存，断网验证从已打开的页面开始。未部署 Worker；新机 .zxa / Wasm 已单独用 M3 喝水记录器验证，未完成 M5 设备集成。
 
 ### 外部卡住
 
-- 仍需 M3 锁定工具链、[M3 实机包验证](m3-abc-comparison.md)及真实设备。M4 DeepSeek ASR 的授权和网络可用性仍未实跑。M5 手动流程不依赖这些前置条件。
+- [M3 目标包和浏览器 Wasm](m3-abc-comparison.md) 已验证，仍需真实设备及能成功转写的上游 ASR。M5 手动流程不依赖这些前置条件。
 
 ### M1–M5 总结与下一步
 
@@ -171,8 +172,8 @@
 | --- | --- | --- |
 | M1 | 48 款作品清点、去重及旧机 WASM 回归。 | 48 款逐一实机验收。 |
 | M2 | 统一声明、旧机 ES5 生成、8 场景固定时钟回放。 | 新机执行和双代安装回归。 |
-| M3 | A/B/C 三路线在主机 C 状态、显示、资源指标对照。 | 目标构建、包校验、新机 Wasm 和实机。 |
-| M4 | Worker 路由离线录音合并、重传、清理及私密导入策略。 | 真实 ASR、弱网、实物扫码和部署。 |
+| M3 | A/B/C 主机 C、六个双载荷 .zxa 校验、新机 Chrome Wasm 8 场景。 | 原生 ELF 执行和实机验收。 |
+| M4 | Worker 路由离线录音合并、重传、清理及私密导入策略；在线冒烟已发起但上游返回 404。 | 成功转写、弱网、实物扫码和部署。 |
 | M5 | 本地 Agent、隔离预览、确认/取消/撤销；已打开页面断网后可全手动完成。 | 成功的真实语音识别及设备集成。 |
 
-下一步先恢复 M3 双交叉工具链并构建、校验候选 .zxa；随后把录音、导入与本地编辑串入两代设备验收，不把主机或浏览器结果当作真机通过。
+下一步在设备上运行 M3 包，接通可用的语音转写服务，把录音、导入与本地编辑串入两代设备验收。不把主机或浏览器结果当作真机通过。
