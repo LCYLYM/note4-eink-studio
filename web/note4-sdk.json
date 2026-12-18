@@ -1,0 +1,14 @@
+{
+  "target": "note4-legacy",
+  "template": "js@1.0.0",
+  "abi": 3,
+  "language": "ES5",
+  "screen": { "width": 400, "height": 300, "grays": 16 },
+  "modes": { "fast": 0, "gray": 1, "tuned": 2, "flash": 3, "clear": 4 },
+  "keys": ["up", "ok", "down", "wave"],
+  "apis": [
+    { "namespace": "ui", "sinceFirmware": "1.8.0", "signatures": ["clear(gray)", "rect(x,y,w,h,gray)", "text(x,y,str,scale,gray,maxWidth)", "present(mode)", "font(name)", "measure(str,scale)", "mode()", "rrect(x,y,w,h,r,gray)", "rbox(x,y,w,h,r,gray,thick)", "circle(cx,cy,r,gray)", "line(x0,y0,x1,y1,gray,thick)", "grad(x,y,w,h,g0,g1,dir)", "glass(x,y,w,h,r,tint,blur)", "tick(ms)", "frame(index)"] },
+    { "namespace": "store", "signatures": ["get(key)", "set(key,string)"] },
+    { "namespace": "net", "signatures": ["request({key,url,method,headers,body,keep})"] }
+  ]
+}
