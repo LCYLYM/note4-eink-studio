@@ -108,11 +108,15 @@ try {
     let calls = 0, fault = false;
     const checks = [];
     const modelTurnErrors = [];
+    const toolRounds = [];
     platform.router.complete = async (...args) => {
       if (calls >= limit.calls) throw Error('BENCHMARK_CALL_LIMIT');
       calls++;
       try {
-        return await originalComplete(...args);
+        const response = await originalComplete(...args);
+        const calls = response.data?.choices?.[0]?.message?.tool_calls;
+        toolRounds.push(calls?.map(call => call.function?.name) ?? []);
+        return response;
       } catch (e) {
         modelTurnErrors.push({round: calls, code: safe(e.code ?? e.message), maxOutput: args[1].max_tokens});
         throw e;
@@ -164,6 +168,7 @@ try {
       sdkIconSource, usable, httpRequests: done.http_requests ?? 0,
       verifiedIconSlots: report?.verified_icons?.length ?? 0,
       ...(adapterCase ? {adapterRegression} : {}),
+      ...(!done.changed || done.state !== 'completed' ? {toolRounds} : {}),
       ...(modelTurnErrors.length ? {modelTurnErrors} : {}),
       ...(checks.some(check => !check.ok) ? {firstGateError: safe(checks.find(check => !check.ok).errors[0])} : {}),
       ...(!done.changed || done.state !== 'completed' ? {toolFailures: [...new Set(done.steps.filter(step => step.result?.ok === false)

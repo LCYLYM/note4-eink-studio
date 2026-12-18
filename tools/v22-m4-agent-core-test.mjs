@@ -332,7 +332,7 @@ try {
   assert.throws(() => validateSuggestions(['一', '二', '三', '四']), /at most 3/);
 
   const tool = (name, args) => ({name, args});
-  async function runRound(taskId, turns, parent_id, requirements, target = current()) {
+  async function runRound(taskId, turns, parent_id, requirements, target = current(), message = '继续复杂应用') {
     const inputs = [];
     platform.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
     platform.router.complete = async (_id, input) => {
@@ -346,7 +346,7 @@ try {
       return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
     };
     const task = {id: taskId, owner: auth.id, work_id: target.id, base_rev: target.rev, state: 'queued',
-      message: '继续复杂应用', parent_id, requirements, steps: [], context: parent_id ? platform.get('task', parent_id).context : undefined};
+      message, parent_id, requirements, steps: [], context: parent_id ? platform.get('task', parent_id).context : undefined};
     platform.put('task', task);
     await runAgent(platform, task, auth);
     assert.equal(turns.length, 0, platform.get('task', taskId).error);
@@ -424,6 +424,36 @@ try {
   assert.ok(!splitWrite.inputs[2].tools.some(t => t.function.name === 'patch_fields'));
   assert.match(JSON.stringify(splitWrite.inputs[2].messages), /short replacement of the starter on_start/);
   console.log('ok Agent recovery: a truncated starter write is replaced by two small edits and passes WASM replay');
+
+  const relayStarter = platform.save(auth.id, defaults('js'));
+  const relayLayout = {screens: [{id: 'main', components: [{kind: 'board', region: 'main',
+    x: 16, y: 48, w: 368, h: 204, purpose: 'Relay'}], actions: [{input: 'ok', target: 'main', primary: true}]}]};
+  const relayWrite = await runRound('split-relay-project', [
+    tool('layout_spec', relayLayout),
+    Object.assign(Error('MODEL_TRUNCATED'), {code: 'MODEL_TRUNCATED'}),
+    tool('patch_fields', {work_id: relayStarter.id, base_rev: relayStarter.rev, changes: {
+      'js.conn_mode': 'relay', 'js.files': {'ui.js': [
+        'var n=0,status=-1;function on_start(){ui.clear(15);ui.rect(16+n,48,60,30,0);ui.present();',
+        'if(n===0)net.request({key:"feed",url:N4_RELAY});}',
+        'function on_key(k){if(k==="ok"){n++;on_start();}}',
+        'function on_net(k,s){status=s;}',
+        'function on_playtest_state(){return JSON.stringify({screen:"main",status:status});}',
+      ].join('\n')},
+    }}),
+    tool('apply_changeset', {work_id: relayStarter.id, base_rev: relayStarter.rev + 1, changes: [{
+      path: 'tests/playtest.json', action: 'add', new: JSON.stringify({cases: [{
+        id: 'network', regression: true, steps: [{type: 'net_mock', online: false, expect: {state: {status: 0}}}],
+      }]}),
+    }]}),
+    '完成。',
+  ], undefined, undefined, relayStarter, '做一个 relay 推送文档看板并保存锁定回归');
+  assert.equal(relayWrite.task.state, 'completed', relayWrite.task.error);
+  assert.ok(relayWrite.inputs[2].tools.some(t => t.function.name === 'patch_fields'));
+  assert.match(JSON.stringify(relayWrite.inputs[2].messages), /save only a short ES5 ui.js/i);
+  assert.match(JSON.stringify(relayWrite.inputs[3].messages), /Add only tests\/playtest.json/);
+  assert.deepEqual(relayWrite.task.check.js.verified_actions, ['main ok → main']);
+  assert.deepEqual(relayWrite.task.check.js.regression_cases, ['network']);
+  console.log('ok Agent recovery: relay runtime and locked replay can be written separately after truncation');
 
   const planned = platform.save(auth.id, sample);
   const savedRev = planned.rev + 1;
