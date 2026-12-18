@@ -4,6 +4,7 @@ const root = document.querySelector('#wish');
 const storageKey = 'note-next-wish-official-v1';
 const agent = createLocalAgent({
   seed: waterTracker,
+  offlineHistory: true,
   now: Date.now,
   store: {
     read: () => JSON.parse(localStorage.getItem(storageKey)),
@@ -20,7 +21,8 @@ const paths = {
 const messages = {
   read: '无法读取原作，请重试。', voice: '没能识别语音。', wish: '请输入 1 至 18 个字。',
   edit: '修改无效，草稿未变。', proposal: '提案无效，草稿未变。', preview: '无法预览，原作未变。',
-  write: '保存失败，原作未变。', undo: '撤销失败，原作未变。', conflict: '原作已在别处修改，请重新打开。'
+  write: '保存失败，原作未变。', undo: '撤销失败，原作未变。', conflict: '原作已在别处修改，请重新打开。',
+  revision: '无法切换该版本。请先保存或取消当前修改。', suggestion: '这条建议已不适用。'
 };
 const componentNames = {header: '标题', metric: '杯数', progress: '进度', text: '说明', actionList: '按键'};
 const pendingActions = new Map();
@@ -58,6 +60,7 @@ function button(label, click, options = {}) {
 function send(type, fields = {}) {
   const state = agent.dispatch({type, ...fields});
   if (type === 'ACTION' && !state.error) pendingActions.delete(fields.index);
+  if (type === 'SWITCH_REV' && !state.error) pendingActions.clear();
   if (state.phase === 'blank' || state.phase === 'saved') pendingActions.clear();
   if (state.phase !== 'voice') stopVoice();
   render(state);
@@ -174,21 +177,52 @@ function renderManual(panel, {draft, selection}) {
       panel.append(form([field(componentNames[component.type], title)], '应用', () => send('LABEL', {text: title.value})));
       if (component.type === 'text') panel.append(command('移除说明', 'REMOVE_TEXT'));
     }
-    if (component.type === 'metric' || component.type === 'progress') {
-      const key = draft.stateSchema.targetParam, param = draft.params[key], target = input(param.default, 'number');
-      target.min = param.min;
-      target.max = param.max;
-      target.step = 1;
-      panel.append(form([field('默认目标', target)], '应用', () => send('PARAM', {key, value: target.valueAsNumber})));
-    }
   }
+  const key = draft.stateSchema.targetParam, param = draft.params[key], target = input(param.default, 'number');
+  target.min = param.min;
+  target.max = param.max;
+  target.step = 1;
+  panel.append(form([field('默认目标', target)], '应用', () => send('PARAM', {key, value: target.valueAsNumber})));
   if (!draft.components.some(c => c.type === 'text')) panel.append(actions(command('添加说明', 'ADD_TEXT')));
+}
+
+function renderSuggestions(panel, suggestions) {
+  if (!suggestions.length) return;
+  const group = node('div');
+  group.className = 'suggestions';
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', '微调建议');
+  group.append(...suggestions.map(text => command(text, 'SUGGESTION', {}, {text})));
+  panel.append(group);
+}
+
+function renderHistory(panel, state) {
+  if (!state.green_revisions.length) return;
+  const group = node('div');
+  group.className = 'history';
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', '本机版本');
+  for (const {rev} of state.green_revisions) {
+    const row = node('div');
+    row.className = 'history-row';
+    row.append(node('span', '版本 ' + rev));
+    const compare = command('对比', 'COMPARE_REV', {}, {rev});
+    compare.setAttribute('aria-label', '对比版本 ' + rev);
+    if (rev === state.last_green_rev) row.append(node('span', '当前'), compare);
+    else {
+      const restore = command('切换', 'SWITCH_REV', {disabled: !state.canSwitchRevision}, {rev});
+      restore.setAttribute('aria-label', '切换到版本 ' + rev);
+      row.append(compare, restore);
+    }
+    group.append(row);
+  }
+  panel.append(group);
 }
 
 function renderPreview(panel, state) {
   panel.append(actions(
     command('改前', 'SIDE', {pressed: state.side === 'before'}, {side: 'before'}),
-    command('改后', 'SIDE', {pressed: state.side === 'after'}, {side: 'after'})
+    command(state.compared_rev ? '版本 ' + state.compared_rev : '改后', 'SIDE', {pressed: state.side === 'after'}, {side: 'after'})
   ));
   const screen = node('div');
   screen.className = 'device';
@@ -227,7 +261,8 @@ function renderPreview(panel, state) {
     command('预览上一项', 'TRY', {icon: 'up', iconOnly: true, className: 'icon'}, {key: 'up'}),
     command('预览下一项', 'TRY', {icon: 'down', iconOnly: true, className: 'icon'}, {key: 'down'}),
     command('试按', 'TRY', {}, {key: 'ok'})
-  ), actions(command('返回编辑', 'BACK'), command('取消', 'CANCEL'), command('确认保存', 'CONFIRM', {className: 'primary'})));
+  ), actions(command('返回编辑', 'BACK'), command('取消', 'CANCEL'),
+    ...(!state.compared_rev ? [command('确认保存', 'CONFIRM', {className: 'primary'})] : [])));
 }
 
 function render(state) {
@@ -262,16 +297,26 @@ function render(state) {
     let applyWish = () => true;
     if (manual) renderManual(panel, state);
     else {
-      const wish = input(state.draft.components.find(c => c.type === 'header').text);
-      applyWish = () => wish.value === state.draft.components.find(c => c.type === 'header').text ||
+      const title = state.draft.components.find(c => c.type === 'header').text;
+      const wish = input(title);
+      wish.addEventListener('keydown', event => {
+        if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
+        const completion = agent.completeSuggestion(wish.value === title ? '' : wish.value);
+        if (completion === null || completion === wish.value) return;
+        event.preventDefault();
+        wish.value = completion;
+      });
+      applyWish = () => wish.value === title ||
         !send('WISH', {text: wish.value}).error;
       panel.append(form([field('想写什么', wish)], '采用', applyWish));
     }
+    renderSuggestions(panel, state.next_suggestions);
     panel.append(actions(button(manual ? '写' : '手动编辑', () => {
       if (applyWish()) { manual = !manual; render(agent.view()); }
     }), command('取消', 'CANCEL'), button('预览', () => {
       if (applyWish()) send('PREVIEW');
     }, {className: 'primary'})));
+    renderHistory(panel, state);
   } else if (state.phase === 'preview') {
     renderPreview(panel, state);
   } else if (state.phase === 'saved' || state.phase === 'restored') {
