@@ -614,9 +614,16 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
         break;
       }
       if (!result.ok) {
-        const step = Math.max(0, result.failed_step - 1);
-        const expected = action.steps[step - 1]?.expect?.state?.screen ?? root;
-        layoutErrors.push(`Interaction ${action.label}: replay step ${step} from "${expected}" failed: ${result.error}. Match the declared action and target screen.`);
+        const step = result.failed_step;
+        const from = step > 1 ? action.steps[step - 2]?.expect?.state?.screen ?? root : root;
+        const input = step ? action.steps[step - 1] : undefined;
+        const target = input?.expect?.state?.screen;
+        const actual = result.steps.at(-1)?.state?.screen;
+        const where = input?.type === 'key' ? `key "${input.key}" on "${from}"` : input ? `input on "${from}"` : 'on_start';
+        const fix = input?.type === 'key' && result.error.startsWith('Frozen Playtest frame')
+          ? ` Update on_key("${input.key}") on "${from}" to render a visibly different frame for "${target}" immediately, without waiting for a tick or network response. Do not declare refresh-only or no-op keys as navigation.`
+          : ' Match the declared action and target screen.';
+        layoutErrors.push(`Interaction ${action.label}: replay step ${step} (${where}) failed: ${result.error}.${target ? ` Expected screen "${target}"; observed ${JSON.stringify(actual ?? null)}.` : ''}${fix}`);
         break;
       }
       const failedEdge = action.edgeSteps.find(steps => !replay(v, spec, steps, mockNet, undefined, true).ok);

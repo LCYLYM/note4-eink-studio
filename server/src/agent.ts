@@ -18,6 +18,7 @@ import {finishError} from './finish-diagnostic';
 import {deriveSmartSuggestions, type EinkSuggestionBudget} from './playtest-eink';
 import {STARTER_JS} from './compiler';
 import {APP_LAYOUT_TOOL, validateAppLayout} from './app-layout';
+import {ADAPTER_STARTER_TOOL, adapterStarter} from './adapter-starter';
 
 const projectTools = [
   {name: 'preview_sdk_migration', description: 'Inspect migration of the exact saved JS revision to the current NOTE4 SDK. Returns local evidence and compatibility guidance; never saves or grants approval.',
@@ -229,6 +230,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     const publicApis = !pureQ && initial.spec.kind === 'js' ? suggestPublicApiHint(task.message) : undefined;
     const wantsRelay = /\b(?:relay|push.doc)\b|推送(?:文档|通道|数据)/i.test(task.message);
     const wantsReplay = /\b(?:playtest|regression)\b|锁定回归/i.test(task.message);
+    const starterAdapter = wantsRelay && /\b(?:title|document|push.doc)\b|文档/.test(task.message)
+      ? 'relay' : publicApis?.apis[0]?.id === 'github_repo' ? 'github_repo' : undefined;
+    const flashcards = pickTemplate(task.message) === 'flashcards';
     const hints = {
       intent_hint: pureQ ? 'User appears to be asking about capabilities/usage rather than requesting code edits. Answer directly without calling tools.' : undefined,
       voice_component_enabled: task.voice_component && !pureQ
@@ -245,7 +249,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       .toolDefs()
       .filter((v: any) => v.name !== 'create_work')
       .map((v: any) => ({type: 'function', function: {name: v.name, description: v.description, parameters: v.inputSchema}}))
-      .concat([...projectTools, APP_LAYOUT_TOOL].map(tool => ({type: 'function', function: tool})));
+      .concat([...projectTools, APP_LAYOUT_TOOL, ...(starterAdapter ? [ADAPTER_STARTER_TOOL] : [])]
+        .map(tool => ({type: 'function', function: tool})));
 
     while (calls < AGENT_LIMITS.max_calls && tools < AGENT_LIMITS.max_tools) {
       live();
@@ -275,6 +280,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const recoveringOutput = truncatedRev === work.rev;
       const focused = recoveringOutput || malformedRetries >= 2;
       const planningStarter = !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
+      const useAdapterStarter = planningStarter && starterAdapter;
       const splittingStarter = recoveringOutput && !planningStarter && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
       const adapterWork = !pureQ && work.spec.kind === 'js' && (publicApis || wantsRelay ||
         ['public', 'relay'].includes(work.spec.js?.conn_mode));
@@ -290,6 +296,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const focusTools = work.spec.js?.files ? ['read_file', 'apply_changeset', 'check_work']
          : ['get_work', 'check_work', work.spec.kind === 'js' ? 'edit_source' : 'patch_fields',
             ...(buildingAdapter && wantsReplay ? ['patch_fields'] : []),
+            ...(useAdapterStarter ? [ADAPTER_STARTER_TOOL.name] : []),
             ...(!task.layout_spec && work.spec.js?.source === STARTER_JS ? [APP_LAYOUT_TOOL.name] : [])];
       const unfinishedPlan = task.plan?.some((step: any) => step.status !== 'done');
       if (unfinishedPlan) focusTools.push('plan_step');
@@ -305,7 +312,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         hints: {...hints, reference_template: calls || planningStarter || adapterWork ? undefined : hints.reference_template,
           adapter_stage: adapterStage},
         layoutSpec: task.layout_spec,
-        generationStage: planningStarter ? 'Only submit layout_spec. Use the one-board example for each screen, with required keys that change its initial frame. Omit separate title, icon and footer boxes; draw them within the board later.'
+        generationStage: useAdapterStarter
+          ? `Call start_adapter with adapter="${useAdapterStarter}" first. It saves a compact editable runtime, two-screen navigation and locked offline network replay; no template or capability reads are needed. Then customize only what the user still needs.`
+          : planningStarter ? 'Only submit layout_spec. Use the one-board example for each screen and omit separate title, icon and footer boxes.' +
+            (flashcards ? ' Use distinct front and answer screens: ok flips front → answer and back to front; up/down select previous/next from either side and show that card’s front. Declare each action on both screens. Wrap at deck ends so every action visibly changes the frame.' : ' Declare only keys that change the initial frame.')
           : work.spec.js?.source === STARTER_JS && !work.spec.js?.files && output <= 4096
             ? 'Write the smallest complete app first. For icons copy and call the matching recipe: play/pause for timers, next/flip for cards, plus for scoring. Define any helper you call. Keep each write short; never copy the whole template or SDK.'
             : undefined,
@@ -538,7 +548,22 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             if (args.service_id && !serviceIds.includes(args.service_id)) {
               throw Error('To create a new service OMIT service_id and base_rev; the server generates the ID. Updates require a returned service_id.');
             }
-            if (call.function.name === APP_LAYOUT_TOOL.name) {
+            if (call.function.name === ADAPTER_STARTER_TOOL.name) {
+              const current = s.work(auth.id, task.work_id, auth.works);
+              if (pureQ || current.spec.js?.source !== STARTER_JS || current.spec.js?.files) {
+                throw Error('Adapter starter only applies to an untouched JS starter');
+              }
+              const {layout, title, files, conn_mode} = adapterStarter(args.adapter, args.repository);
+              const spec = {...current.spec, title, js: {...current.spec.js, conn_mode, files}};
+              const report = await s.checkWorkCandidate(current, spec, undefined, layout);
+              if (!report.ok) throw finishError('Adapter starter failed: ' + report.js?.layout_errors?.join(' | '), ...(report.js?.fix_hints ?? []));
+              live();
+              const updated = s.save(auth.id, spec, current.id, current.rev, auth.works);
+              task.layout_spec = layout;
+              result = {ok: true, rev: updated.rev, verified_actions: report.js?.verified_actions,
+                regression_cases: report.js?.regression_cases,
+                next_action: 'The starter is saved and verified. If customization is needed, read only ui.js and use apply_changeset; preserve the network regression. Otherwise finish.'};
+            } else if (call.function.name === APP_LAYOUT_TOOL.name) {
               task.layout_spec = validateAppLayout(args);
               result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write minimal ES5 now. Copy just the matching pictogram helper; no duplicate key legend. Each declared key must change its initial frame immediately. Return the actual screen ID in on_playtest_state. Check once; hints do not block finishing.'};
             } else if (call.function.name === 'preview_sdk_migration') {

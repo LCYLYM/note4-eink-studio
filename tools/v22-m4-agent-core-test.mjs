@@ -501,6 +501,27 @@ try {
   assert.deepEqual(relayWrite.task.check.js.regression_cases, ['network']);
   console.log('ok Agent recovery: relay runtime and locked replay can be written separately after truncation');
 
+  for (const [adapter, request, conn_mode] of [
+    ['github_repo', '做一个 GitHub 仓库卡', 'public'],
+    ['relay', '做一个 relay 推送文档看板', 'relay'],
+  ]) {
+    const blank = platform.save(auth.id, defaults('js'));
+    const generated = await runRound('adapter-starter-' + adapter, [
+      tool('start_adapter', {adapter, ...(conn_mode === 'public' ? {repository: 'owner/project'} : {})}),
+      '完成。',
+    ], undefined, undefined, blank, request);
+    assert.equal(generated.task.state, 'completed', generated.task.error);
+    assert.match(JSON.stringify(generated.inputs[0].messages), /Call start_adapter/);
+    assert.deepEqual(generated.task.check.js.verified_actions, ['main ok → detail', 'detail ok → main']);
+    assert.deepEqual(generated.task.check.js.regression_cases, ['adapter-states']);
+    const saved = platform.work(auth.id, blank.id);
+    assert.equal(saved.spec.js.conn_mode, conn_mode);
+    assert.ok(saved.spec.js.files['ui.js'].length < 2200);
+    if (conn_mode === 'public') assert.match(saved.spec.js.files['ui.js'], /api\.github\.com\/repos\/owner\/project/);
+    assert.equal(saved.last_green_rev, saved.rev);
+  }
+  console.log('ok Agent adapter starters: compact editable GitHub and relay projects pass navigation and locked state replay');
+
   const planned = platform.save(auth.id, sample);
   const savedRev = planned.rev + 1;
   const resumedPlan = await runRound('verify-after-truncation', [
