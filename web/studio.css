@@ -373,6 +373,27 @@ dialog::-webkit-scrollbar-thumb:hover {
 .agent-panel .agent-plan { border: 0; }
 .agent-panel .agent-plan summary { font-size: 12px; }
 .agent-panel .agent-plan li { padding: 7px 0; }
+.agent-panel .agent-plan li[data-status="doing"] { color: var(--ok); }
+.agent-panel .agent-plan li[data-status="done"]::marker { content: "✓  "; color: var(--ok); }
+.agent-file > span > small { display: block; margin-top: 2px; font-family: inherit; font-size: 10px; }
+.agent-wiki-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.agent-wiki-head b { font-weight: 500; }
+.agent-wiki-head small { display: block; color: var(--muted); font-size: 11px; }
+.agent-note { margin-top: 12px; color: var(--muted); }
+.agent-context { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.agent-context > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 11px; }
+.agent-context b { font-weight: 500; }
+.agent-context small { color: var(--muted); margin-left: 8px; }
+.agent-context progress { width: 100%; height: 4px; display: block; margin: 10px 0; accent-color: var(--ok); }
+.agent-context .agent-facts { justify-content: space-between; margin-bottom: 0; }
+.agent-changes { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.agent-changes b { font-weight: 500; color: var(--ink); }
+.agent-change { display: flex; align-items: baseline; gap: 12px; padding: 4px 0; font-size: 12px; }
+.agent-change > span { color: var(--muted); width: 12px; flex: 0 0 auto; text-align: center; }
+.agent-events { list-style: none; padding: 12px 0 0; margin: 12px 0 0; border-top: 1px solid var(--line); }
+.agent-events li { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+.agent-events .studio-icon { width: 14px; height: 14px; color: var(--muted); }
+.agent-events small { margin-left: auto; color: var(--muted); white-space: nowrap; font-size: 10px; }
 .chip {
   border: 1px solid var(--line);
   background: var(--surface);

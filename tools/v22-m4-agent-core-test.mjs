@@ -6,6 +6,8 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import vm from 'node:vm';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {createStorage} from '../server/scripts/storage.mjs';
+import {createApiAdapter} from '../web/api-adapter.js';
+import {adapterResponseMatches, publicAdapter} from '../web/public-adapters.js';
 import {bundleProject, editProjectFile, projectTree, readProjectFile, resolveBundleLine} from '../shared/unified-app/virtual-project.mjs';
 
 const files = {
@@ -155,6 +157,42 @@ try {
     for (const signature of signatures) assert.ok(sdkPrompt.includes(namespace + '.' + signature));
   }
   console.log('ok SDK: capability discovery and Agent prompt use the VM SDK manifest');
+  const registeredApp = uiApp('ui.rect(20,20,50,30,0);net.request({key:"data",url:"https://api.github.com/repos/owner/repo"})',
+    'function on_key(){ui.present();}function on_net(){}');
+  registeredApp.js.conn_mode = 'public';
+  const fixture = {data: {status: 200, body: {full_name: 'owner/repo', stargazers_count: 5}}};
+  assert.equal((await runCheckDirect(registeredApp, fixture)).mock_net_tested, 1);
+  await assert.rejects(runCheckDirect(registeredApp, {data: {status: 200, body: {}}}), /Invalid fixture for github_repo/);
+  await assert.rejects(runCheckDirect({...registeredApp, js: {...registeredApp.js,
+    source: registeredApp.js.source.replace('api.github.com', 'example.invalid')}}, fixture), /Unregistered public API.*lookup_public_api/);
+  assert.ok(capabilities.public_adapters.every(adapter => sdkPrompt.includes(adapter.id)));
+  const stock = await platform.fetch(new Request('http://localhost/api/templates/stock')).then(response => response.json());
+  const symbols = ['sh510300', 'sh600036', 'sh600519'];
+  const stockBody = symbol => ({data: {[symbol]: {qfqday: [
+    ['2026-11-18', '11', '12', '14', '10', '200'], ['2026-11-19', '12', '14', '15', '11', '300'],
+  ]}}});
+  const stockUrl = symbol => 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=' + symbol + ',day,,,60,qfq';
+  const fetchStock = createApiAdapter({fetcher: async url => Response.json(stockBody(new URL(url).searchParams.get('param').split(',')[0]))});
+  const stockRequest = url => fetchStock({url, method: 'GET', headers: {}, registered: true});
+  assert.deepEqual((await Promise.all(symbols.map(symbol => stockRequest(stockUrl(symbol))))).map(r => r.status), [200, 200, 200]);
+  assert.equal((await stockRequest(stockUrl(symbols[0]))).error, 'rate-limit');
+  assert.equal((await stockRequest('https://web.ifzq.gtimg.cn/other')).error, 'unregistered-api');
+  const stockApp = defaults('js');
+  Object.assign(stockApp.js, {source: stock.source, refresh: stock.refresh, conn_mode: stock.conn_mode});
+  assert.equal((await runCheckDirect(stockApp, Object.fromEntries(symbols.map((symbol, i) =>
+    ['k' + i, {body: stockBody(symbol)}])))).mock_net_tested, 3);
+  for (const [url, body] of [
+    ['https://open.er-api.com/v6/latest/CNY', {rates: {USD: 0.14}}],
+    ['https://uapis.cn/api/v1/misc/hotboard?type=weibo', {list: []}],
+    ['https://v2.xxapi.cn/api/oilPrice', {data: []}],
+    ['https://v2.xxapi.cn/api/horoscope?type=aries&time=today', {data: {}}],
+    ['https://v2.xxapi.cn/api/history', {data: []}],
+  ]) {
+    const adapter = publicAdapter({url, method: 'GET'});
+    assert.ok(adapter && adapterResponseMatches(adapter, JSON.stringify(body)), url);
+    assert.equal(adapterResponseMatches(adapter, '{}'), false);
+  }
+  console.log('ok review: public gallery endpoints are registered and stock preview and WASM accept all three requests');
   const auth = {id: 'dev-user', works: null};
   const relayHint = '// RELAY_JSON: {"boxes":3,"label":"仓库"}';
   const relayFiles = {...files, 'state.js': '// padding\n'.repeat(9) + files['state.js'],

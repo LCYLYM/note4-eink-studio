@@ -11,6 +11,8 @@
  *    response schema, ES5 MicroQuickJS snippet, and a ready-to-use `mock_net` sample for `check_work`.
  */
 
+import {PUBLIC_ADAPTERS} from '../../web/public-adapters.js';
+
 export interface PublicApiSkill {
   id: string;
   name: string;
@@ -425,6 +427,9 @@ export const PUBLIC_API_SKILLS: PublicApiSkill[] = [
   },
 ];
 
+const REGISTERED_APIS = PUBLIC_ADAPTERS.flatMap(adapter =>
+  PUBLIC_API_SKILLS.filter(skill => skill.id === adapter.id).map(skill => ({...skill, adapter})));
+
 /** Extract any cities mentioned in free-form Chinese/English text and return ready-to-use coordinates. */
 export function resolveCitiesFromText(text: string): {name: string; lat: number; lon: number}[] {
   const s = String(text ?? '');
@@ -447,7 +452,7 @@ export function suggestPublicApis(message: string): {id: string; name: string}[]
   const lo = String(message ?? '').toLowerCase();
   if (!lo.trim()) return [];
   const scored: {api: PublicApiSkill; score: number}[] = [];
-  for (const api of PUBLIC_API_SKILLS) {
+  for (const api of REGISTERED_APIS) {
     let score = 0;
     for (const kw of api.keywords) {
       if (lo.includes(kw.toLowerCase())) score += kw.length >= 3 ? 3 : 2;
@@ -484,16 +489,16 @@ export function lookupPublicApis(query?: string, category?: string) {
   if ((!q || q.toLowerCase() === 'list' || q === '全部') && !cat) {
     return {
       ok: true,
-      total: PUBLIC_API_SKILLS.length,
+      total: REGISTERED_APIS.length,
       usage_tip: '传具体中文或英文关键词（如 "成都 天气 空气"、"茅台 股票"、"金价 节假日"）即可获取完整 URL、字段、ES5 片段和 mock_net 样例。',
-      apis: PUBLIC_API_SKILLS.map(a => ({id: a.id, category: a.category, name: a.name})),
+      apis: REGISTERED_APIS.map(a => ({id: a.id, category: a.category, name: a.name, adapter: a.adapter})),
     };
   }
 
   const lo = q.toLowerCase();
   const tokens = lo.split(/[\s,，、/|+]+/).filter(Boolean);
-  const scored: {api: PublicApiSkill; score: number}[] = [];
-  for (const api of PUBLIC_API_SKILLS) {
+  const scored: {api: (typeof REGISTERED_APIS)[number]; score: number}[] = [];
+  for (const api of REGISTERED_APIS) {
     if (cat && api.category !== cat) continue;
     let score = cat ? 1 : 0;
     const idLo = api.id.toLowerCase();
@@ -515,7 +520,7 @@ export function lookupPublicApis(query?: string, category?: string) {
       ok: true,
       matches: [],
       ...(resolved_cities.length ? {resolved_cities} : {}),
-      available_index: PUBLIC_API_SKILLS.map(a => ({id: a.id, category: a.category, name: a.name})),
+      available_index: REGISTERED_APIS.map(a => ({id: a.id, category: a.category, name: a.name})),
     };
   }
 

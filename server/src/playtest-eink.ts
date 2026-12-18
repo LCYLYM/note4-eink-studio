@@ -1,5 +1,35 @@
 const WIDTH = 400, HEIGHT = 300, PIXELS = WIDTH * HEIGHT;
 
+export function auditEinkFrame(pixels: Uint8Array, refresh: string) {
+  let darkest = 15, lightest = 0, edges = 0, transitions = 0;
+  const tile = 4;
+  const row = new Uint16Array(WIDTH / tile);
+  for (let y = 0; y < HEIGHT; y += tile) {
+    let left = 0;
+    for (let x = 0; x < WIDTH; x += tile) {
+      let sum = 0;
+      for (let dy = 0; dy < tile; dy++) for (let dx = 0; dx < tile; dx++) {
+        const gray = pixels[(y + dy) * WIDTH + x + dx];
+        if (gray < darkest) darkest = gray;
+        if (gray > lightest) lightest = gray;
+        sum += gray;
+      }
+      const col = x / tile;
+      if (x > 0) { transitions++; if (Math.abs(sum - left) >= 4 * tile * tile) edges++; }
+      if (y > 0) { transitions++; if (Math.abs(sum - row[col]) >= 4 * tile * tile) edges++; }
+      left = row[col] = sum;
+    }
+  }
+  if (darkest === lightest) return {error: 'Blank screen: every pixel has gray ' + darkest + '. Draw the current action or content before ui.present().', hints: []};
+  if (lightest - darkest <= 2 || (refresh !== 'clear' &&
+      Math.floor((darkest + 2) / 5) === Math.floor((lightest + 2) / 5))) {
+    return {error: `Unreadable e-ink frame: tones ${darkest}..${lightest} have too little separation in ${refresh}. Use black text on white or distinct 0/5/10/15 tones.`, hints: []};
+  }
+  const hints = [];
+  if (edges / transitions >= 0.6) hints.push('Crowded frame: high-contrast changes cover most 4px tiles. Remove repeating decoration or give the primary control more whitespace.');
+  return {hints};
+}
+
 export function lintEinkContrast(pixels: Uint8Array) {
   let dark = 0, crisp = 0, ink = 0, varied = false;
   for (const gray of pixels) {

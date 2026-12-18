@@ -23,6 +23,18 @@ export type AgentRecoveryEvent = {
   code?: string;
 };
 
+export type AgentFollowUp = {
+  target: {work_id: string; revision: number; evidence: 'wasm' | 'compile'; require_green: boolean};
+  status: 'pending' | 'verified' | 'blocked' | 'stopped';
+  last_known: 'awaiting_check' | 'engine_busy' | 'confirmed' | 'gate_failed' | 'green_mismatch' |
+    'verification_unavailable' | 'replaced' | 'cancelled' | 'irrelevant';
+  stop_when: 'revision_outcome_or_observation_window';
+  observe_until: number;
+  next_check_at?: number;
+  checked_at?: number;
+  proposal?: {action: 'review_repair'; requires_approval: true};
+};
+
 export type AgentState = {
   round: number;
   context?: {used_tokens: number; budget_tokens: number; compactions: number; pinned: boolean};
@@ -32,6 +44,7 @@ export type AgentState = {
   changeset?: AgentChangeset;
   checkpoint?: {revision: number; at: number};
   recovery: AgentRecoveryEvent[];
+  follow_up?: AgentFollowUp;
 };
 
 export function appendAgentRecovery(state: AgentState, kind: AgentRecoveryEvent['kind'], round: number, code?: string) {

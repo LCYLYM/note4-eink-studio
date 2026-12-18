@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
+import {zipSync} from '../server/node_modules/fflate/esm/index.mjs';
 import {createStorage} from '../server/scripts/storage.mjs';
 import {exportVirtualProjectBundle, importVirtualProjectBundle} from '../shared/unified-app/virtual-project.mjs';
 
@@ -48,11 +50,11 @@ try {
       "export {runAgent} from './server/src/agent.ts';",
       "export {buildAgentRound, projectWiki, boundToolResult} from './server/src/agent-round.ts';",
       "export {checkRemovedGlobals} from './server/src/agent-symbols.ts';",
-      "export {defaults} from './server/src/compiler.ts';",
+      "export {defaults, compile} from './server/src/compiler.ts';",
     ].join('\n')}}),
     build({...opts, outfile: join(temp, 'vm-check-worker.mjs'), entryPoints: [join(root, 'server/src/vm-check-worker.ts')]}),
   ]);
-  const {Platform, runAgent, defaults, buildAgentRound, projectWiki, boundToolResult, checkRemovedGlobals} = await import(pathToFileURL(outfile));
+  const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkRemovedGlobals} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
   const auth = {id: 'dev-user', works: null};
   async function request(path, method = 'GET', body) {
@@ -77,7 +79,68 @@ try {
   assert.equal(bad.status, 400);
   assert.match(bad.body.error, /工程文件格式/);
   assert.equal(platform.owned('work', auth.id).length, 3);
+  const source = 'function on_start(){ui.clear(15);ui.rect(25,25,50,30,0);ui.refresh();}function on_key(){on_start();}';
+  const pasted = await request('/project-bundles', 'POST', {source});
+  assert.equal(pasted.status, 201, JSON.stringify(pasted.body));
+  assert.equal(pasted.body.spec.js.sdk_abi, 3);
+  assert.deepEqual(pasted.body.lineage, {kind: 'source', digest: createHash('sha256').update(source).digest('hex')});
+  const artifact = compile(pasted.body.spec, 'import-fixture');
+  assert.equal(artifact.manifest.sdk_abi, 3);
+  const dropped = await request('/project-bundles', 'POST', {nd4a: Buffer.from(artifact.bytes).toString('base64')});
+  assert.equal(dropped.status, 201, JSON.stringify(dropped.body));
+  assert.notEqual(dropped.body.spec.js.app_id, pasted.body.spec.js.app_id);
+  assert.equal(dropped.body.spec.js.source, source);
+  assert.deepEqual(dropped.body.lineage, {kind: 'nd4a', digest: createHash('sha256').update(artifact.bytes).digest('hex'), artifactId: pasted.body.spec.js.app_id});
+  const invalid = await request('/project-bundles', 'POST', {source: source.replace('ui.refresh()', 'ui["refreshh"]()')});
+  assert.equal(invalid.status, 400);
+  assert.match(invalid.body.error, /Unknown NOTE4 SDK API ui\.refreshh.*ui\.present|Unknown NOTE4 SDK API ui\.refreshh.*present\(mode\)/);
+  const shadows = '\nfunction helper(ui){return ui.custom();}' +
+    '\nfunction nested(){function inner(){net["custom"]();}var net={custom:function(){}};inner();}' +
+    '\nfunction caught(){try{throw {custom:function(){}};}catch(store){store.custom();}}';
+  assert.equal((await request('/project-bundles', 'POST', {source: source + shadows})).status, 201);
+  const globalTypo = await request('/project-bundles', 'POST', {source: source + shadows + '\nfunction globalTypo(){net.custom();}'});
+  assert.equal(globalTypo.status, 400);
+  assert.match(globalTypo.body.error, /Unknown NOTE4 SDK API net\.custom at line 5/);
+  console.log('ok review: SDK checks distinguish local names and inherited scopes from global device namespaces');
+  assert.equal((await request('/project-bundles', 'POST', {nd4a: 'TkQ0QQ=='})).status, 400);
+  const paddedSource = source + '\n//';
+  const maxSource = paddedSource.padEnd(65536, 'a');
+  const tooLarge = await request('/project-bundles', 'POST', {source: maxSource});
+  assert.equal(tooLarge.status, 400);
+  assert.match(tooLarge.body.error, /App source exceeds 64KiB/);
+  const sdkBytes = Buffer.from(artifact.bytes).readUInt32LE(8) - Buffer.byteLength(source);
+  const fits = await request('/project-bundles', 'POST', {source: maxSource.slice(0, -sdkBytes)});
+  assert.equal(fits.status, 201, JSON.stringify(fits.body.error));
+  assert.equal(Buffer.from(compile(fits.body.spec, 'size-fixture').bytes).readUInt32LE(8), 65536);
+  console.log('ok review: Studio import uses the compiled source limit including the SDK preamble');
   console.log('ok API: imports are independent new works, exports match owner snapshots, invalid bundles create nothing');
+
+  const backupSpec = defaults('js');
+  delete backupSpec.js.sdk_abi;
+  const backupPayload = Buffer.from(backupSpec.js.source);
+  const backupManifest = Buffer.from(JSON.stringify({abi: 3, template: 'js', build_id: 'portable',
+    app_id: backupSpec.js.app_id, refresh: 'fast', lease_ms: 180000, inputs: {jump: ['ok.short']},
+    gesture_feedback: {enabled: false, x: 280, y: 8, style: 'icon', icon_set: 'hand'}}));
+  const backupHeader = Buffer.alloc(12);
+  backupHeader.write('ND4A');
+  backupHeader.writeUInt32LE(backupManifest.length, 4);
+  backupHeader.writeUInt32LE(backupPayload.length, 8);
+  const legacyArtifact = Buffer.concat([backupHeader, backupManifest, backupPayload]);
+  const importBackup = artifact => platform.fetch(new Request('http://localhost/api/import', {method: 'POST',
+    body: zipSync({'manifest.json': Buffer.from('{"format":"note4.work/1"}'),
+      'work.json': Buffer.from(JSON.stringify(backupSpec)), 'artifact.nd4a': artifact})}));
+  const legacyBackup = await importBackup(legacyArtifact);
+  assert.equal(legacyBackup.status, 201, await legacyBackup.clone().text());
+  assert.equal((await legacyBackup.json()).spec.js.source, backupSpec.js.source);
+  const tamperedArtifact = Buffer.from(legacyArtifact);
+  tamperedArtifact[tamperedArtifact.length - 1] ^= 1;
+  const tamperedBackup = await importBackup(tamperedArtifact);
+  assert.equal(tamperedBackup.status, 400);
+  assert.match((await tamperedBackup.json()).error, /Compiled artifact differs from definition/);
+  backupSpec.js.sdk_abi = pasted.body.spec.js.sdk_abi;
+  assert.equal((await importBackup(compile(backupSpec, 'portable').bytes)).status, 201);
+  assert.equal((await importBackup(legacyArtifact)).status, 400);
+  console.log('ok review: legacy and current ZIP artifacts import only when bytes exactly match their definition');
 
   const browserCode = await readFile(join(root, 'web/studio.js'), 'utf8');
   const downloads = [], toasts = [], opened = [], confirmations = [];
@@ -181,6 +244,9 @@ try {
   const replay = revision => ({name: 'run_playtest', args: {...ref(revision), steps}});
   const edit = (revision, old, replacement) => ({name: 'edit_file', args: {...ref(revision), path: 'ui.js', old, new: replacement}});
   const first = await round('v26-create', '把这个作品做成有回归剧本的虚拟工程', [
+    {name: 'layout_spec', args: {screens: [{id: 'score', components: [
+      {region: 'main', kind: 'board', x: 16, y: 48, w: 368, h: 204, purpose: '显示分数状态'},
+    ]}]}},
     {name: 'patch_work', args: {...ref(initial.rev), spec: {...initial.spec, js: {...initial.spec.js, refresh: 'clear', files}}}},
     replay(firstRev), '已验证。']);
   assert.equal(first.state, 'completed', first.error);
@@ -422,6 +488,142 @@ try {
   assert.equal(stallTask.state, 'paused');
   assert.equal(stallTask.agent_state.recovery.at(-1).kind, 'stalled');
   console.log('ok Agent stall guard: repeated successful reads pause without changing the work');
+
+  const setFollowUp = (id, overrides = {}) => {
+    const task = restarted.get('task', id);
+    const copy = {...task, agent_state: {...task.agent_state, follow_up: {...task.agent_state.follow_up, ...overrides}}};
+    restarted.put('task', copy);
+    return copy;
+  };
+  const minted = restarted.get('task', third.id);
+  const follow = minted.agent_state.follow_up;
+  assert.equal(follow.status, 'pending');
+  assert.deepEqual(follow.target, {work_id: initial.id, revision: brokenRev + 1, evidence: 'wasm', require_green: true});
+  assert.ok(follow.next_check_at < follow.observe_until);
+  restarted.router.complete = async () => ({
+    data: {choices: [{message: textTurn('这个应用可以离线使用。')}]}, route: {known_tokens: 0, request_attempts: 1},
+  });
+  const question = await restarted.fetch(new Request('http://localhost/api/ai/tasks', {method: 'POST',
+    headers: {'content-type': 'application/json'}, body: JSON.stringify({
+      work_id: initial.id, base_rev: follow.target.revision, message: '这个应用可以离线使用吗？',
+    })}));
+  assert.equal(question.status, 202);
+  const questionTask = await question.json();
+  await Promise.all(storage.pending);
+  const answered = restarted.get('task', questionTask.id);
+  assert.equal(answered.state, 'completed', answered.error);
+  assert.equal(restarted.work(auth.id, initial.id).rev, follow.target.revision);
+  assert.deepEqual(restarted.get('task', third.id).agent_state.follow_up, follow);
+  const alarmAt = () => Number(storage.db.prepare("SELECT value FROM host_meta WHERE key='alarm'").get()?.value);
+  const serviceTime = Date.now() + 20000;
+  restarted.put('service', {id: 'alarm-coexist-test', owner: auth.id, state: 'published', next_run_at: serviceTime});
+  await restarted.hosted.schedule();
+  assert.equal(alarmAt(), serviceTime);
+  restarted.put('service', {id: 'alarm-coexist-test', owner: auth.id, state: 'paused'});
+  await restarted.hosted.schedule();
+  assert.equal(alarmAt(), restarted.followUps.nextCheck());
+
+  const due = Date.now() - 1;
+  setFollowUp(third.id, {next_check_at: due});
+  const checkWork = restarted.checkWork.bind(restarted);
+  let busy = 0;
+  restarted.checkWork = async (...args) => {
+    if (args[1] === initial.id && ++busy === 1) throw Object.assign(Error('engine busy'), {code: 'CHECK_BUSY', status: 429});
+    return checkWork(...args);
+  };
+  await restarted.alarm();
+  const deferred = restarted.get('task', third.id).agent_state.follow_up;
+  assert.equal(deferred.status, 'pending');
+  assert.equal(deferred.last_known, 'engine_busy');
+  assert.ok(deferred.next_check_at > due);
+  const earliest = restarted.followUps.nextCheck();
+  await restarted.ctx.storage.deleteAlarm();
+  const observer = new Platform(storage.ctx, {DEV_MODE: 'true'});
+  await Promise.all(storage.pending);
+  assert.equal(alarmAt(), earliest);
+
+  setFollowUp(third.id, {next_check_at: due});
+  setFollowUp(first.id, {next_check_at: due});
+  await observer.alarm();
+  const verifiedFollowUpTask = observer.get('task', third.id);
+  assert.equal(verifiedFollowUpTask.agent_state.follow_up.status, 'verified');
+  assert.equal(verifiedFollowUpTask.agent_state.follow_up.next_check_at, undefined);
+  assert.equal(verifiedFollowUpTask.reply, minted.reply);
+  assert.deepEqual(verifiedFollowUpTask.steps, minted.steps);
+  assert.equal(observer.get('task', first.id).agent_state.follow_up.last_known, 'replaced');
+  assert.equal(observer.work(auth.id, initial.id).rev, brokenRev + 1);
+  await observer.alarm();
+  assert.deepEqual(observer.get('task', third.id), verifiedFollowUpTask);
+
+  setFollowUp(third.id, {status: 'pending', next_check_at: due, observe_until: due});
+  await observer.alarm();
+  assert.equal(observer.get('task', third.id).agent_state.follow_up.last_known, 'verification_unavailable');
+  setFollowUp(third.id, {status: 'pending', next_check_at: due, observe_until: follow.observe_until});
+  const observerCheck = observer.checkWork.bind(observer);
+  observer.checkWork = async () => ({ok: false});
+  await observer.alarm();
+  observer.checkWork = observerCheck;
+  const blocked = observer.get('task', third.id).agent_state.follow_up;
+  assert.equal(blocked.last_known, 'gate_failed');
+  assert.deepEqual(blocked.proposal, {action: 'review_repair', requires_approval: true});
+  assert.equal(observer.work(auth.id, initial.id).rev, brokenRev + 1);
+  setFollowUp(third.id, {status: 'pending', next_check_at: due});
+  const cancelled = await request('/ai/tasks/' + third.id + '/cancel', 'POST', {});
+  assert.equal(cancelled.body.state, 'completed');
+  assert.equal(cancelled.body.agent_state.follow_up.last_known, 'cancelled');
+  setFollowUp(third.id, {...follow});
+  observer.save(auth.id, observer.work(auth.id, initial.id).spec, initial.id, follow.target.revision);
+  assert.equal(observer.get('task', third.id).agent_state.follow_up.last_known, 'replaced');
+  console.log('ok review: read-only questions preserve pending revision verification, and saves supersede it');
+  console.log('ok Persistent Mode: shared alarm, restart, bounded retry, exact-revision verification, cancel/replace, and proposal without replay or writes');
+
+  const longWork = observer.save(auth.id, {...coordinated.spec, js: {...coordinated.spec.js, files: {
+    ...coordinated.spec.js.files, 'docs/log.md': Array.from({length: 100}, (_, i) => i + ':' + 'x'.repeat(142)).join('\n'),
+  }}});
+  observer.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
+  let previous;
+  let rounds = 0;
+  let compactions = 0;
+  for (let turn = 0; turn < 2; turn++) {
+    let index = 0;
+    const taskId = 'long-context-' + turn;
+    observer.router.complete = async (_scope, payload) => {
+      const anchor = JSON.parse(payload.messages[1].content);
+      const i = index++;
+      const changed = turn > 0 || i >= 6;
+      rounds++;
+      assert.match(anchor.project.project_md, changed ? /Preserve the shared painting API/ : /Keep painting/);
+      assert.deepEqual(anchor.project.files.find(file => file.path === 'logic.js').symbols, ['paint']);
+      for (let j = 0; j < payload.messages.length; j++) {
+        for (const [k, call] of (payload.messages[j].tool_calls ?? []).entries()) {
+          assert.equal(payload.messages[j + k + 1].tool_call_id, call.id);
+        }
+      }
+      const rev = longWork.rev + Number(changed);
+      const message = i === 20 ? textTurn('已核实。') : !turn && i === 5
+        ? toolTurn(taskId + i, 'edit_file', {work_id: longWork.id, base_rev: rev, path: 'project.md',
+          old: 'Keep painting the same area.', new: 'Preserve the shared painting API.'})
+        : toolTurn(taskId + i, 'read_file', {work_id: longWork.id, base_rev: rev, path: 'docs/log.md', start: i + 1});
+      return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
+    };
+    const task = {id: taskId, owner: auth.id, work_id: longWork.id, base_rev: longWork.rev + turn, state: 'queued',
+      message: '检查项目约定', steps: [], parent_id: previous?.id, context: previous?.context};
+    observer.put('task', task);
+    await runAgent(observer, task, auth);
+    assert.equal(task.state, 'completed', task.error);
+    const state = task.agent_state;
+    assert.ok(state.context.pinned && state.context.used_tokens <= state.context.budget_tokens);
+    assert.ok(state.recovery.length <= 12);
+    assert.equal(state.project_wiki.files.find(file => file.path === 'project.md').last_changed_round, 6);
+    assert.equal(state.project_wiki.files.find(file => file.path === 'logic.js').last_changed_round, undefined);
+    assert.equal(state.project_wiki.revision, longWork.rev + 1);
+    assert.ok(task.context.summary.length <= 8);
+    compactions += state.context.compactions;
+    previous = task;
+  }
+  assert.equal(rounds, 42);
+  assert.ok(compactions >= 20, 'expected many compactions; got ' + compactions);
+  console.log('ok Agent long session: 42 rounds across tasks, at least 20 compactions; fresh wiki and file attribution stay pinned');
   console.log('V2.6 PASS: virtual project bundles, Studio import/export and Agent self-healing.');
 } finally {
   storage.close();

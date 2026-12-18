@@ -37,7 +37,7 @@ function fileRole(path: string) {
   return 'runtime logic';
 }
 
-export async function projectWiki(work: any, prior?: AgentWiki, round?: number): Promise<AgentWiki | undefined> {
+export async function projectWiki(work: any, prior?: AgentWiki, round?: number, priorFiles?: Record<string, string>): Promise<AgentWiki | undefined> {
   const files = work.spec.js?.files;
   if (!files) return;
   if (prior && prior.revision === work.rev && prior.last_green_rev === work.last_green_rev) return prior;
@@ -48,10 +48,11 @@ export async function projectWiki(work: any, prior?: AgentWiki, round?: number):
     last_green_rev: work.last_green_rev,
     documents: tree.files.filter(file => file.path.endsWith('.md')),
     files: await Promise.all(tree.files.map(async file => {
+      const prev = prior?.files.find(item => item.path === file.path);
+      if (prev && priorFiles?.[file.path] === files[file.path]) return prev;
       const bytes = new TextEncoder().encode(files[file.path]);
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
       const hash = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
-      const prev = prior?.files.find(item => item.path === file.path);
       return {...file, role: fileRole(file.path), hash,
         symbols: file.path.endsWith('.js') ? (prev?.hash === hash ? prev.symbols : undefined) ?? virtualSymbols(files[file.path]) : undefined,
         last_changed_round: prev?.hash === hash ? prev.last_changed_round : round};
@@ -132,9 +133,10 @@ export function boundToolResult(result: any, maxBytes = 16384) {
   return safe;
 }
 
-export function buildAgentRound({system, work, wiki, transcript, summary, requirements, originalRequest, hints, plan, services, budget, tools, restart}:
+export function buildAgentRound({system, work, wiki, transcript, summary, requirements, originalRequest, hints, layoutSpec, generationStage, plan, services, budget, tools, restart}:
   {system: string; work: any; wiki?: AgentWiki; transcript: any[]; summary?: Summary; requirements: any[];
-    originalRequest?: string; hints: Record<string, unknown>; plan?: unknown; services: string[]; budget: number; tools: any[]; restart?: boolean}) {
+    originalRequest?: string; hints: Record<string, unknown>; layoutSpec?: unknown; generationStage?: string;
+    plan?: unknown; services: string[]; budget: number; tools: any[]; restart?: boolean}) {
   const blocks = groups(transcript);
   let memory = summary;
   if (restart) memory = summarize(blocks.splice(0), memory);
@@ -149,7 +151,7 @@ export function buildAgentRound({system, work, wiki, transcript, summary, requir
     work_id: work.id, rev: work.rev, request: originalRequest ?? latestRequest,
     ...(originalRequest === undefined ? {} : {resume_instruction: latestRequest}),
     pinned_requirements: pinned, current_work: current,
-    project: frame, service_ids: services, plan};
+    project: frame, service_ids: services, plan, layout_spec: layoutSpec, generation_stage: generationStage};
   const payload = (extra: Record<string, unknown>, snapshot: object) => [
     {role: 'system', content: system},
     {role: 'user', content: JSON.stringify({...prefix, ...extra, current_work: snapshot, earlier_history: memory})},

@@ -1,5 +1,5 @@
 const LEGACY_LINK = '/api/note-next/shares/import#';
-const STUDIO_LINKS = ['/wish.html#share=', '/wish#share='];
+const STUDIO_LINKS = ['/wish.html#share=', '/wish#share=', '/wish.html#'];
 export const CLIPBOARD_IMPORT = 'note4-confirmed-clipboard-import';
 
 export function shareReference(value, origin) {

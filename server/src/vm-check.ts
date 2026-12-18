@@ -1,12 +1,19 @@
 import wasm from '../../wasm/note4_vm.wasm';
+import {encode as encodePng} from 'fast-png';
+import {declarationFrameSource} from '../../shared/unified-app/eink-frame.mjs';
 import {Note4Vm} from '../../web/vm.js';
 import {fontData} from './font';
 import {ensureVoiceComponentSource, buildFontPreamble} from './compiler';
 import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual-project.mjs';
 import {appendPreflightHints} from '../../shared/unified-app/eink-preflight.mjs';
 import {lockedRegressionCases, playtestSteps, type PlaytestStep} from './playtest';
-import {lintEinkContrast, measureEinkFrame, summarizeEink} from './playtest-eink';
+import {auditEinkFrame, lintEinkContrast, measureEinkFrame, summarizeEink} from './playtest-eink';
 import {existsSync, readFileSync} from 'node:fs';
+import sdk from '../../web/note4-sdk.json';
+import {sdkPreamble} from '../../web/sdk-compat.js';
+import {assertSdkSource} from './sdk-check';
+import {adapterResponseMatches, publicAdapter} from '../../web/public-adapters.js';
+const sdkScreen = sdk.screen;
 
 // wasm takes about 8 ms on the benchmark the device runs in 292 ms.
 export const DEVICE_SLOWDOWN = 36;
@@ -25,6 +32,34 @@ const load = () =>
     v.start('function on_start(){ui.clear(15);ui.glass(16,16,80,40,8,14,2);ui.font("sans");ui.text(24,24,"OK",1,0);ui.present();}', {}, 'clear', 0);
     return v;
   }));
+
+export async function shareSnapshot(definition: unknown) {
+  const v = await load();
+  v.setClock(undefined);
+  if (v.start(declarationFrameSource(definition), {}, 'clear') !== 0 || !v.dirty() || v.oob().count) {
+    throw Error('Declaration cannot render in the simulator');
+  }
+  const {width, height} = sdkScreen;
+  const data = v.pixels(false).map(gray => gray * 17);
+  const png = encodePng({width, height, data, channels: 1});
+  let binary = '';
+  for (let i = 0; i < png.length; i += 8192) binary += String.fromCharCode(...png.subarray(i, i + 8192));
+  return 'data:image/png;base64,' + btoa(binary);
+}
+
+function checkPublicRequest(request: Note4Vm['netQueue'][number], spec: any) {
+  if (spec.js.conn_mode !== 'public') return undefined;
+  const adapter = publicAdapter(request);
+  if (!adapter) throw Error('Unregistered public API for request "' + request.key + '". Use lookup_public_api to select an allowed GET endpoint without credentials.');
+  return adapter;
+}
+
+function checkPublicResponse(adapter: ReturnType<typeof publicAdapter>, status: number, body: string) {
+  if (adapter && (new TextEncoder().encode(body).length > adapter.maxBytes ||
+      (status >= 200 && status < 300 && !adapterResponseMatches(adapter, body)))) {
+    throw Error('Invalid fixture for ' + adapter.id + ': use its response shape and byte limit from lookup_public_api.');
+  }
+}
 
 // Coarse layout sketch so the agent can notice blank or misplaced screens.
 function sketch(px: Uint8Array) {
@@ -81,8 +116,9 @@ function assertScreenFit(v: Note4Vm, where: string) {
 function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   const bundle = spec.js.files ? bundleProject(spec.js) : undefined;
   const source = bundle?.source ?? spec.js.source;
+  assertSdkSource(source, spec.js.sdk_abi);
   const src = (steps.some(step => step.type === 'net_mock') ? mockNetPreamble(spec.js.conn_mode) : '') +
-    buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
+    sdkPreamble(spec.js.sdk_abi) + buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
   const prefixLines = src.slice(0, src.length - source.length).split('\n').length - 1;
   const locate = bundle ? (line: number) => {
     const location = resolveBundleLine(bundle, line - prefixLines);
@@ -91,6 +127,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   let elapsed_ms = 0, callbackMs = 0, previous: Uint8Array, index = -1;
   let network: Extract<PlaytestStep, {type: 'net_mock'}> | undefined;
   let initial;
+  const mode = spec.js.refresh ?? 'fast';
   const contrastFrames: ReturnType<typeof lintEinkContrast>[] = [];
   const invoke = (where: string, fn: () => number) => {
     v.clearLog();
@@ -101,6 +138,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
       throw Error(where + ': Playtest timed out (750ms estimated device budget per step)');
     }
     if (result !== 0) fail(where, v.log(), src, locate);
+    for (const request of v.netQueue) checkPublicRequest(request, spec);
     assertScreenFit(v, where);
   };
   const frame = (step?: PlaytestStep) => {
@@ -109,6 +147,8 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     const eink = previous ? measureEinkFrame(previous, pixels, presented) : undefined;
     const changed = eink ? eink.changedPixelRatio > 0 : presented;
     if (!pixels) throw Error('Blank Playtest frame');
+    const audit = presented ? auditEinkFrame(pixels, v.takeClear() ? 'clear' : mode) : undefined;
+    if (audit?.error) throw Error(audit.error.startsWith('Blank screen') ? 'Blank Playtest frame: ' + audit.error : audit.error);
     const contrast = presented ? lintEinkContrast(pixels) : contrastFrames.at(-1);
     if (presented && contrast) contrastFrames.push(contrast);
     const non_blank = pixels.some(pixel => pixel !== pixels[0]);
@@ -125,6 +165,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     return {
       elapsed_ms, changed, non_blank, frame_ms, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
       memory: v.playtestMemory(), contrast, ...(json ? {state} : {}), ...(eink ? {eink} : {}),
+      ...(audit?.hints.length ? {visual_hints: audit.hints} : {}),
       ...((step?.sketch ?? (!step || step.type === 'key' || step.type === 'touch')) ? {sketch: sketch(pixels)} : {}),
     };
   };
@@ -133,7 +174,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   const summary = () => summarizeEink(evidence.flatMap(step => step.eink ? [step.eink] : []), contrastFrames);
   try {
     v.setClock(PLAYTEST_EPOCH_MS);
-    invoke('on_start', () => v.start(src, {}, spec.js.refresh ?? 'fast', spec.js.asset ? 64 : (spec.js.photos?.length ?? 0)));
+    invoke('on_start', () => v.start(src, {}, mode, spec.js.asset ? 64 : (spec.js.photos?.length ?? 0)));
     initial = frame();
     if (!initial.non_blank) throw Error('Blank Playtest frame');
     for (const step of steps) {
@@ -153,11 +194,14 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
         let delivered = 0;
         while (v.netQueue.length) {
           if (delivered++ >= 8) throw Error('Playtest network queue exceeds eight callbacks per step');
-          const {key} = v.netQueue.shift()!;
+          const request = v.netQueue.shift()!;
+          const {key} = request;
           const response = network.responses && Object.hasOwn(network.responses, key) ? network.responses[key] : undefined;
           if (network.online && !response) throw Error('Missing online Playtest fixture for request: ' + key);
           const body = response?.body;
-          invoke('on_net', () => v.net(key, response?.status ?? 0, body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body)));
+          const text = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
+          checkPublicResponse(checkPublicRequest(request, spec), response?.status ?? 0, text);
+          invoke('on_net', () => v.net(key, response?.status ?? 0, text));
         }
       } else if (v.netQueue.length > 8) throw Error('Playtest network queue exceeds eight pending requests');
       const measured = frame(step);
@@ -309,7 +353,8 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   let slowest = 0;
   const bundle = spec.js.files ? bundleProject(spec.js) : null;
   const source = bundle?.source ?? spec.js.source;
-  const jsSrc = buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
+  assertSdkSource(source, spec.js.sdk_abi);
+  const jsSrc = sdkPreamble(spec.js.sdk_abi) + buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
   let activeSrc = jsSrc;
   const timed = (fn: () => number, where: string, retryOnJitter = true, limitMs = DEVICE_LIMIT_MS, ctxSrc = activeSrc) => {
     const locate = bundle ? (line: number) => {
@@ -321,6 +366,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     const t = performance.now(), r = fn();
     let ms = (performance.now() - t) * DEVICE_SLOWDOWN;
     if (r !== 0) fail(where, v.log(), ctxSrc, locate);
+    for (const request of v.netQueue) checkPublicRequest(request, spec);
     assertScreenFit(v, where);
     if (ms > limitMs && retryOnJitter && ms < 60000) {
       // Single idempotent retry filters out transient Node GC / OS scheduler hiccups.
@@ -328,6 +374,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
       const t2 = performance.now(), r2 = fn();
       const ms2 = (performance.now() - t2) * DEVICE_SLOWDOWN;
       if (r2 !== 0) fail(where, v.log(), ctxSrc, locate);
+      for (const request of v.netQueue) checkPublicRequest(request, spec);
       assertScreenFit(v, where);
       ms = Math.min(ms, ms2);
     }
@@ -362,7 +409,15 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   };
   const layoutErrors: string[] = [];
   const layoutHints: string[] = [];
-  const mergeLayout = (label?: string) => {
+  const mode = spec.js.refresh ?? 'fast';
+  const mergeLayout = (label: string, pixels = v.pixels(false)) => {
+    const audit = auditEinkFrame(pixels, v.takeClear() ? 'clear' : mode);
+    for (const [target, notes] of [[layoutErrors, audit.error ? [audit.error] : []], [layoutHints, audit.hints]]) {
+      for (const note of notes) {
+        const msg = `[${label}] ${note}`;
+        if (target.length < 8 && !target.includes(msg)) target.push(msg);
+      }
+    }
     const m = v.layout?.() ?? null;
     if (!m || m.maxX < 0 || !m.issues?.length) return;
     for (const it of m.issues) {
@@ -376,12 +431,11 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   };
 
   // 1. Offline + interactive check
-  const mode = spec.js.refresh ?? 'fast';
   timed(() => v.start(jsSrc, {}, mode, frames), 'on_start', true);
   if (!v.dirty()) throw Error('on_start must draw the first screen and call ui.present()');
-  mergeLayout('on_start');
-  const first = sketch(v.pixels(false));
-  if (!/[#.]/.test(first)) throw Error('The first screen is blank');
+  const firstPixels = v.pixels(false);
+  mergeLayout('on_start', firstPixels);
+  const first = sketch(firstPixels);
   const responses: string[] = [];
   for (const k of keys) {
     timed(() => v.key(k), `on_key('${k}')`);
@@ -418,6 +472,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
       if (!entry) continue;
       const status = Number.isInteger(entry.status) ? Number(entry.status) : 200;
       const bodyStr = typeof entry.body === 'string' ? entry.body : JSON.stringify(entry.body ?? {});
+      checkPublicResponse(checkPublicRequest(q, spec), status, bodyStr);
       const where = `on_net('${q.key}',${status}) [mock_net]`;
       timed(() => v.net(q.key, status, bodyStr.slice(0, 65536)), where, true, NET_LIMIT_MS);
       if (v.dirty()) mergeLayout(where);

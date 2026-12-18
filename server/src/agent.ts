@@ -6,10 +6,13 @@ import {toolReceipt, sanitizeMessages, redactReply, projectReceipts} from './con
 import {boundToolResult, buildAgentRound, normalizeModelMessage} from './agent-round';
 import {prepareChangeset} from './agent-changeset';
 import {appendAgentRecovery, type AgentState} from './agent-state';
+import {newFollowUp} from './agent-follow-up';
 import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
 import {lockedRegressionCases, parsePlaytestSuite} from './playtest';
 import {runPlaytest} from './vm-check';
 import {deriveSmartSuggestions, type EinkSuggestionBudget} from './playtest-eink';
+import {STARTER_JS} from './compiler';
+import {APP_LAYOUT_TOOL, validateAppLayout} from './app-layout';
 
 const projectTools = [
   {name: 'plan', description: 'Define at most six ordered steps. Set verify_case to a case ID in tests/playtest.json (the case can be added later). Only legacy single-file apps may use finish_gate instead. Maintain project.md with goals, invariants and verified milestones.',
@@ -28,6 +31,18 @@ const projectTools = [
   {name: 'next_suggestions', description: 'Propose up to three actions of at most 14 characters for the next green revision, without editing it.',
     parameters: {type: 'object', properties: {items: {type: 'array', maxItems: 3, items: {type: 'string', maxLength: 14}}}, required: ['items']}},
 ];
+
+function writesNewJs(name: string, args: Record<string, any>, work: any): boolean {
+  const isJs = work.spec.kind === 'js';
+  if (isJs && (work.spec.js?.files || work.spec.js?.source !== STARTER_JS)) return false;
+  if (name === 'edit_source') return isJs && !!args.edits?.length;
+  if (name === 'patch_work') return args.spec?.kind === 'js' && (!isJs || !!args.spec.js?.files || args.spec.js?.source !== STARTER_JS);
+  if (name !== 'patch_fields' || !args.changes) return false;
+  const c = args.changes;
+  if ((c.kind ?? work.spec.kind) !== 'js') return false;
+  return !isJs || Object.keys(c).some(key => key === 'js.source' || key === 'js.files' || key.startsWith('js.files.')) ||
+    (c.js && (Object.hasOwn(c.js, 'source') || Object.hasOwn(c.js, 'files')));
+}
 
 function finishGateSummary(report: any) {
   const cases = report.js?.regression_cases;
@@ -132,6 +147,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let lastFailErr = '';
   let sameErrCount = 0;
   let lastStreamEmit = 0;
+  let lastStreamSnapshot = '';
   let projectFailure = task.project_failure;
   const combineBudget = (a?: EinkSuggestionBudget, b?: EinkSuggestionBudget) => a && b ? {
     fullCount: Math.max(a.fullCount, b.fullCount),
@@ -161,8 +177,11 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     task.live_reply = patch.live_reply ?? '';
     task.live_tool = patch.live_tool ?? '';
     task.live_bytes = patch.live_bytes ?? 0;
+    const snapshot = JSON.stringify([task.live_reply, task.live_tool, task.live_bytes]);
+    if (snapshot === lastStreamSnapshot) return;
     if (nowMs - lastStreamEmit < 120) return;
     lastStreamEmit = nowMs;
+    lastStreamSnapshot = snapshot;
     s.notify('task', {...task, tokens, cached_tokens: cachedTokens, tools_used: tools, model_calls: calls});
   };
 
@@ -220,7 +239,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       .toolDefs()
       .filter((v: any) => v.name !== 'create_work')
       .map((v: any) => ({type: 'function', function: {name: v.name, description: v.description, parameters: v.inputSchema}}))
-      .concat(projectTools.map(tool => ({type: 'function', function: tool})));
+      .concat([...projectTools, APP_LAYOUT_TOOL].map(tool => ({type: 'function', function: tool})));
 
     while (calls < AGENT_LIMITS.max_calls && tools < AGENT_LIMITS.max_tools) {
       live();
@@ -242,6 +261,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
         requirements: canonical.requirements, originalRequest: task.original_request,
         hints: {...hints, reference_template: calls ? undefined : hints.reference_template},
+        layoutSpec: task.layout_spec,
+        generationStage: !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files
+          ? 'Submit layout_spec before writing this starter app.' : undefined,
         plan: task.plan, services: serviceIds, budget, tools: toolPayload, restart});
       if (restart) {
         task.started_from_project_checkpoint = true;
@@ -406,7 +428,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           task.reply = cleanReply || fallbackReply;
           task.check = checked;
           task.usage_unknown = unknownUsage;
+          if (changedNow && checked?.ok === true) agentState.follow_up = newFollowUp(latest);
           checkpoint('completed');
+          if (agentState.follow_up) s.queueAlarm();
           return;
         } catch (e: any) {
           if (e?.pauseInsteadOfFail || e?.message === 'CANCELLED') throw e;
@@ -437,6 +461,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const readSignature = repeatedRead ? JSON.stringify([work.rev, msg.tool_calls.map(call => call.function)]) : '';
       noProgressCount = readSignature && readSignature === lastNoProgress ? noProgressCount + 1 : 1;
       lastNoProgress = readSignature;
+      const layoutBeforeBatch = task.layout_spec;
       let inReply = 0;
       try {
         for (const call of msg.tool_calls) {
@@ -452,7 +477,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             if (args.service_id && !serviceIds.includes(args.service_id)) {
               throw Error('To create a new service OMIT service_id and base_rev; the server generates the ID. Updates require a returned service_id.');
             }
-            if (projectTools.some(tool => tool.name === call.function.name)) {
+            if (call.function.name === APP_LAYOUT_TOOL.name) {
+              task.layout_spec = validateAppLayout(args);
+              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write the ES5 app against the accepted layout; then verify on_start and changed states with check_work. Repair concrete gate errors and recheck before reporting completion.'};
+            } else if (projectTools.some(tool => tool.name === call.function.name)) {
               if (initial.spec.kind !== 'js') throw Error('Project tools require a JS work');
               if (call.function.name === 'apply_changeset' || call.function.name === 'rollback_changeset') {
                 const current = s.work(auth.id, task.work_id, auth.works);
@@ -524,6 +552,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 result = {ok: true, plan, last_green_rev: task.last_green_rev};
               }
             } else {
+              if ((!layoutBeforeBatch || layoutBeforeBatch !== task.layout_spec) &&
+                  writesNewJs(call.function.name, args, s.work(auth.id, task.work_id, auth.works))) {
+                throw Error('Submit a valid layout_spec before writing a new JS app. Wait for the accepted spec, then resend this edit.');
+              }
               result = await s.callTool(call.function.name, args, {...auth, task_work_id: task.work_id, origin: task.origin}, control.signal);
               if (call.function.name === 'run_playtest' && args.work_id === task.work_id && result.ok && result.einkSummary) {
                 rememberBudget(result.revision, result.einkSummary);

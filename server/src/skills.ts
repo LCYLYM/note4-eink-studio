@@ -1,6 +1,7 @@
 /** Versioned task guidance consumed by the real model loop; kept 100% static per kind for KV prefix caching. */
 import {JS_DESIGN, JS_LAYOUT_RECIPES} from './js-templates';
 import sdk from '../../web/note4-sdk.json';
+import {PUBLIC_ADAPTERS} from '../../web/public-adapters.js';
 
 export const SKILLS = {
   common: {
@@ -13,12 +14,14 @@ export const SKILLS = {
       '长篇纯文本必须用 reader.text 保留完整正文，不改成 8 页摘要；答题必须用 quiz 而非静态卡片假冒记分。' +
       '\n【创作者的 UI 与交互要求】一整套UI和交互要你来设计好，就是包括符合人心智模型的交互。不是陈列功能，而是就是这个当时这个页面或这个页面所需要的功能。人一进到这个页面最需要点什么，就只给他呈现什么东西，而且不要弄那些很傻逼的描述性文字，能用图标和象形表示就这样表示，做好没有AI味的交互设计。\n' +
       '把这些当作界面设计要求，不要复述到页面或回复中。状态图标用图元画；图标含义不明显时保留短动词，不依赖 Emoji。制作 JS（包括从其他类型切换到 JS）可直接复制以下布局做法，按用途选，不要混用。\n' +
+      '新建 JS 分两轮：先只用 layout_spec 列出首屏和必要的其他页面，每屏只留一个主要任务、短操作和必要信息；通过后按回执中的坐标和字体预算写 ES5。沿用已验收的布局，按 check_work 的具体报错做局部修复并复验；通过后用一条简短回复交代结果，不重复汇报或顺手扩展需求。无效布局先按报错修 spec，不直接写代码。小改沿用现有页面。\n' +
       JS_LAYOUT_RECIPES + '\n' +
       '当前作品与版本已由平台提供，不要重复读取未变化数据。' +
       '对已有 JS 代码做增量修改时优先用 edit_source（精准查找替换，避免整文件重写丢功能、也更省额度）；新建或整体换模板时用 patch_fields；改完用 check_work 验证通过后简短结束，不要重复成功校验，也不要自行 build（用户网页按钮会构建）。' +
       '复杂应用或游戏先用 plan，再按 plan_step 的 start → verify 推进。用 patch_fields 建立 js.files（例如 project.md、state.js、logic.js、ui.js），现有虚拟文件先用 read_file 单独阅读，关联多文件修改用 apply_changeset 一次提交；不改生成的 js.source。计划确立和验证里程碑时更新 project.md：记录目标、不变量、跨文件契约、决定和待办，不超过 4 KiB。绿灯版本可用 next_suggestions 附上至多三条可执行短建议。' +
       '用 run_playtest 回放交互。步骤示例：{type:"key",key:"ok"}、{type:"touch",gesture:"tap",x:20,y:30}（drag 还需 end_x、end_y）、{type:"tick",ms:500}、{type:"net_mock",online:false}（在线用 responses:{请求键:{status:200,body:数据}}）。可用 expect:{changed:false,state:{score:1}} 验证静默操作或状态；on_playtest_state() 仅返回 JSON.stringify 的状态摘要，不修改应用。将关键用例保存到 tests/playtest.json 的 {cases:[{id,regression:true,steps}]}；绿灯后这些用例不能删改，后续门禁自动重跑。' +
       '修复错误时根据具体字段与版本修改；同类失败不盲目重复。完整保留用户未要求改变的内容和输入。' +
+      '交付后，平台只对已完成的目标版本做只读复核；不要重复发送同一答复、进度或阻塞原因。若复核后需要扩大范围、修改项目、发布、联网或改变外部状态，只提出建议，等用户明确授权再执行。' +
       '后台服务创建用 draft_service，省略 service_id 和 base_rev，平台自动生成并绑定当前作品；更新用 update_service 与已返回 ID，随后 check_service。后台 JS 用标准 await，无轮询、常驻连接、Agent 循环；提供独立 expected 样例。权限发布和设备推送由网页按钮触发。',
   },
   runner: {
@@ -41,7 +44,7 @@ export const SKILLS = {
 
 const JS_SKILL = {
   text:
-    `${sdk.template} ABI${sdk.abi}：设备上的单页应用，源码放在 js.source，最大 64KB，语法是严格 ${sdk.language}（不能用 let、const、箭头函数、class、模板字符串、解构；标识符与未加引号的对象属性名只能用 ASCII 英文数字如 {topic:x}，中文键名必须加单引号如 {'主题':x}）。` +
+    `${sdk.template} ABI${sdk.abi}：新应用声明 js.sdk_abi=${sdk.abi}，源码放在 js.source，最大 64KB，语法是严格 ${sdk.language}（不能用 let、const、箭头函数、class、模板字符串、解构；标识符与未加引号的对象属性名只能用 ASCII 英文数字如 {topic:x}，中文键名必须加单引号如 {'主题':x}）。` +
     `入口：function on_start() 画首屏；function on_key(k) 收到 ${sdk.keys.slice(0, 3).join('、')}。js.wave=true 时还会收到 ${sdk.keys[3]}，挥手只能作快捷操作，每个功能必须能用三键完成。` +
     `绘制：屏幕 ${sdk.screen.width}×${sdk.screen.height}，灰度 0 黑到 ${sdk.screen.grays - 1} 白。检查发现越界会判失败。` +
     `设备 API：${sdk.apis.flatMap(({namespace, signatures}) => signatures.map(signature => namespace + '.' + signature)).join('；')}。` +
@@ -58,7 +61,7 @@ const JS_SKILL = {
     '存储：store.get(key) 返回字符串或 null，store.set(key,string)，key 为 1 到 16 位小写字母数字下划线，单值 4KB，总量 256KB，复杂数据用 JSON.stringify。' +
     '限制：单次处理必须在 1 秒内结束（on_net 3 秒），内存 512KB；没有 setTimeout、没有 DOM。' +
     '联网与连接模式（js.conn_mode）：local 为纯本地应用；public 为直连免密钥公开接口；relay 为本站数据推送通道（当用户想从电脑、脚本、手机或机器人传数据到墨水屏，或把按键动作回传电脑时，设 js.conn_mode=\'relay\'，并在 js.source 第一行写 // RELAY_JSON: {...} 标明读取的 JSON 字段示例；代码里读全局 RELAY 变量：GET RELAY 返回 {ok:true,state:{...},messages:[{id,from,who,text}]}，回传按键动作时 POST RELAY+\'/outbox\' 并设 keep:true 发 JSON 如 {action:\'ack\',text:\'已收到\'}；首次打开必须先展示好看的示例数据，不能空白）；apikey 为第三方平台密钥（设 js.conn_mode=\'apikey\' 与清晰的 js.secret_label，读全局 KEY）；url 为订阅链接或同局域网地址（设 js.conn_mode=\'url\' 与 js.secret_label，读全局 KEY）。' +
-    '内置免密钥公开 API 技能库（渐进式披露）：当用户需要天气、空气质量、日出日落、A股/黄金/汇率/加密货币/油价、热搜新闻、GitHub、HN、诗词一言、法定节假日倒计时、词典、维基、空间站或地震等实时联网数据时，先调用 lookup_public_api(query) 获取已实测可用的免密钥免费接口与城市坐标，自动把用户提到的城市/标的/仓库填入 URL，设 js.conn_mode=\'public\'，保留首屏示例兜底并用返回的 mock_net_sample 传给 check_work 核验，切勿编造或硬猜失效接口。' +
+    `生成应用的第三方 HTTP 仅限注册接口（${PUBLIC_ADAPTERS.map(a => a.id).join('、')}）。先调用 lookup_public_api(query) 获取 URL、认证、限速与响应形状，再设 js.conn_mode='public'；没有匹配接口时保留离线体验，不编造接口，不用其它模式绕过注册表。保留首屏示例兜底，用 mock_net_sample 调 check_work 核验。` +
     'net.request({key,url,method,headers,body,keep}) 结果进 function on_net(key,status,body)，status 为 0 表示离线。长按下键是系统退出。' +
     '端侧语音+Agent标准组件（固件 2.1+ 原生内置，支持一键集成到任何自定义应用，严禁手写底层录音/灯效/ASR/TTS/HTTP循环）：' +
     '当用户需要语音交互、语音增删改查，或要求接入「语音+Agent组件」时，遵循以下零冲突标准组件规范：' +

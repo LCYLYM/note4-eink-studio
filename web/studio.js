@@ -3,6 +3,7 @@ import {Note4Vm} from './vm.js?v=27';
 import {Note4USB} from './usb.js?v=23';
 import {showFlasher, flashApp, pickPort} from './flasher.js?v=23';
 import {CLIPBOARD_IMPORT, watchShareClipboard} from './share-reference.js';
+import {sdkPreamble} from './sdk-compat.js';
 import {createApiAdapter} from './api-adapter.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 
@@ -396,9 +397,11 @@ async function pump(q) {
     const index = line.indexOf(':');
     return [line.slice(0, index).trim(), line.slice(index + 1).trim()];
   }));
-  const {status: st, body, error} = await (previewRequest ??= createApiAdapter())({...q, headers});
+  const {status: st, body, error} = await (previewRequest ??= createApiAdapter())({...q, headers,
+    registered: S.view === 'app' && S.work?.spec.js?.conn_mode === 'public'});
   const note = ({'too-large': '响应超过 128KB 上限', 'timeout': '接口 15 秒内未响应',
-    'invalid-url': '接口地址无效', 'network': '浏览器跨域拦截或网络不通（真机联网不受跨域影响）'})[error] ?? '';
+    'invalid-url': '接口地址无效', 'unregistered-api': '未注册的公开接口', 'rate-limit': '接口调用过快',
+    'response-shape': '接口响应格式不符', 'network': '浏览器跨域拦截或网络不通（真机联网不受跨域影响）'})[error] ?? '';
   const ms = Math.round(performance.now() - started);
   if (S.view === 'app') {
     S.netLogs.unshift({at: Date.now(), key: q.key, method: q.method, url: q.url, status: st, bytes: bytes(body), ms, note});
@@ -467,9 +470,9 @@ async function run(keepStore, recording) {
   await attachFrames(j);
   if (S.work !== work || (recording && (!recording.active || currentRecording() !== recording))) return;
   vm.setClock(recording ? Date.UTC(2026, 0, 1) : undefined);
-  vm.onNet = recording ? null : q => pump(q);
+  vm.onNet = recording || j.conn_mode === 'local' ? null : q => pump(q);
   const preamble = buildPreamble(recording ? {...j, secret: undefined, relay_url: undefined} : j);
-  const code = vm.start(preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
+  const code = vm.start((j.sdk_abi == null ? '' : sdkPreamble(j.sdk_abi)) + preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
   if (!recording && S.recording?.stopping) S.recording.stopping = false;
   if (!recording) syncRecorderVoice();
   afterRun(code, '启动');
@@ -696,6 +699,7 @@ function follow(t) {
           const w = await api('/works/' + v.work_id);
           if (S.work?.id === w.id) {
             S.work = w;
+            renderAgentWorkspace();
             if (w.spec.js?.files) renderInspectorBody();
             await run(true);
           }
@@ -1409,7 +1413,7 @@ function agentPlanHtml(plan, expanded = false) {
   return `<details class="agent-plan"${expanded ? ' open' : ''}>
     <summary><span>计划 ${done}/${steps.length}${current ? ' · ' + esc(current.title) : ''}</span>
       <progress aria-label="计划进度" max="${steps.length}" value="${done}"></progress></summary>
-    <ol>${steps.map(step => `<li><b>${esc(step.title)}</b> · ${statuses[step.status]}<small>验证：${esc(step.verify_case)}</small></li>`).join('')}</ol>
+    <ol>${steps.map(step => `<li data-status="${step.status}"><b>${esc(step.title)}</b> · ${statuses[step.status]}<small>验证：${esc(step.acceptance || step.verify_case)}</small></li>`).join('')}</ol>
   </details>`;
 }
 
@@ -1431,9 +1435,40 @@ function currentAgentTask() {
   return S.task?.work_id === S.work?.id ? S.task : S.tasks.filter(t => t.work_id === S.work?.id).at(-1);
 }
 
+const RECOVERY_LABELS = {
+  context_compacted: '已压缩上下文', model_retry: '重试模型调用', tool_failed: '工具调用未完成',
+  changeset_rejected: '修改未通过核验', changeset_rolled_back: '修改已回退', interrupted: '任务已中断',
+  resumed: '已继续制作', stalled: '重复失败，已暂停',
+};
+const nonnegativeInt = value => Number.isSafeInteger(value) && value >= 0;
+
+function agentContextHtml(state, active) {
+  const c = state?.context;
+  if (!c || !nonnegativeInt(c.used_tokens) || !nonnegativeInt(c.budget_tokens) || c.budget_tokens === 0) return '';
+  const percent = Math.round(c.used_tokens / c.budget_tokens * 100);
+  return `<div class="agent-context">
+    <div><b>${active ? '本轮' : '上轮'}上下文</b><span class="num">${esc(tokFmt(c.used_tokens) || '0 tok')} / ${esc(tokFmt(c.budget_tokens))}<small>约 ${percent}%</small></span></div>
+    <progress aria-label="预估上下文用量" aria-valuetext="预估 ${c.used_tokens} / ${c.budget_tokens} tokens" value="${Math.min(c.used_tokens, c.budget_tokens)}" max="${c.budget_tokens}"></progress>
+    <div class="agent-facts"><span>${c.pinned === true ? '✓ Wiki 已固定至' : 'Wiki 未固定至'}${active ? '本轮' : '上轮'}</span>${nonnegativeInt(c.compactions) ? `<span>压缩 ${c.compactions} 次</span>` : ''}</div>
+  </div>`;
+}
+
+function agentChangesHtml(changeset) {
+  const labels = {checking: '核验中', applied: '已保存', rejected: '未应用', rolled_back: '已回退'};
+  if (!changeset || !Object.hasOwn(labels, changeset.status)) return '';
+  const actions = {add: '+', edit: '~', remove: '−'};
+  const files = Array.isArray(changeset.files) ? changeset.files.filter(f => typeof f?.path === 'string' && Object.hasOwn(actions, f.action)).slice(0, 12) : [];
+  return `<div class="agent-changes"><div class="agent-facts"><b>最近修改</b><span>${labels[changeset.status]}</span>${nonnegativeInt(changeset.base_rev) ? `<span>v${changeset.base_rev}${nonnegativeInt(changeset.revision) ? ' → v' + changeset.revision : ''}</span>` : ''}</div>
+    ${files.map(f => `<div class="agent-change"><span aria-label="${{add: '新增', edit: '修改', remove: '删除'}[f.action]}">${actions[f.action]}</span><code>${esc(f.path)}</code></div>`).join('')}
+  </div>`;
+}
+
 function agentWorkspaceHtml() {
   if (!S.work) return '';
   const t = currentAgentTask(), w = S.work;
+  const snapshot = t?.agent_state;
+  const wiki = w.project_wiki?.revision === w.rev ? w.project_wiki : snapshot?.project_wiki || w.project_wiki;
+  const plan = snapshot?.plan || t?.plan;
   const busy = !!S.pendingMsg || ACTIVE.includes(t?.state);
   const recoverable = !busy && ['failed', 'paused'].includes(t?.state);
   const green = w.last_green_rev === w.rev;
@@ -1441,23 +1476,34 @@ function agentWorkspaceHtml() {
   const tone = busy ? 'working' : recoverable ? 'attention' : green ? 'verified' : 'draft';
   const files = w.spec.js.files;
   const paths = files ? Object.keys(files).sort() : [];
-  const tabs = [['plan', '计划'], ['project', '工程'], ['recovery', '恢复']];
+  const tabs = [['plan', '计划'], ['project', '工程'], ['wiki', 'Wiki'], ['recovery', '恢复']];
   let body = '';
   if (S.agentTab === 'project') {
     body = `<div class="agent-facts"><span>v${w.rev}</span><span>${paths.length ? paths.length + ' 个文件' : '单文件应用'}</span><span>${kb(bytes(w.spec.js.source))} KB</span></div>
-      <div class="agent-files">${(paths.length ? paths : ['应用源码']).map(path => `<button type="button" class="agent-file" data-act="agentFile" data-path="${esc(paths.length ? path : '')}">${studioIcon('file')}<span>${esc(path)}</span><small class="num">${kb(bytes(paths.length ? files[path] : w.spec.js.source))} KB</small>${studioIcon('chevron')}</button>`).join('')}</div>`;
+      <div class="agent-files">${(paths.length ? paths : ['应用源码']).map(path => {
+        const meta = wiki?.revision === w.rev && Array.isArray(wiki.files) ? wiki.files.find(f => f.path === path) : null;
+        const roles = {code: '代码', source: '代码', script: '代码', notes: '笔记', wiki: 'Wiki', document: '文档', data: '数据', tests: '测试', playtest: '剧本'};
+        return `<button type="button" class="agent-file" data-act="agentFile" data-path="${esc(paths.length ? path : '')}">${studioIcon('file')}<span>${esc(path)}${meta ? `<small>${esc(roles[meta.role] || meta.role)}${nonnegativeInt(meta.last_changed_round) ? ' · 第 ' + meta.last_changed_round + ' 轮修改' : ''}</small>` : ''}</span><small class="num">${kb(bytes(paths.length ? files[path] : w.spec.js.source))} KB</small>${studioIcon('chevron')}</button>`;
+      }).join('')}</div>${agentChangesHtml(snapshot?.changeset)}`;
+  } else if (S.agentTab === 'wiki') {
+    const docs = Array.isArray(wiki?.documents) ? wiki.documents.filter(d => typeof d?.path === 'string').slice(0, 12) : [];
+    body = `${wiki ? `<div class="agent-wiki-head">${studioIcon('wiki')}<div><b>${esc(wiki.purpose || w.spec.title)}</b><small>Wiki · v${esc(wiki.revision)}${wiki.revision !== w.rev ? ' · 历史快照' : ''}</small></div></div>
+      ${docs.length ? `<div class="agent-documents">${docs.map(d => `<button type="button" class="agent-file" data-act="agentFile" data-path="${esc(d.path)}"${!Object.hasOwn(files || {}, d.path) ? ' disabled' : ''}>${studioIcon('file')}<span>${esc(d.path)}</span>${studioIcon('chevron')}</button>`).join('')}</div>` : '<p class="small agent-note">暂无项目笔记</p>'}` : `<div class="agent-empty">${studioIcon('wiki')}<span>尚无 Wiki 快照</span></div>`}
+      ${agentContextHtml(snapshot, busy)}`;
   } else if (S.agentTab === 'recovery') {
     body = `<div class="agent-checkpoint">${studioIcon('recovery')}<div><b>${w.last_green_rev ? '已验证版本 v' + w.last_green_rev : '还没有已验证版本'}</b><small>${green ? '当前版本已通过核验' : w.last_green_rev ? '当前草稿 v' + w.rev : '完成制作后保留恢复点'}</small></div></div>
       ${recoverable ? `<p class="agent-error">${esc(friendlyTaskError(t.error))}</p><button type="button" class="btn sm solid" data-act="resumeTask" data-id="${esc(t.id)}">继续修复</button>` : ''}
-      <div class="agent-actions">${greenRestoreHtml()}${greenDiffButtonHtml()}</div>`;
+      <div class="agent-actions">${greenRestoreHtml()}${greenDiffButtonHtml()}</div>
+      ${nonnegativeInt(snapshot?.checkpoint?.revision) ? `<div class="agent-note small">已保存 v${snapshot.checkpoint.revision}</div>` : ''}
+      <ol class="agent-events">${(Array.isArray(snapshot?.recovery) ? snapshot.recovery.filter(e => e && Object.hasOwn(RECOVERY_LABELS, e.kind)).slice(-12).reverse() : []).map(e => `<li>${studioIcon(e.kind === 'resumed' ? 'check' : 'recovery')}<span>${RECOVERY_LABELS[e.kind]}</span>${nonnegativeInt(e.round) ? `<small class="num">第 ${e.round} 轮</small>` : ''}</li>`).join('') || '<li class="small">暂无恢复记录</li>'}</ol>`;
   } else {
-    body = agentPlanHtml(t?.plan, true) || `<div class="agent-empty">${studioIcon('plan')}<span>${busy ? '正在整理计划' : '还没有制作计划'}</span></div>`;
+    body = agentPlanHtml(plan, true) || `<div class="agent-empty">${studioIcon('plan')}<span>${busy ? '正在整理计划' : '还没有制作计划'}</span></div>`;
   }
-  const steps = Array.isArray(t?.plan) ? t.plan.filter(s => typeof s?.title === 'string' && typeof s.verify_case === 'string' && ['pending', 'doing', 'done'].includes(s.status)).slice(0, 6) : [];
+  const steps = Array.isArray(plan) ? plan.filter(s => typeof s?.title === 'string' && typeof s.verify_case === 'string' && ['pending', 'doing', 'done'].includes(s.status)).slice(0, 6) : [];
   const count = steps.length ? steps.filter(s => s.status === 'done').length + '/' + steps.length : '';
   return `<section class="agent-workspace" aria-label="Agent 制作记录">
     <button type="button" class="agent-toggle" data-act="toggleAgent" aria-expanded="${S.agentOpen}" aria-controls="agentWorkspaceBody">
-      ${studioIcon('project')}<b>制作记录</b><span class="agent-state ${tone}"><i aria-hidden="true"></i>${state}</span><span class="agent-summary num">${count ? '计划 ' + count : 'v' + w.rev}</span>${studioIcon('chevron')}
+      ${studioIcon('project')}<b>制作记录</b><span class="agent-state ${tone}"><i aria-hidden="true"></i>${state}</span><span class="agent-summary num">${nonnegativeInt(snapshot?.round) ? '第 ' + snapshot.round + ' 轮 · ' : ''}${count ? '计划 ' + count : 'v' + w.rev}</span>${studioIcon('chevron')}
     </button>
     <div id="agentWorkspaceBody"${S.agentOpen ? '' : ' hidden'}>
       <div class="agent-tabs" role="tablist" aria-label="制作记录">${tabs.map(([key, label]) => `<button type="button" id="agentTab-${key}" role="tab" data-act="agentTab" data-tab="${key}" aria-controls="agentPanel" aria-selected="${S.agentTab === key}" tabindex="${S.agentTab === key ? 0 : -1}">${studioIcon(key)}${label}</button>`).join('')}</div>
@@ -1536,7 +1582,7 @@ function renderStream() {
   const list = parseSteps(t), active = ACTIVE.includes(t.state), done = t.state === 'completed';
   if (!active && done && S.tasks.some(x => x.id === t.id)) { el.innerHTML = ''; return; }
   const planOpen = el.querySelector('.agent-plan')?.open;
-  const plan = agentPlanHtml(t.plan);
+  const plan = S.agentOpen ? '' : agentPlanHtml(t.agent_state?.plan || t.plan);
 
   const isCodeWork = list.length > 0 || !!t.live_tool;
   const liveToolPhase = t.live_tool ? (STEPS[t.live_tool]?.[0] ?? '编写代码') : null;
@@ -1686,16 +1732,33 @@ async function exportProjectBundle() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function importProjectBundle(file) {
-  if (!file) return;
-  if (file.size > 1024 * 1024) throw Error('工程文件过大（上限 1 MB）');
+async function importProjectBundle(input) {
+  if (!input) return;
   const view = S.view, workId = S.work?.id;
-  let raw, bundle;
-  try { raw = await file.text(); }
-  catch { throw Error('无法读取工程文件'); }
-  try { bundle = JSON.parse(raw); }
-  catch { throw Error('工程文件不是有效的 JSON'); }
-  const work = await api('/project-bundles', 'POST', {bundle});
+  let payload;
+  if (typeof input === 'string') payload = {source: input};
+  else {
+    const {name = '', size} = input;
+    if (size > 1024 * 1024) throw Error('工程文件过大（上限 1 MB）');
+    const title = name.replace(/\.(nd4a|js)$/i, '');
+    if (/\.nd4a$/i.test(name)) {
+      if (size > 73740) throw Error('ND4A 文件过大或包含资源');
+      const bytes = new Uint8Array(await input.arrayBuffer());
+      let raw = '';
+      for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      payload = {nd4a: btoa(raw), title};
+    } else {
+      let raw;
+      try { raw = await input.text(); }
+      catch { throw Error('无法读取工程文件'); }
+      if (/\.js$/i.test(name)) payload = {source: raw, title};
+      else {
+        try { payload = {bundle: JSON.parse(raw)}; }
+        catch { throw Error('工程文件不是有效的 JSON'); }
+      }
+    }
+  }
+  const work = await api('/project-bundles', 'POST', payload);
   if (S.view === view && S.work?.id === workId &&
       (!sourceDirty() || window.confirm('源码框中有未保存的修改，确定放弃修改切换作品吗？'))) {
     await openWork(work.id, work);
@@ -2135,9 +2198,9 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
-  toggleAgent: () => { S.agentOpen = !S.agentOpen; renderAgentWorkspace(); },
+  toggleAgent: () => { S.agentOpen = !S.agentOpen; renderStream(); },
   agentTab: b => {
-    if (!['plan', 'project', 'recovery'].includes(b.dataset.tab)) return;
+    if (!['plan', 'project', 'wiki', 'recovery'].includes(b.dataset.tab)) return;
     S.agentTab = b.dataset.tab;
     renderAgentWorkspace();
     document.getElementById('agentTab-' + S.agentTab)?.focus({preventScroll: true});
@@ -2152,6 +2215,7 @@ const ACTS = {
     const details = $('#detCode');
     if (details) details.open = true;
     $$('#inspectorTabs .clip-tab').forEach(tab => tab.setAttribute('aria-selected', String(tab.dataset.tab === 'code')));
+    syncClipPills($('#inspectorTabs')?.parentElement || document);
     renderInspectorBody();
     $('#source')?.focus({preventScroll: true});
     details?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
@@ -2756,6 +2820,24 @@ document.addEventListener('change', e => {
   }
   if (e.target.id !== 'title' || !e.target.value.trim()) return;
   guard(() => save(s => { s.title = e.target.value.trim(); }));
+});
+
+const importFile = file => /\.(?:nd4a|js|note4proj\.json)$/i.test(file?.name ?? '');
+const importSource = data => {
+  const text = data?.getData('text/plain');
+  return /\bfunction\s+on_start\s*\(/.test(text ?? '') ? text : '';
+};
+document.addEventListener('dragover', e => {
+  if (e.dataTransfer?.types.some(type => type === 'Files' || type === 'text/plain')) e.preventDefault();
+});
+for (const event of ['drop', 'paste']) document.addEventListener(event, e => {
+  const data = e.dataTransfer ?? e.clipboardData;
+  const file = Array.from(data?.files ?? []).find(importFile);
+  if (!file && (e.target.isContentEditable || e.target.closest?.('input,textarea'))) return;
+  const input = file || importSource(data);
+  if (!input) return;
+  e.preventDefault();
+  act('nav', null, () => importProjectBundle(input));
 });
 
 let kbEnterDown = false;

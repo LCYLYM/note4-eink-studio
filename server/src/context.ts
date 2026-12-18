@@ -77,6 +77,7 @@ export function toolReceipt(value: any) {
       regression_cases: value.js.regression_cases,
       einkSummary: value.js.einkSummary,
       layout_errors: value.js.layout_errors?.slice(0, 4),
+      layout_hints: value.js.layout_hints?.slice(0, 3),
     };
   }
   if (Array.isArray(value.matches)) {
@@ -181,7 +182,8 @@ export function compactContext(
   serviceIds: string[],
   steps: any[],
   oldMessages: any[] = [],
-  plan?: unknown
+  plan?: unknown,
+  layoutSpec?: unknown
 ) {
   const recentReqs = (canonical?.requirements ?? []).slice(-12);
   const pinned = recentReqs.slice(0, -1).map((r: any) => String(r?.text ?? '').trim().replace(/\s+/g, ' ').slice(0, 320)).filter(Boolean);
@@ -199,6 +201,7 @@ export function compactContext(
         pinned_requirements: pinned,
         project,
         plan,
+        ...(layoutSpec ? {layout_spec: layoutSpec} : {}),
         recent_results: recent,
         ...(last ? {last_error_or_regression: last} : {}),
       })},
@@ -234,6 +237,7 @@ export function compactContext(
         pinned_requirements: request ? [...pinned, request] : pinned,
         recent_dialogue: recentTurns.slice(-3),
         current_work: modelWork(work),
+        ...(layoutSpec ? {layout_spec: layoutSpec} : {}),
         service_ids: serviceIds,
         recent_checks: steps.slice(-6).map(s => ({tool: s.tool, result: toolReceipt(s.result)})),
       }),

@@ -1,3 +1,5 @@
+import {adapterResponseMatches, publicAdapter} from './public-adapters.js';
+
 const RETRYABLE = new Set([502, 503, 504]);
 const MAX_BYTES = 131072;
 
@@ -21,7 +23,8 @@ async function readText(response, limit) {
 }
 
 export function createApiAdapter({fetcher = fetch, timeoutMs = 15000, maxBytes = MAX_BYTES} = {}) {
-  return async ({url, method, headers, body}) => {
+  const lastRequest = new Map();
+  return async ({url, method, headers, body, registered = false}) => {
     const signal = AbortSignal.timeout(timeoutMs);
     try {
       const parsed = new URL(url);
@@ -29,15 +32,28 @@ export function createApiAdapter({fetcher = fetch, timeoutMs = 15000, maxBytes =
         return {status: 0, body: '', error: 'invalid-url'};
       }
       const anonymous = Object.keys(headers).every(name => /^(accept|content-type)$/i.test(name));
-      const init = {method, headers, body: body || undefined, signal, credentials: 'same-origin',
-        redirect: anonymous ? 'follow' : 'error', referrerPolicy: 'no-referrer'};
+      const adapter = registered ? publicAdapter({url, method, headers, body}) : undefined;
+      if (registered && !adapter) return {status: 0, body: '', error: 'unregistered-api'};
+      if (adapter) {
+        const now = Date.now();
+        let window = lastRequest.get(adapter.id);
+        if (!window || now - window.at >= adapter.minIntervalMs) {
+          window = {at: now, urls: new Set()};
+          lastRequest.set(adapter.id, window);
+        }
+        if (window.urls.size >= (adapter.burst ?? 1) || window.urls.has(parsed.href)) return {status: 0, body: '', error: 'rate-limit'};
+        window.urls.add(parsed.href);
+      }
+      const init = {method, headers, body: body || undefined, signal, credentials: adapter ? 'omit' : 'same-origin',
+        redirect: anonymous && !adapter ? 'follow' : 'error', referrerPolicy: 'no-referrer'};
       let response = await fetcher(parsed.href, init);
-      if (method === 'GET' && anonymous && RETRYABLE.has(response.status) && !signal.aborted) {
+      if (!adapter && method === 'GET' && anonymous && RETRYABLE.has(response.status) && !signal.aborted) {
         void response.body?.cancel().catch(() => {});
         response = await fetcher(parsed.href, init);
       }
-      const text = await readText(response, maxBytes);
+      const text = await readText(response, adapter ? Math.min(adapter.maxBytes, maxBytes) : maxBytes);
       if (text === null) return {status: -1, body: '', error: 'too-large'};
+      if (adapter && response.ok && !adapterResponseMatches(adapter, text)) return {status: 0, body: '', error: 'response-shape'};
       return {status: response.status, body: text, error: response.ok ? null : 'http'};
     } catch {
       return {status: 0, body: '', error: signal.aborted ? 'timeout' : 'network'};

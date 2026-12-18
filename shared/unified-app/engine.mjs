@@ -5,7 +5,7 @@ export function createDailyCounter(app, host) {
   var rollover;
   var list;
   var data;
-  var focus = 0;
+  var focusIndex = 0;
   var i;
   var actionNames = Object.keys(app.actions);
   for (i = 0; i < actionNames.length; i++) {
@@ -30,10 +30,10 @@ export function createDailyCounter(app, host) {
   }
 
   function fresh() {
-    var params = {};
-    for (var n = 0; n < definitions.length; n++) params[definitions[n]] = app.params[definitions[n]].default;
+    var initialParams = {};
+    for (var n = 0; n < definitions.length; n++) initialParams[definitions[n]] = app.params[definitions[n]].default;
     return { version: schema.version, appId: app.id, utcOffsetMinutes: schema.utcOffsetMinutes,
-      count: 0, history: [], lastDate: null, undoStack: [], params: params };
+      count: 0, history: [], lastDate: null, undoStack: [], params: initialParams };
   }
 
   function decode(raw) {
@@ -102,12 +102,12 @@ export function createDailyCounter(app, host) {
     data = next;
   }
 
-  function start() {
+  function startCounter() {
     var raw = host.load();
     var next = raw === null ? fresh() : decode(raw);
     if (apply(next, rollover) || raw === null) commit(next);
     else data = next;
-    focus = 0;
+    focusIndex = 0;
   }
 
   function advance(action) {
@@ -118,16 +118,16 @@ export function createDailyCounter(app, host) {
     return changed;
   }
 
-  function key(input) {
-    if (input === 'ok') return advance(app.actions[list[focus].action]);
+  function handleKey(input) {
+    if (input === 'ok') return advance(app.actions[list[focusIndex].action]);
     if (input !== 'up' && input !== 'down') return false;
     advance();
-    focus = (focus + list.length + (input === 'down' ? 1 : -1)) % list.length;
+    focusIndex = (focusIndex + list.length + (input === 'down' ? 1 : -1)) % list.length;
     return true;
   }
 
-  function screen() {
-    var result = { focus: focus, count: data.count, target: data.params[schema.targetParam], blocks: [] };
+  function buildScreen() {
+    var result = { focus: focusIndex, count: data.count, target: data.params[schema.targetParam], blocks: [] };
     for (var n = 0; n < app.components.length; n++) {
       var component = app.components[n];
       result.blocks.push({
@@ -139,5 +139,5 @@ export function createDailyCounter(app, host) {
     return result;
   }
 
-  return { start: start, key: key, tick: function () { return advance(); }, screen: screen };
+  return { start: startCounter, key: handleKey, tick: function () { return advance(); }, screen: buildScreen };
 }
