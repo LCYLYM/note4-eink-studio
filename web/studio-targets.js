@@ -285,7 +285,7 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
       html += action('refresh', '重新读取状态', state.loading || state.busy);
     } else {
       html += `<p class="small">${proof ? proof.label : '暂无目标验证'}${proof?.level !== 'native_device' ? ' · 不代表真机通过' : ''}</p>`;
-      if (data?.build) html += `<details><summary>构建标识与工具链</summary><dl><dt>SDK</dt><dd>${esc(data.build.sdk_version)}</dd>${Object.entries(data.build.toolchain || {}).map(([key, value]) => `<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join('')}<dt>安装包摘要</dt><dd><code>${esc(data.build.artifact?.digest)}</code></dd></dl></details>`;
+      if (data?.build) html += `<details id="targetToolchain-${target}"><summary id="targetToolchainToggle-${target}">构建标识与工具链</summary><dl><dt>SDK</dt><dd>${esc(data.build.sdk_version)}</dd>${Object.entries(data.build.toolchain || {}).map(([key, value]) => `<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join('')}<dt>安装包摘要</dt><dd><code>${esc(data.build.artifact?.digest)}</code></dd></dl></details>`;
       html += targetAgentHtml(context, target);
       if (hasBuild(target)) {
         html += `<div class="target-actions">${action('download', '下载安装包', state.busy)}${action('preview', '重新回放', !eligible)}${action('build', '重新检查构建', !eligible)}`;

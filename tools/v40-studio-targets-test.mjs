@@ -190,6 +190,12 @@ for (const change of [h => h.dialog.close(), h => h.controller.select('note4-nd4
   const h = harness(); h.controller.sync(); await flush(); h.controller.select('next-zxa'); await h.controller.act('evidence');
   assert.equal(h.controller.state.error, '', 'evidence inspection works without Agent target state');
   assert.match(h.doc.getElementById('targetDialogMount').innerHTML, /尚无此目标的制作记录/);
+  const details = h.doc.getElementById('targetToolchain-next-zxa'), summary = h.doc.getElementById('targetToolchainToggle-next-zxa');
+  details.open = true; summary.focus(); h.dialog.scrollTop = 100;
+  h.context.dirty = true; h.controller.paint();
+  assert.equal(h.doc.getElementById('targetToolchain-next-zxa').open, true, 'expanded target build details survive a modal status update');
+  assert.equal(h.doc.activeElement.id, summary.id, 'modal details retain keyboard focus'); assert.equal(h.dialog.scrollTop, 100);
+  h.context.dirty = false;
   assert.doesNotMatch(h.doc.getElementById('targetDialogMount').innerHTML, /确认发布到此设备/);
   await h.controller.act('confirmPublish'); assert.equal(h.calls.filter(c => c[0].endsWith('/target-publish')).length, 0, 'browser proof cannot publish');
 }
