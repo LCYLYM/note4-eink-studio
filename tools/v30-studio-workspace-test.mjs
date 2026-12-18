@@ -12,10 +12,10 @@ const document = {
   getElementById: id => elements.get('#' + id),
   addEventListener: (type, fn) => handlers.set(type, fn),
 };
-const {S, ACTS, agentWorkspaceHtml, renderAgentWorkspace} = runInNewContext(
+const {S, ACTS, agentWorkspaceHtml, renderAgentWorkspace, appHtml} = runInNewContext(
   source.slice(0, source.indexOf('\nboot().catch(')).replace(/^import .*;$/gm, '') + `
   tell = text => messages.push(text);
-  ({S, ACTS, agentWorkspaceHtml, renderAgentWorkspace});`,
+  ({S, ACTS, agentWorkspaceHtml, renderAgentWorkspace, appHtml});`,
   {TextEncoder, document, window: {addEventListener() {}}, Note4USB: EventTarget,
     createSimHardwareVoice: () => ({}), messages});
 S.work = {id: 'one', rev: 8, last_green_rev: 7, spec: {title: '测试', js: {
@@ -108,4 +108,32 @@ elements.set('#source', {value: 'unsaved edits', readOnly: false});
 await ACTS.agentFile({dataset: {path: 'main.js'}});
 assert.equal(S.inspectorFile, '');
 assert.match(messages.at(-1), /先保存/);
-console.log('V3.0 Studio PASS: task scope, plan/file escaping, recovery guards, live focus/scroll, and unsaved edits.');
+
+const workspace = {dataset: {mobilePane: 'create'}};
+elements.set('.workspace', workspace);
+const unsavedEditor = elements.get('#source');
+ACTS.workspacePane({dataset: {pane: 'preview'}});
+assert.equal(S.mobilePane, 'preview');
+assert.equal(workspace.dataset.mobilePane, 'preview');
+assert.equal(elements.get('#source'), unsavedEditor, 'pane changes do not remount the editor/VM');
+ACTS.workspacePane({dataset: {pane: '<bad>'}});
+assert.equal(S.mobilePane, 'preview');
+const tabs = ['plan', 'project', 'wiki', 'recovery'].map(tab => ({dataset: {tab}}));
+const target = {
+  ...tabs[0], getAttribute: () => 'tab', closest: () => true,
+  parentElement: {querySelectorAll: () => tabs},
+};
+tabs[0] = target;
+let prevented = 0;
+handlers.get('keydown')({target, key: 'End', preventDefault() { prevented++; }});
+assert.equal(prevented, 1);
+assert.equal(S.agentTab, 'recovery');
+handlers.get('keydown')({target, key: 'ArrowLeft', preventDefault() { prevented++; }});
+assert.equal(S.agentTab, 'recovery', 'left arrow wraps from first to final tab');
+S.tasks = [];
+S.task = null;
+S.work.last_green_rev = undefined;
+const page = appHtml();
+assert.match(page, /data-act="workspacePane"/);
+assert.doesNotMatch(page, /一键接入语音\+Agent组件|主内容字号放大一点|加一页历史统计/);
+console.log('V3 Studio PASS: legacy and live snapshots, XSS, stale Wiki, recovery, context budgets, mobile pane retention, keyboard tabs and unsaved edits.');

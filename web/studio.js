@@ -105,6 +105,7 @@ const S = {
   inspectorFile: '',
   agentOpen: false,
   agentTab: 'plan',
+  mobilePane: 'create',
   openDet: {settings: false, code: false},
   simTextOpen: false,
   netLogs: [],
@@ -575,6 +576,7 @@ async function openWork(id, known) {
   S.inspectorFile = '';
   S.agentOpen = false;
   S.agentTab = 'plan';
+  S.mobilePane = 'create';
   S.recording = null;
   S.relay = null;
   S.openDet = {settings: false, code: false};
@@ -814,6 +816,7 @@ async function ask(text, opts = {}) {
     return;
   }
   const voiceComp = !!(opts.voiceComp || S.wantVoiceComp);
+  setWorkspacePane('create');
   // Optimistic UI: show user's clean message & streaming indicator immediately
   S.pendingMsg = text;
   updateTimelineOnly();
@@ -1256,7 +1259,7 @@ function homeHtml() {
     <section class="hero">
       <div class="hero-copy">
         <h1>说一句话，给墨水屏做个小应用。</h1>
-        <p class="hero-sub">直接说出你的想法，或从下面挑一款模板改装。网页里先试玩，满意后发布到墨水屏；需要从自己电脑同步数据时，一键拿文档发给 AI 即可。</p>
+        <p class="hero-sub">先在网页试玩，满意再装到墨水屏。</p>
         <form data-form="new" class="composer">
           <textarea id="prompt" rows="2" aria-label="描述你想做的墨水屏应用" placeholder="例如：做一个桌面番茄钟、每日天气，或接收电脑推送状态的看板..."></textarea>
           <div class="composer-foot">
@@ -1381,22 +1384,6 @@ function renderDataBar() {
   if (el) el.innerHTML = dataBarHtml();
 }
 
-function smartFollowupChips() {
-  if (!S.work) return [];
-  const j = S.work.spec.js, tpl = templateMeta(j.gallery);
-  const mode = S.relay?.enabled ? 'relay' : resolveConnMode(j, tpl);
-  const hasVoice = !!(j.voice && j.voice.mode && j.voice.mode !== 'off');
-  const chips = [];
-  if (!hasVoice) chips.push({label: '一键接入语音+Agent组件', prompt: '帮我给当前应用接入语音和 Agent 助手，保持现有界面与按键挥手交互不变，支持按住确认键说话操控', voiceComp: true});
-  if (mode !== 'relay') chips.push({label: '改成支持电脑定时推送', prompt: '帮我把这个应用接入数据推送通道 RELAY，支持从电脑定时推送 JSON 数据更新画面，并在源码首行写明 RELAY_JSON 字段示例'});
-  if (!j.wave) chips.push({label: '加上隔空挥手操作', prompt: '开启隔空挥手支持，挥手时触发最常用的快捷动作，并在底部提示里写清楚'});
-  chips.push(
-    {label: '主内容字号放大一点', prompt: '把主焦点数字或核心文字放大一档并优化排版留白，确保不超出 400x300 边界'},
-    {label: '加一页历史统计', prompt: '增加一个可切换的历史统计视图，用简洁的黑白柱状条展示最近记录'},
-  );
-  return chips.slice(0, 3);
-}
-
 function nextSuggestions() {
   if (S.view !== 'app' || !S.work?.last_green_rev || S.pendingMsg || ACTIVE.includes(S.task?.state)) return [];
   if (S.work.last_green_rev !== S.work.rev) return [];
@@ -1430,6 +1417,7 @@ function studioIcon(name) {
     chevron: '<path d="m9 5 7 7-7 7"/>',
     file: '<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 13h8m-8 4h6"/>',
     wiki: '<path d="M12 5v16m0-16C9 3 5 3 2 4v15c4-1 7 0 10 2 3-2 6-3 10-2V4c-3-1-7-1-10 1z"/>',
+    screen: '<rect x="2" y="3" width="20" height="15" rx="2"/><path d="M8 22h8m-4-4v4"/>',
   };
   return `<svg class="studio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 }
@@ -1529,11 +1517,20 @@ function renderAgentWorkspace() {
   if (panel) panel.scrollTop = scroll;
 }
 
+// Switch only visibility: keep the VM, unsent prompt, editor and scroll positions alive.
+function setWorkspacePane(pane) {
+  if (!['create', 'preview'].includes(pane)) return;
+  S.mobilePane = pane;
+  const workspace = $('.workspace');
+  if (workspace) workspace.dataset.mobilePane = pane;
+  $$('[data-act="workspacePane"]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.pane === pane)));
+}
+
 function renderTimelineHtml() {
   const doneTasks = S.tasks.filter(t => t.id !== S.task?.id || !ACTIVE.includes(t.state));
   const busy = ACTIVE.includes(S.task?.state) || !!S.pendingMsg;
   if (!doneTasks.length && !S.pendingMsg) {
-    return `<p class="small">直接提问了解平台能力，或说出你想怎么改，AI 会在右侧预览屏实时呈现。</p>`;
+    return '';
   }
   const latestDone = doneTasks.at(-1);
   const items = doneTasks.slice(-12).map(t => {
@@ -1912,7 +1909,6 @@ function appHtml() {
   const w = S.work, j = w.spec.js, busy = ACTIVE.includes(S.task?.state);
   const tpl = templateMeta(j.gallery);
   const isRelay = S.relay?.enabled || resolveConnMode(j, tpl) === 'relay';
-  const chips = smartFollowupChips();
   const suggestions = nextSuggestions();
   const playtests = playtestCaseIds(w), replay = currentPlaytest();
   const recording = currentRecording();
@@ -1921,8 +1917,11 @@ function appHtml() {
 
   return `<main class="shell">
     ${topbarHtml()}
-    <div class="workspace">
-      <div class="ws-left">
+    <div class="workspace-switch" aria-label="工作区视图">
+      <div class="seg">${[['create', '制作', 'plan'], ['preview', '预览', 'screen']].map(([pane, label, icon]) => `<button type="button" data-act="workspacePane" data-pane="${pane}" aria-pressed="${S.mobilePane === pane}" aria-controls="${pane === 'create' ? 'creationPane' : 'previewPane'}">${studioIcon(icon)}${label}</button>`).join('')}</div><span class="small num">v${w.rev}</span>
+    </div>
+    <div class="workspace" data-mobile-pane="${S.mobilePane}">
+      <div class="ws-left" id="creationPane" role="region" aria-label="应用制作">
         <div class="app-head">
           <input class="title-input" id="title" aria-label="应用名称" value="${esc(w.spec.title)}" maxlength="100">
           <button type="button" class="btn solid" id="pushBtn" data-act="push">发布到设备</button>
@@ -1951,13 +1950,11 @@ function appHtml() {
                 : '<button class="btn sm solid">发送</button>'}
             </div>
           </form>
-          ${!busy ? `<div class="prompt-chips">${suggestions.length
-            ? suggestions.map(text => `<button type="button" class="chip" data-act="suggest" data-prompt="${esc(text)}">${esc(text)}</button>`).join('')
-            : chips.map(c => `<button type="button" class="chip" data-act="hint" data-prompt="${esc(c.prompt)}"${c.voiceComp ? ' data-voice-comp="1"' : ''}>${esc(c.label)}</button>`).join('')}</div>` : ''}
+          ${!busy && suggestions.length ? `<div class="prompt-chips">${suggestions.map(text => `<button type="button" class="chip" data-act="suggest" data-prompt="${esc(text)}">${esc(text)}</button>`).join('')}</div>` : ''}
         </section>
       </div>
 
-      <div class="ws-right">
+      <div class="ws-right" id="previewPane" role="region" aria-label="设备预览">
         <div class="bezel">
           <div class="screen-well">
             <div class="playtest-surface">
@@ -2184,6 +2181,7 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
+  workspacePane: b => setWorkspacePane(b.dataset.pane),
   toggleAgent: () => { S.agentOpen = !S.agentOpen; renderStream(); },
   agentTab: b => {
     if (!['plan', 'project', 'wiki', 'recovery'].includes(b.dataset.tab)) return;
@@ -2195,6 +2193,7 @@ const ACTS = {
     if (sourceDirty()) return tell('请先保存源码，再切换文件');
     const path = b.dataset.path;
     if (path && !Object.hasOwn(S.work?.spec.js.files || {}, path)) return;
+    setWorkspacePane('preview');
     S.inspectorFile = path;
     S.inspectorTab = 'code';
     S.openDet.code = true;
