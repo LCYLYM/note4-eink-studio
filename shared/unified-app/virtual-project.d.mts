@@ -1,4 +1,7 @@
 export type VirtualFiles = Record<string, string>;
+export function exportVirtualProjectBundle(files: VirtualFiles, meta?: {title?: string; exported_at?: string}): string;
+export function importVirtualProjectBundle(raw: unknown): {ok: true; title: string | undefined; files: VirtualFiles}
+  | {ok: false; error: string};
 export function diffVirtualProject(prevFiles: VirtualFiles, nextFiles: VirtualFiles): {
   changed: boolean;
   summary: {added: number; removed: number; modified: number; linesAdded: number; linesRemoved: number};

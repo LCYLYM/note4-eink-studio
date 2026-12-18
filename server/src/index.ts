@@ -21,7 +21,7 @@ import {readJSON} from './http';
 import protocol from '../../shared/protocol.json';
 import {digest,inspectImage,newer} from './ota';
 import {NoteNext,type NoteNextEnv} from './note-next';
-import {diffVirtualProject,editProjectFile,readProjectFile} from '../../shared/unified-app/virtual-project.mjs';
+import {diffVirtualProject,editProjectFile,exportVirtualProjectBundle,importVirtualProjectBundle,readProjectFile} from '../../shared/unified-app/virtual-project.mjs';
 import {hashProjectFiles,validateSuggestions,type RevisionNode} from './project-agent';
 interface Env extends NoteNextEnv {PLATFORM:any;ASSETS:Fetcher;DEV_MODE?:string;API_TOKEN?:string;DEVICE_TOKENS?:string;MODEL_API_KEY?:string;MODEL_BASE_URL?:string;MODEL_NAME?:string;MODEL_THINKING?:string;MODEL_MAX_CONCURRENT?:string;MODEL_ROUTING?:string;MAX_ACCOUNTS?:string;MCP_GRANTS?:string;BOOTSTRAP_TOKEN?:string;APP_SEAL_KEY?:string;SSO_ISSUER?:string;SSO_CLIENT_ID?:string;SSO_KEY_ID?:string;SSO_REDIRECT_URI?:string;SSO_CLIENT_HMAC_SECRET?:string;safeFetch?:typeof fetch;modelFetch?:typeof fetch;hostMetrics?:()=>Promise<any>;modelProbe?:(model:string,transport:string)=>Promise<any>;MODEL_CANDIDATES?:string;MODEL_BACKENDS_JSON?:string}
 const enc=new TextEncoder();const id=(p:string)=>p+'_'+crypto.randomUUID();const now=()=>Date.now();const json=(v:any,status=200)=>Response.json(v,{status});const fail=(m:string,status=400):never=>{throw Object.assign(Error(m),{status});};
@@ -115,6 +115,16 @@ export class Platform {
   const benchmark=p.length===3?benchmarks.find(({id})=>id===p[2]):undefined;
   return benchmark?json(benchmark):fail('找不到基准项目',404);
  }
+ if(p.length===2&&p[1]==='project-bundles'&&method==='POST'){
+  const imported=importVirtualProjectBundle((await body())?.bundle);
+  if(!imported.ok)return fail(imported.error,400);
+  const spec=defaults('js');
+  let refresh=spec.js?.refresh;
+  try{const hint=JSON.parse(imported.files['manifest.json']??'{}')?.js?.refresh;if(['fast','gray','tuned','flash','clear'].includes(hint))refresh=hint;}catch{}
+  const parsed=Spec.safeParse({...spec,title:imported.title??'导入的工程',js:{...spec.js,refresh,files:imported.files}});
+  if(!parsed.success)return fail('工程无法导入：'+parsed.error.issues[0]?.message,400);
+  return json(this.save(uid,parsed.data,undefined,undefined,auth.works),201);
+ }
  if(!auth.works){const aiCredRes=await handleAiCredRoute(this,r,uid);if(aiCredRes)return aiCredRes;const relayOwner=await this.relay.ownerRoute(r,uid);if(relayOwner)return relayOwner;}
  if(p[1]==='works'){if(p.length===2){if(method==='GET')return json({works:this.owned('work',uid).filter(w=>(u.searchParams.get('archived')==='1'?w.archived:!w.archived)&&(!auth.works||auth.works.includes(w.id))).map(w=>w.spec?.js?{...w,has_secret:!!w.spec.js.secret,has_relay:!!w.spec.js.relay_url,spec:{...w.spec,js:{...w.spec.js,photos:undefined,secret:undefined,relay_url:undefined}}}:w)});if(method==='POST'){const b=await body();if(b===null||typeof b!=='object'||Array.isArray(b))fail('Work body must be an object',400);let created=this.save(uid,b.template?templateSpec(b.template,b.photos):b.spec??defaults(b.kind),undefined,undefined,auth.works);if(!auth.works&&created.spec?.js?.conn_mode==='relay'){await this.relay.ensure(uid,created.id,u.origin,false);created=this.work(uid,created.id);}return json(created,201);}}const w=this.work(uid,p[2],auth.works);if(p.length===3){if(method==='DELETE'){if(auth.works)fail('Owner action required',403);return json(archiveWork(this,uid,w.id));}if(method==='GET'){if(auth.works&&w.spec?.js){const c=structuredClone(w);delete c.spec.js.secret;delete c.spec.js.relay_url;return json(c);}return json(w);}if(method==='PATCH'){const b=await body();if(auth.works&&b.spec?.js){if(w.spec?.js?.secret)b.spec.js.secret=w.spec.js.secret;if(w.spec?.js?.relay_url)b.spec.js.relay_url=w.spec.js.relay_url;}return json(this.save(uid,b.spec,w.id,b.base_rev,auth.works));}}
  if(p[3]==='unarchive'&&method==='POST'){if(auth.works)fail('Owner action required',403);return json(archiveWork(this,uid,w.id,true));}
@@ -141,6 +151,10 @@ export class Platform {
   const test=suite.find(test=>test.id===b.case_id);
   if(!test)return fail('找不到回放用例',404);
   return json({...await runPlaytest(w.spec,test.steps),revision:w.rev,case_id:test.id});
+ }
+ if(p.length===4&&p[3]==='project-bundle'&&method==='GET'){
+  if(!w.spec.js?.files)return fail('只有虚拟工程可以导出',400);
+  return json({bundle:exportVirtualProjectBundle(w.spec.js.files,{title:w.spec.title}),revision:w.rev});
  }
  if(p.length===4&&p[3]==='green-diff'&&method==='GET'){
   const green=w.last_green_rev?this.get('revision',w.id+':'+w.last_green_rev):undefined;

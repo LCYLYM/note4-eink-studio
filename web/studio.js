@@ -1324,6 +1324,7 @@ function homeHtml() {
       </div>
       <div class="filter-row">
         <button type="button" class="btn sm" data-act="benchmarks">复杂应用示例</button>
+        <button type="button" class="btn sm" data-act="chooseProjectBundle">导入工程</button>
         <div class="clip-tabs" id="catTabs" role="tablist">
           ${cats.map(c => `<button type="button" class="clip-tab" role="tab" data-act="catFilter" data-cat="${esc(c)}" aria-selected="${S.catFilter === c}">${esc(c)}</button>`).join('')}
         </div>
@@ -1554,7 +1555,10 @@ function renderInspectorBody() {
       ${files ? '<span class="small">只读</span>' : '<button type="button" class="btn sm soft" data-act="saveSource">保存并运行</button>'}
     </div>
     ${filePicker}
-    ${greenDiffButtonHtml()}
+    <div class="project-bundle-actions">${greenDiffButtonHtml()}
+      ${files ? '<button type="button" class="btn sm soft" data-act="exportProjectBundle">导出工程</button>' : ''}
+      <button type="button" class="btn sm soft" data-act="chooseProjectBundle">导入工程</button>
+    </div>
     <textarea id="source" class="code-ed" spellcheck="false" aria-label="${files ? '源码预览' : '应用源码'}" ${files ? 'readonly' : ''}>\n${esc(path ? files[path] : j.source)}</textarea>`;
     return;
   }
@@ -1601,6 +1605,33 @@ function greenDiffHtml(diff) {
       <summary>${esc(file.path)} · ${statuses[file.status]} · +${file.linesAdded}/−${file.linesRemoved}</summary>
       <pre>${esc(file.previewLines.join('\n'))}</pre>
     </details>`).join('')}`;
+}
+
+async function exportProjectBundle() {
+  const work = S.work;
+  if (!work?.spec.js?.files) return;
+  const {bundle, revision} = await api('/works/' + encodeURIComponent(work.id) + '/project-bundle');
+  if (S.work?.id !== work.id || S.work.rev !== revision) throw Error('作品已更新，请重新导出');
+  const url = URL.createObjectURL(new Blob([bundle], {type: 'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = work.id + '.note4proj.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function importProjectBundle(file) {
+  if (!file) return;
+  if (file.size > 1024 * 1024) throw Error('工程文件过大（上限 1 MB）');
+  const view = S.view, workId = S.work?.id;
+  let raw, bundle;
+  try { raw = await file.text(); }
+  catch { throw Error('无法读取工程文件'); }
+  try { bundle = JSON.parse(raw); }
+  catch { throw Error('工程文件不是有效的 JSON'); }
+  const work = await api('/project-bundles', 'POST', {bundle});
+  if (S.view === view && S.work?.id === workId) await openWork(work.id, work);
+  tell('已导入为新作品');
 }
 
 function playtestCaseIds(work) {
@@ -2033,6 +2064,8 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
+  exportProjectBundle,
+  chooseProjectBundle: () => $('#projectBundleInput')?.click(),
   greenDiff: async () => {
     const work = S.work;
     if (!greenDiffButtonHtml()) return;
@@ -2615,6 +2648,12 @@ document.addEventListener('submit', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.id === 'projectBundleInput') {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) act('nav', null, () => importProjectBundle(file));
+    return;
+  }
   if (e.target.id === 'virtualFile') {
     const j = S.work?.spec.js, source = $('#source'), path = e.target.value;
     if (!j?.files || !source?.readOnly || (path !== '' && !Object.hasOwn(j.files, path))) return;

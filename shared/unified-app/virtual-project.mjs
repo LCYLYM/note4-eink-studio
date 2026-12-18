@@ -76,6 +76,47 @@ export function projectTree(files) {
   return {files: tree, total_bytes: total};
 }
 
+const projectBundleFormat = 'note4-virtual-project/v1';
+
+function bundleMetadata({title, exported_at}) {
+  if (title !== undefined && (typeof title !== 'string' || !title.length || title.length > 100)) {
+    throw new Error('工程标题须为 1–100 字符');
+  }
+  if (exported_at !== undefined && typeof exported_at !== 'string') {
+    throw new Error('无效的工程导出时间');
+  }
+  return {...(title === undefined ? {} : {title}), ...(exported_at === undefined ? {} : {exported_at})};
+}
+
+function portableFiles(files) {
+  try {
+    return Object.fromEntries(projectTree(files).files.map(({path}) => [path, files[path]]));
+  } catch (error) {
+    throw new Error('工程文件无效：需有 1–12 个安全相对路径的文本文件，总大小不超过 128 KB，project.md 不超过 4 KB。' + error.message);
+  }
+}
+
+export function exportVirtualProjectBundle(files, meta = {}) {
+  return JSON.stringify({format: projectBundleFormat, ...bundleMetadata(meta), files: portableFiles(files)}, null, 2) + '\n';
+}
+
+export function importVirtualProjectBundle(raw) {
+  let bundle;
+  try { bundle = typeof raw === 'string' ? JSON.parse(raw) : raw; }
+  catch { return {ok: false, error: '工程文件不是有效的 JSON'}; }
+  try {
+    if (!bundle || typeof bundle !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(bundle)) ||
+        !Object.hasOwn(bundle, 'format') || bundle.format !== projectBundleFormat || !Object.hasOwn(bundle, 'files') ||
+        Object.keys(bundle).some(key => !['format', 'title', 'exported_at', 'files'].includes(key))) {
+      throw new Error('不支持的工程文件格式');
+    }
+    const {title} = bundleMetadata(bundle);
+    return {ok: true, title, files: portableFiles(bundle.files)};
+  } catch (error) {
+    return {ok: false, error: error.message};
+  }
+}
+
 export function bundleProject(js) {
   if (js.files === undefined) {
     if (typeof js.source !== 'string' || !js.source.length) throw new Error('Expected legacy js.source or js.files');
