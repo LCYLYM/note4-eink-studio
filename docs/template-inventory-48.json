@@ -1,0 +1,5815 @@
+{
+  "summary": {
+    "total_raw_entries": 52,
+    "total_deduplicated_ids": 52,
+    "runtime_entries": 52,
+    "gallery_raw_entries": 48,
+    "gallery_deduplicated_ids": 48,
+    "expected_gallery_entries": 48,
+    "gallery_shortfall": 0,
+    "agent_helpers": [
+      "list",
+      "flashcards",
+      "grid",
+      "logger"
+    ],
+    "thumbnail_files": 48,
+    "missing": {
+      "gallery_entries_for_thumbnails": [],
+      "thumbnails_for_gallery_entries": [],
+      "runtime_entries": [],
+      "bundled_assets": []
+    },
+    "duplicates": {
+      "ids": [],
+      "gallery_source_bodies": []
+    },
+    "runtime_source_mismatches": [],
+    "unclassified_runtime_entries": [],
+    "frame_size_mismatches": [],
+    "readme_comparison": {
+      "path": "README.md",
+      "claims": [
+        {
+          "line": 8,
+          "count": 48
+        },
+        {
+          "line": 16,
+          "count": 48
+        },
+        {
+          "line": 75,
+          "count": 48
+        },
+        {
+          "line": 352,
+          "count": 48
+        }
+      ],
+      "matches": true
+    }
+  },
+  "scope": {
+    "gallery": "GET /api/templates → galleryIndex() → GALLERY；README 的 48 款指网站模板库。",
+    "agent_helpers": "JS_TEMPLATES 中单列的四个源码范例可按 ID 读取，不属于网站模板库。",
+    "excluded": "runner/cards/reader/quiz 是 ND4A 固定 ABI 类型，examples/ 是协议样例；托管服务模板不是设备作品。",
+    "dependency_method": "扫描模板体及引用到的 KIT 声明；静态分支可能不可达，未使用的 KIT 声明不算功能。联网能力按注册模式与 API 判定，语音模式依赖宿主联网与音频。",
+    "byte_scope": "实际注册的 UTF-8 源码，含 KIT 和适用的标题，不含编译期配置前导、帧或 ND4A 容器。",
+    "shared_fonts": [
+      "firmware/main/js_font16.bin",
+      "firmware/main/js_fonts_aa.bin"
+    ]
+  },
+  "templates": [
+    {
+      "id": "voice_board",
+      "name": "语音待办管家",
+      "category": "语音智能看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 699,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/voice-templates.ts",
+        "line": 3,
+        "symbol": "voice_board"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 10838,
+      "script_sha256": "ced0d9cf457942c811896a073b444441267a51afba50345175def46f1bb726a4",
+      "connection_mode": "local",
+      "refresh": "tuned",
+      "voice_mode": "both",
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/voice_board.png",
+          "bytes": 6530
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "agent.config",
+          "globalThis.on_tick",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rbox",
+          "ui.rect",
+          "ui.rrect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "agent",
+          "globalThis",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "Number",
+          "String",
+          "parseInt",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "clip",
+          "clock",
+          "hm",
+          "load",
+          "pad",
+          "right",
+          "save",
+          "tw",
+          "voice"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": true,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器",
+          "麦克风",
+          "扬声器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。",
+        "需验证音频捕获、语音工具回调及播报配置。"
+      ]
+    },
+    {
+      "id": "meeting_minuteman",
+      "name": "会议长录纪要台",
+      "category": "语音智能看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 700,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/voice-templates.ts",
+        "line": 105,
+        "symbol": "meeting_minuteman"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7193,
+      "script_sha256": "6d84502474add718c16c4b826a435343ce6c6737087637a5740eebce705466d8",
+      "connection_mode": "local",
+      "refresh": "tuned",
+      "voice_mode": "both",
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/meeting_minuteman.png",
+          "bytes": 7503
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "agent.config",
+          "globalThis.on_tick",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rbox",
+          "ui.rect",
+          "ui.rrect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "agent",
+          "globalThis",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "clip",
+          "load",
+          "right",
+          "save",
+          "tw",
+          "voice"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": true,
+        "network": true,
+        "voice": true,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器",
+          "麦克风",
+          "扬声器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。",
+        "需验证音频捕获、语音工具回调及播报配置。"
+      ]
+    },
+    {
+      "id": "voice_ledger",
+      "name": "动口语音记账",
+      "category": "语音智能看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 701,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/voice-templates.ts",
+        "line": 142,
+        "symbol": "voice_ledger"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7373,
+      "script_sha256": "935bc038ed0b80f2193f725ba1b461cf6903806dbcd074b14029685e2f1497fd",
+      "connection_mode": "local",
+      "refresh": "tuned",
+      "voice_mode": "both",
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/voice_ledger.png",
+          "bytes": 5608
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "agent.config",
+          "globalThis.on_tick",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rbox",
+          "ui.rect",
+          "ui.rrect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "agent",
+          "globalThis",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "Number",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "clip",
+          "load",
+          "right",
+          "save",
+          "tw",
+          "voice"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": true,
+        "network": true,
+        "voice": true,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器",
+          "麦克风",
+          "扬声器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。",
+        "需验证音频捕获、语音工具回调及播报配置。"
+      ]
+    },
+    {
+      "id": "desk_oracle",
+      "name": "桌面语音百科台",
+      "category": "语音智能看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 702,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/voice-templates.ts",
+        "line": 185,
+        "symbol": "desk_oracle"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6990,
+      "script_sha256": "807ef9a8e6a7e8030b2892a9ec3b349635ded98a599ce71370fb5e1e22fd45c6",
+      "connection_mode": "local",
+      "refresh": "clear",
+      "voice_mode": "both",
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/desk_oracle.png",
+          "bytes": 8042
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "agent.config",
+          "globalThis.on_tick",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.glass",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "agent",
+          "globalThis",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "clip",
+          "load",
+          "right",
+          "save",
+          "tw",
+          "voice"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": true,
+        "network": true,
+        "voice": true,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器",
+          "麦克风",
+          "扬声器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。",
+        "需验证音频捕获、语音工具回调及播报配置。"
+      ]
+    },
+    {
+      "id": "typo_gallery",
+      "name": "视觉与字体展厅",
+      "category": "生活日常",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 704,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 484,
+        "symbol": "typo_gallery"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 8284,
+      "script_sha256": "f2ce62f0302d0bb49dbdfccf9450ca2babe1b869702e38ac13cc9b2925f925a8",
+      "connection_mode": "local",
+      "refresh": "clear",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/typo_gallery.png",
+          "bytes": 13471
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.circle",
+          "ui.clear",
+          "ui.font",
+          "ui.glass",
+          "ui.grad",
+          "ui.line",
+          "ui.measure",
+          "ui.present",
+          "ui.rbox",
+          "ui.rrect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON"
+        ],
+        "kit_helpers": [
+          "load",
+          "save"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "glass_clock",
+      "name": "液态玻璃时钟",
+      "category": "生活日常",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 705,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 405,
+        "symbol": "glass_clock"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7602,
+      "script_sha256": "e6a5db5e181015fc53c3a4c7424309b5e13f59550085e5e6ad866d01d1fd2ac8",
+      "connection_mode": "local",
+      "refresh": "clear",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/glass_clock.png",
+          "bytes": 11448
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.circle",
+          "ui.clear",
+          "ui.font",
+          "ui.glass",
+          "ui.grad",
+          "ui.line",
+          "ui.measure",
+          "ui.present",
+          "ui.rbox",
+          "ui.rrect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math"
+        ],
+        "kit_helpers": [
+          "W",
+          "clock",
+          "load",
+          "pad",
+          "save"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "studio_weather",
+      "name": "液态玻璃天气画报",
+      "category": "信息看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 706,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 578,
+        "symbol": "studio_weather"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 8437,
+      "script_sha256": "0a68ada183e4b8df042a34c302196b30b6fd46165158e88cf5cf3028bf5199d8",
+      "connection_mode": "public",
+      "refresh": "clear",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/studio_weather.png",
+          "bytes": 11147
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.circle",
+          "ui.font",
+          "ui.glass",
+          "ui.grad",
+          "ui.line",
+          "ui.measure",
+          "ui.present",
+          "ui.rrect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math"
+        ],
+        "kit_helpers": [
+          "clock",
+          "load",
+          "parse",
+          "save"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "paper_quote",
+      "name": "纸墨每日一签",
+      "category": "生活日常",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 707,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 621,
+        "symbol": "paper_quote"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6979,
+      "script_sha256": "1521e265beb4e9be6f7ca5bc2427661fcfcc8091a189cea7b7eade7939c08b59",
+      "connection_mode": "local",
+      "refresh": "clear",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/paper_quote.png",
+          "bytes": 4011
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.line",
+          "ui.measure",
+          "ui.present",
+          "ui.rbox",
+          "ui.rrect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math"
+        ],
+        "kit_helpers": [
+          "W",
+          "clock",
+          "load",
+          "pad",
+          "save"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "zen_breath",
+      "name": "静心呼吸引导",
+      "category": "生活日常",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 708,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 545,
+        "symbol": "zen_breath"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6882,
+      "script_sha256": "8ec89b9c93df10e9674492895d34a71ed6dbda227c54ed2365ad20153b735cc1",
+      "connection_mode": "local",
+      "refresh": "clear",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/zen_breath.png",
+          "bytes": 7417
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.circle",
+          "ui.font",
+          "ui.glass",
+          "ui.grad",
+          "ui.present",
+          "ui.rrect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math"
+        ],
+        "kit_helpers": [
+          "load",
+          "pad",
+          "save"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": true,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "focus_deck",
+      "name": "4灰专注仪表台",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 709,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 656,
+        "symbol": "focus_deck"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6640,
+      "script_sha256": "75d581b3daacc7467a9a872c41b38c315d892a458006880143a1da85e7bdf155",
+      "connection_mode": "local",
+      "refresh": "tuned",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/focus_deck.png",
+          "bytes": 5015
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.glass",
+          "ui.measure",
+          "ui.present",
+          "ui.rrect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math"
+        ],
+        "kit_helpers": [
+          "load",
+          "pad",
+          "save"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": true,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "glass_hub",
+      "name": "4灰阶快刷仪表盘",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 710,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 457,
+        "symbol": "glass_hub"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6932,
+      "script_sha256": "6f626a5d3cc9c951178f181d682a454202fa3aaac2ec1e889db5ba656c4473bd",
+      "connection_mode": "local",
+      "refresh": "tuned",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/glass_hub.png",
+          "bytes": 5954
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.circle",
+          "ui.clear",
+          "ui.font",
+          "ui.glass",
+          "ui.measure",
+          "ui.present",
+          "ui.rbox",
+          "ui.rrect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math"
+        ],
+        "kit_helpers": [
+          "load",
+          "save"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "relay_board",
+      "name": "云端桌贴",
+      "category": "电脑同步",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 712,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 238,
+        "symbol": "relay_board"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7123,
+      "script_sha256": "546b63223ecc88b1d68a1c3fd690a1dde4d8c9c7e2c8aa1c224c68d13638b674",
+      "connection_mode": "relay",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/relay_board.png",
+          "bytes": 3241
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "N4_RELAY",
+          "SECRET",
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "KEY",
+          "M",
+          "OFF",
+          "RELAY",
+          "W",
+          "box",
+          "cached",
+          "center",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "claude_hud",
+      "name": "AI 任务盯盘",
+      "category": "电脑同步",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 713,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 256,
+        "symbol": "claude_hud"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6847,
+      "script_sha256": "b3a7c9e105d303c5e99ded273bf5c15f0bc637c9a685480c3205770cb52e4776",
+      "connection_mode": "relay",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/claude_hud.png",
+          "bytes": 3760
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "N4_RELAY",
+          "SECRET",
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "KEY",
+          "M",
+          "OFF",
+          "RELAY",
+          "W",
+          "bar",
+          "box",
+          "cached",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "row",
+          "stamp",
+          "tile",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "monitor",
+      "name": "电脑副屏",
+      "category": "电脑同步",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 714,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 117,
+        "symbol": "monitor"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6590,
+      "script_sha256": "cf247d53e81d7a388d214929fe2498d54e72b6441c83e521df14987781e5a9d9",
+      "connection_mode": "relay",
+      "refresh": "gray",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/monitor.png",
+          "bytes": 2159
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "N4_RELAY",
+          "SECRET",
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "isNaN",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "KEY",
+          "M",
+          "OFF",
+          "RELAY",
+          "W",
+          "bar",
+          "box",
+          "cached",
+          "clip",
+          "clock",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "robot",
+      "name": "消息遥控台",
+      "category": "电脑同步",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 715,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 211,
+        "symbol": "robot"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6811,
+      "script_sha256": "d71fad3cb0410fa896bcef18831959e08d7591e7f4f8715f0c6647ae2815d020",
+      "connection_mode": "relay",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/robot.png",
+          "bytes": 2916
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "N4_RELAY",
+          "SECRET",
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "KEY",
+          "M",
+          "OFF",
+          "RELAY",
+          "W",
+          "box",
+          "cached",
+          "center",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "pomodoro",
+      "name": "种树番茄钟",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 718,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 270,
+        "symbol": "pomodoro"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6536,
+      "script_sha256": "fa9ec814d5b9046e62e806fe6ad0effd778a908fafe44f937f33b9445dabc2d1",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/pomodoro.png",
+          "bytes": 2152
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "bar",
+          "box",
+          "clip",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": true,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "habit_grid",
+      "name": "百日热力格",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 719,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 336,
+        "symbol": "habit_grid"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6206,
+      "script_sha256": "458d9346da2397eb4e5b05c0ccd02147aef75a74986173449b7a990c7abcaaf2",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/habit_grid.png",
+          "bytes": 2696
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "box",
+          "clip",
+          "cx",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tile",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "dida",
+      "name": "滴答清单",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 720,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 3,
+        "symbol": "todo"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7548,
+      "script_sha256": "91cac0c25e136afd25e44768b9a4d7ab289924ff780382b15f532d926dcb6d50",
+      "connection_mode": "apikey",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/dida.png",
+          "bytes": 2475
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "N4_RELAY",
+          "SECRET",
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "KEY",
+          "M",
+          "OFF",
+          "RELAY",
+          "W",
+          "bar",
+          "box",
+          "cached",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tile",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "mstodo",
+      "name": "我的一天",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 721,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 3,
+        "symbol": "todo"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7541,
+      "script_sha256": "fa262e82123155618c3306636329c7af436be23a91b6fb3fbb516648107eab9c",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/mstodo.png",
+          "bytes": 2912
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "N4_RELAY",
+          "SECRET",
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "KEY",
+          "M",
+          "OFF",
+          "RELAY",
+          "W",
+          "bar",
+          "box",
+          "cached",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tile",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "源码保留共用联网分支；当前注册模式为本地。"
+      ]
+    },
+    {
+      "id": "reminders",
+      "name": "提醒事项",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 722,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 3,
+        "symbol": "todo"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7533,
+      "script_sha256": "27dbbaf42d55afea771483e986307d294120d9fe7ec235ffedd460946d665980",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/reminders.png",
+          "bytes": 2578
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "N4_RELAY",
+          "SECRET",
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "KEY",
+          "M",
+          "OFF",
+          "RELAY",
+          "W",
+          "bar",
+          "box",
+          "cached",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tile",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "源码保留共用联网分支；当前注册模式为本地。"
+      ]
+    },
+    {
+      "id": "calendar",
+      "name": "月历日程",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 723,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 19,
+        "symbol": "calendar"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7527,
+      "script_sha256": "bef856ecf529580680b2018ae215b44261a889968ea6dbd1aa9d1c881fa84b8d",
+      "connection_mode": "url",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/calendar.png",
+          "bytes": 2746
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "N4_RELAY",
+          "SECRET",
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "KEY",
+          "M",
+          "OFF",
+          "RELAY",
+          "W",
+          "box",
+          "cached",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "hm",
+          "load",
+          "mdays",
+          "pad",
+          "page",
+          "right",
+          "save",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "ebbinghaus",
+      "name": "艾宾浩斯复习",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 724,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 35,
+        "symbol": "ebbinghaus"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6704,
+      "script_sha256": "0d6c82d6bbf8e83333121fcbf52cf0258ffedf7fc86bfb959894c89afa881c6f",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/ebbinghaus.png",
+          "bytes": 2098
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "box",
+          "center",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tile",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "words",
+      "name": "英语单词机",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 725,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 47,
+        "symbol": "words"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6267,
+      "script_sha256": "723a135c80d7a951f5b345dd492aba805506680585d9b58727b0886217a8b531",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/words.png",
+          "bytes": 1505
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "bar",
+          "center",
+          "clip",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "timetable",
+      "name": "周课程表",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 726,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 55,
+        "symbol": "timetable"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6274,
+      "script_sha256": "a2e0e3a0319bccb0b7ac331a58a86dca66a74f967fa76fbe67a0728017cc5785",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/timetable.png",
+          "bytes": 3847
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "water",
+      "name": "喝水和起身",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 727,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 64,
+        "symbol": "water"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6044,
+      "script_sha256": "46425b5dba78b37307c1e0bb22f92751fd390aaa867cc7addc664c110ecbae63",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/water.png",
+          "bytes": 2197
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "box",
+          "center",
+          "clip",
+          "clock",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "gantt",
+      "name": "项目甘特图",
+      "category": "效率专注",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 728,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 73,
+        "symbol": "gantt"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6356,
+      "script_sha256": "adccac751a6233b38a3b7a67d3a3ac6eec3469b027c576cc83db1f0bf2375604",
+      "connection_mode": "local",
+      "refresh": "tuned",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/gantt.png",
+          "bytes": 2969
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "box",
+          "clip",
+          "clock",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "weather",
+      "name": "城市天气",
+      "category": "信息看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 731,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 221,
+        "symbol": "weather"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6875,
+      "script_sha256": "c02c2b3350f027775309523fd6577d6314461e2b0d0d3af7e97d1fb781dbe827",
+      "connection_mode": "public",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/weather.png",
+          "bytes": 2084
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "OFF",
+          "W",
+          "box",
+          "center",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "stock",
+      "name": "A 股行情 K 线",
+      "category": "信息看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 732,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 82,
+        "symbol": "stock"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7184,
+      "script_sha256": "695ea8a8aa7edf75a6ddd06e366371bf6248beace84f7e565be3d0916ae45bcb",
+      "connection_mode": "public",
+      "refresh": "tuned",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/stock.png",
+          "bytes": 1916
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "OFF",
+          "W",
+          "box",
+          "cached",
+          "center",
+          "clip",
+          "clock",
+          "fx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "fx_rates",
+      "name": "实时汇率换算",
+      "category": "信息看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 733,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 389,
+        "symbol": "fx_rates"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6536,
+      "script_sha256": "dbf3fd8cfc47697b9a7594848287b614f4f99d0f59db0f1fe51b53ad21d36c8d",
+      "connection_mode": "public",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/fx_rates.png",
+          "bytes": 3256
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "OFF",
+          "W",
+          "box",
+          "cached",
+          "clip",
+          "clock",
+          "fx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "stripe",
+      "name": "Stripe 收入看板",
+      "category": "信息看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 734,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 98,
+        "symbol": "stripe"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6652,
+      "script_sha256": "53e347fc6bd96fc03d5553d38747979c36782789323f26dfd73f0f480d878083",
+      "connection_mode": "apikey",
+      "refresh": "flash",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/stripe.png",
+          "bytes": 1886
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "N4_RELAY",
+          "SECRET",
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "KEY",
+          "M",
+          "OFF",
+          "RELAY",
+          "W",
+          "box",
+          "cached",
+          "clip",
+          "clock",
+          "fx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "quota",
+      "name": "AI 额度看板",
+      "category": "信息看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 735,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 109,
+        "symbol": "quota"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6420,
+      "script_sha256": "5c229ca4649be05bb47e198f3cb6e861cc6792bef0b2777259e8c94452b5c785",
+      "connection_mode": "apikey",
+      "refresh": "flash",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/quota.png",
+          "bytes": 2355
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "N4_RELAY",
+          "SECRET",
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "KEY",
+          "M",
+          "OFF",
+          "RELAY",
+          "W",
+          "box",
+          "cached",
+          "clip",
+          "clock",
+          "fx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "hot",
+      "name": "全网热搜榜",
+      "category": "信息看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 736,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 127,
+        "symbol": "hot"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6428,
+      "script_sha256": "71160b52c022abf5afb80080f9520f4c431bc6b54287f6f56ba7e0319b0bac93",
+      "connection_mode": "public",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/hot.png",
+          "bytes": 3691
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "OFF",
+          "W",
+          "box",
+          "cached",
+          "center",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "news",
+      "name": "每日商业快讯",
+      "category": "信息看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 737,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 136,
+        "symbol": "news"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6229,
+      "script_sha256": "4394575304182494390d1cf8ce096011c136189a36140c9eaf5a5f7b28c3ad65",
+      "connection_mode": "public",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/news.png",
+          "bytes": 2498
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "OFF",
+          "W",
+          "bar",
+          "cached",
+          "center",
+          "clip",
+          "clock",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "oil",
+      "name": "今日全国油价",
+      "category": "信息看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 738,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 144,
+        "symbol": "oil"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6453,
+      "script_sha256": "f11d3f7666a72aa7ee88e0307dec1540eeb05c88dad21bd3315dcf80ce345461",
+      "connection_mode": "public",
+      "refresh": "flash",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/oil.png",
+          "bytes": 2321
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "OFF",
+          "W",
+          "box",
+          "cached",
+          "center",
+          "clip",
+          "clock",
+          "cx",
+          "fx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "horoscope",
+      "name": "今日星座运势",
+      "category": "信息看板",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 739,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 152,
+        "symbol": "horoscope"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6462,
+      "script_sha256": "38c96fafc6acc1d88ac6fbcd356074e19f52a611f7ee20db393db2c727a73b3d",
+      "connection_mode": "public",
+      "refresh": "tuned",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/horoscope.png",
+          "bytes": 3876
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "OFF",
+          "W",
+          "box",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "hm",
+          "load",
+          "pad",
+          "page",
+          "parse",
+          "right",
+          "save",
+          "stamp",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "almanac",
+      "name": "桌面老黄历",
+      "category": "生活日常",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 742,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 375,
+        "symbol": "almanac"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6549,
+      "script_sha256": "e2e319386de2055b2bb79a99206f4346318d5dc37379a18a1a960c7625bafaeb",
+      "connection_mode": "local",
+      "refresh": "flash",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/almanac.png",
+          "bytes": 2949
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "box",
+          "center",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "coffee",
+      "name": "手冲咖啡师",
+      "category": "生活日常",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 743,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 321,
+        "symbol": "coffee"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6382,
+      "script_sha256": "338f1e5cfbef7962015beedf63d67dd3a8b7e2b15034e4ce1efc843115761091",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/coffee.png",
+          "bytes": 2265
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "box",
+          "clip",
+          "cx",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "fridge",
+      "name": "冰箱保质期",
+      "category": "生活日常",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 744,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 161,
+        "symbol": "fridge"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6555,
+      "script_sha256": "e9460400649c90c8b2e35d1afb84a50ef628108ed3fe001e28d7d404598764cd",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/fridge.png",
+          "bytes": 2426
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "box",
+          "clip",
+          "clock",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "ledger",
+      "name": "家庭复式记账",
+      "category": "生活日常",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 745,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 169,
+        "symbol": "ledger"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6952,
+      "script_sha256": "0bd6c88cc36c67a3ef59584eccdfc8b660b9783a0736b9d76323f54268955ced",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/ledger.png",
+          "bytes": 2482
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "bar",
+          "box",
+          "center",
+          "clip",
+          "clock",
+          "cx",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "photo",
+      "name": "16 灰阶随机相框",
+      "category": "生活日常",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 746,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 176,
+        "symbol": "photo"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 5547,
+      "script_sha256": "12673e8226ba52600438a17450e7d1922a411f85c1c7cb4b2da52dabfc0f82d4",
+      "connection_mode": "local",
+      "refresh": "clear",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/photo.png",
+          "bytes": 26997
+        },
+        "bundled_frames": null,
+        "generated_photos": {
+          "source": "web/studio.js#randomPhotos",
+          "frame_bytes": 60000
+        },
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.frame",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "center",
+          "clip",
+          "frame",
+          "load",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": true,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需验证帧格式、解码和显示。",
+        "照片由工作台联网获取并转为 16 灰帧，设备无需为此联网。"
+      ]
+    },
+    {
+      "id": "onthisday",
+      "name": "历史上的今天",
+      "category": "生活日常",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 747,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 180,
+        "symbol": "onthisday"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6031,
+      "script_sha256": "e9a97e87296c9cebfd0d972b945e8dbd39a539ce61e9d53e638e3f44156ff711",
+      "connection_mode": "public",
+      "refresh": "flash",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/onthisday.png",
+          "bytes": 1873
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "net.request",
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "net",
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "OFF",
+          "W",
+          "cached",
+          "center",
+          "clip",
+          "clock",
+          "hand",
+          "load",
+          "page",
+          "parse",
+          "right",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_net",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": true,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。",
+        "验证真实服务、离线降级与重传；扫描不访问服务。"
+      ]
+    },
+    {
+      "id": "door",
+      "name": "工位状态门牌",
+      "category": "生活日常",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 748,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 188,
+        "symbol": "door"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 5945,
+      "script_sha256": "62494c7a6cdd30033aae248a1d12971af116d14378b33a6dffa1de8224649ef8",
+      "connection_mode": "local",
+      "refresh": "flash",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/door.png",
+          "bytes": 1897
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "cx",
+          "hand",
+          "load",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "muyu",
+      "name": "赛博木鱼",
+      "category": "桌面小玩意",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 751,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 290,
+        "symbol": "muyu"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6214,
+      "script_sha256": "9a64797de3c756add04a1317c80ef1ded02dd7175b8ac036ff6d49b1e3c5ff8a",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/muyu.png",
+          "bytes": 2103
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "box",
+          "clip",
+          "cx",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "iching",
+      "name": "周易六十四卦",
+      "category": "桌面小玩意",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 752,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 304,
+        "symbol": "iching"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7109,
+      "script_sha256": "2bb8f1d3050649b11209c5d000cea0ba65bad617cded28da7c44151b59b73352",
+      "connection_mode": "local",
+      "refresh": "tuned",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/iching.png",
+          "bytes": 2498
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "clip",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "dungeon",
+      "name": "三键像素地牢",
+      "category": "桌面小玩意",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 753,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 348,
+        "symbol": "dungeon"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7211,
+      "script_sha256": "b57281feb08a4eeeac2e004e98b29a410414f40b56eebbbd23a0572edadcc576",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/dungeon.png",
+          "bytes": 2972
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "box",
+          "clip",
+          "cx",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tile",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "pet",
+      "name": "电子宠物 墨团",
+      "category": "桌面小玩意",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 754,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 201,
+        "symbol": "pet"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6439,
+      "script_sha256": "30b7e813b14f8a906c6d1aecdaebee091dbc27e8b099ba70f62ac546b63183ca",
+      "connection_mode": "local",
+      "refresh": "gray",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/pet.png",
+          "bytes": 1872
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "bar",
+          "box",
+          "center",
+          "clip",
+          "hand",
+          "load",
+          "page",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "friday",
+      "name": "今天是周五吗",
+      "category": "桌面小玩意",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 755,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 193,
+        "symbol": "friday"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6162,
+      "script_sha256": "b935c95ac1a207f83e495c9887a4ffcd0c7ab63198d203fd1a43e1e4e07fb281",
+      "connection_mode": "local",
+      "refresh": "flash",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/friday.png",
+          "bytes": 1749
+        },
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "Date",
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "box",
+          "center",
+          "clock",
+          "cx",
+          "hand",
+          "load",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": true,
+        "timer": true,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": false,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。",
+        "需要可回放的时钟或定时事件。"
+      ]
+    },
+    {
+      "id": "reveal",
+      "name": "墨迹显影动图",
+      "category": "桌面小玩意",
+      "collection": "gallery",
+      "entry": {
+        "path": "server/src/gallery.ts",
+        "line": 756,
+        "symbol": "GALLERY"
+      },
+      "source": {
+        "path": "server/src/gallery.ts",
+        "line": 230,
+        "symbol": "reveal"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 5857,
+      "script_sha256": "0fd3cc38f1f111e1922f50a11f18240d96e94e29baf183f5797f01446a85bbd4",
+      "connection_mode": "local",
+      "refresh": "gray",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": {
+          "path": "web/thumbs/reveal.png",
+          "bytes": 7408
+        },
+        "bundled_frames": {
+          "path": "web/assets/ink-reveal.n4f",
+          "bytes": 1920000,
+          "frames": 64,
+          "frame_bytes": 30000
+        },
+        "generated_photos": null,
+        "icons": [
+          "KIT.hand（绘图，非独立文件）"
+        ]
+      },
+      "dependencies": {
+        "apis": [
+          "ui.clear",
+          "ui.font",
+          "ui.frame",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text",
+          "ui.tick"
+        ],
+        "globals": [
+          "ui"
+        ],
+        "builtins": [
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "bar",
+          "center",
+          "clip",
+          "frame",
+          "hand",
+          "right",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start",
+          "on_tick"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up",
+          "wave"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": false,
+        "clock": false,
+        "timer": true,
+        "network": false,
+        "voice": false,
+        "gestures": true,
+        "frames": true,
+        "hardware": [
+          "超声波手势传感器"
+        ]
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "需要可回放的时钟或定时事件。",
+        "需验证帧格式、解码和显示。"
+      ]
+    },
+    {
+      "id": "list",
+      "name": "清单和打卡",
+      "category": "Agent 源码范例",
+      "collection": "agent_helper",
+      "entry": {
+        "path": "server/src/js-templates.ts",
+        "line": 141,
+        "symbol": "JS_TEMPLATES"
+      },
+      "source": {
+        "path": "server/src/js-templates.ts",
+        "line": 30,
+        "symbol": "list"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6389,
+      "script_sha256": "ceaa22ad0129befa2b142957011936a42e7f37d93eea074ee76b80df624335bf",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": null,
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "center",
+          "clip",
+          "frame",
+          "load",
+          "right",
+          "row",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": false,
+        "frames": false,
+        "hardware": []
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "flashcards",
+      "name": "背诵卡片",
+      "category": "Agent 源码范例",
+      "collection": "agent_helper",
+      "entry": {
+        "path": "server/src/js-templates.ts",
+        "line": 142,
+        "symbol": "JS_TEMPLATES"
+      },
+      "source": {
+        "path": "server/src/js-templates.ts",
+        "line": 55,
+        "symbol": "flashcards"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6703,
+      "script_sha256": "fc70ec33ddd9544922c4f3dcef986e1dc4dd8183f2fa1a6a34d931a97d4fa5d1",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": null,
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "bar",
+          "center",
+          "clip",
+          "frame",
+          "load",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": false,
+        "frames": false,
+        "hardware": []
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "grid",
+      "name": "棋盘游戏",
+      "category": "Agent 源码范例",
+      "collection": "agent_helper",
+      "entry": {
+        "path": "server/src/js-templates.ts",
+        "line": 143,
+        "symbol": "JS_TEMPLATES"
+      },
+      "source": {
+        "path": "server/src/js-templates.ts",
+        "line": 82,
+        "symbol": "grid"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 7255,
+      "script_sha256": "2ff6d2b3155eaa46712f82615cf858fb63c0b4e4fc297ba1e7f993580e63e468",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": null,
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "center",
+          "clip",
+          "frame",
+          "load",
+          "right",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": false,
+        "frames": false,
+        "hardware": []
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    },
+    {
+      "id": "logger",
+      "name": "记录和统计",
+      "category": "Agent 源码范例",
+      "collection": "agent_helper",
+      "entry": {
+        "path": "server/src/js-templates.ts",
+        "line": 144,
+        "symbol": "JS_TEMPLATES"
+      },
+      "source": {
+        "path": "server/src/js-templates.ts",
+        "line": 108,
+        "symbol": "logger"
+      },
+      "shared_source": {
+        "path": "server/src/js-templates.ts",
+        "line": 2,
+        "symbol": "KIT"
+      },
+      "script_bytes": 6379,
+      "script_sha256": "c63f49e465ce8058d21a9215e301f9f1d82bb9bdb0d1115fdf760a5963d7533d",
+      "connection_mode": "local",
+      "refresh": "fast",
+      "voice_mode": null,
+      "assets": {
+        "thumbnail": null,
+        "bundled_frames": null,
+        "generated_photos": null,
+        "icons": []
+      },
+      "dependencies": {
+        "apis": [
+          "store.get",
+          "store.set",
+          "ui.clear",
+          "ui.font",
+          "ui.measure",
+          "ui.present",
+          "ui.rect",
+          "ui.text"
+        ],
+        "globals": [
+          "store",
+          "ui"
+        ],
+        "builtins": [
+          "JSON",
+          "Math",
+          "String",
+          "undefined"
+        ],
+        "kit_helpers": [
+          "HASAA",
+          "M",
+          "W",
+          "center",
+          "clip",
+          "frame",
+          "load",
+          "right",
+          "row",
+          "save",
+          "tw"
+        ],
+        "callbacks": [
+          "on_key",
+          "on_start"
+        ],
+        "input_events": [
+          "down",
+          "ok",
+          "up"
+        ],
+        "unresolved": []
+      },
+      "capabilities": {
+        "display": true,
+        "buttons": true,
+        "touch": false,
+        "storage": true,
+        "clock": false,
+        "timer": false,
+        "network": false,
+        "voice": false,
+        "gestures": false,
+        "frames": false,
+        "hardware": []
+      },
+      "compatibility_notes": [
+        "旧机 ABI 3 / ES5 目标；新机需迁移至统一作品声明并回放，未验证。",
+        "按 400×300 旧布局验证字形、灰阶与刷新模式。",
+        "保留旧输入语义；新机触控映射待验。",
+        "保留 KV 数据与离线行为。"
+      ]
+    }
+  ]
+}
