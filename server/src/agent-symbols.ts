@@ -4,7 +4,7 @@ import type {VirtualFiles} from '../../shared/unified-app/virtual-project.mjs';
 
 type SymbolNode = Node & {name?: string};
 type Use = {name: string; line: number};
-type StoreUse = Use & {write: boolean};
+type StoreUse = Use & {write: boolean; constant: boolean};
 
 function inspect(text: string) {
   try {
@@ -16,8 +16,12 @@ function inspect(text: string) {
     const stores: StoreUse[] = [];
     const storeCalls: {arg: any; scopes: Node[]; write: boolean; line: number}[] = [];
     const constants = new Map<string, string | undefined>();
+    const writes: {name: string; scopes: Node[]}[] = [];
     const scopes = (parents: Node[]) => parents.filter(node =>
       ['FunctionDeclaration', 'FunctionExpression', 'CatchClause'].includes(node.type));
+    const recordWrite = (node: Node & {name?: string}, parents: Node[]) => {
+      if (node.type === 'Identifier' && node.name) writes.push({name: node.name, scopes: scopes(parents)});
+    };
     const declare = (scope: Node | undefined, id?: SymbolNode | null) => {
       if (!id?.name) return;
       if (!scope) globals.add(id.name);
@@ -29,7 +33,9 @@ function inspect(text: string) {
     };
     ancestor(program, {
       FunctionDeclaration(node, _state, parents) {
-        declare(scopes(parents.slice(0, -1)).at(-1), node.id);
+        const scope = scopes(parents.slice(0, -1)).at(-1);
+        declare(scope, node.id);
+        if (!scope && node.id) constants.set(node.id.name, undefined);
         for (const param of node.params) declare(node, param);
       },
       FunctionExpression(node) {
@@ -45,8 +51,11 @@ function inspect(text: string) {
           constants.set(node.id.name, !constants.has(node.id.name) && typeof value === 'string' ? value : undefined);
         }
       },
-      AssignmentExpression(node) { if (node.left.type === 'Identifier') constants.set(node.left.name, undefined); },
-      UpdateExpression(node) { if (node.argument.type === 'Identifier') constants.set(node.argument.name, undefined); },
+      AssignmentExpression(node, _state, parents) { recordWrite(node.left, parents); },
+      UpdateExpression(node, _state, parents) { recordWrite(node.argument, parents); },
+      ForInStatement(node, _state, parents) {
+        recordWrite(node.left.type === 'VariableDeclaration' ? node.left.declarations[0].id : node.left, parents);
+      },
       Identifier(node, _state, parents) {
         const parent = parents.at(-2);
         refs.push({name: node.name, line: node.loc?.start.line ?? 1, scopes: scopes(parents),
@@ -69,10 +78,13 @@ function inspect(text: string) {
         }
       },
     });
+    for (const write of writes) {
+      if (!write.scopes.some(scope => locals.get(scope)?.has(write.name))) constants.set(write.name, undefined);
+    }
     for (const {arg, scopes, line, write} of storeCalls) {
       const name = arg?.type === 'Literal' ? arg.value : arg?.type === 'Identifier' &&
-        !scopes.some(scope => locals.get(scope)?.has(arg.name)) ? constants.get(arg.name) : undefined;
-      if (typeof name === 'string') stores.push({name, line, write});
+        !scopes.some(scope => locals.get(scope)?.has(arg.name)) ? arg.name : undefined;
+      if (typeof name === 'string') stores.push({name, line, write, constant: arg.type === 'Identifier'});
     }
     return {globals, refs: refs.filter(ref => !ref.scopes.some(scope => locals.get(scope)?.has(ref.name))), paths, stores, constants};
   } catch { return undefined; }
@@ -92,6 +104,14 @@ function projectContracts(files: VirtualFiles, previousFiles = files) {
   });
   const globals = new Map<string, string[]>();
   const writers = new Map<string, string[]>();
+  const constants = new Map<string, string | undefined>();
+  for (const {ast} of asts) {
+    for (const [name, value] of ast.constants) constants.set(name, constants.has(name) ? undefined : value);
+  }
+  const storeUses = (stores: StoreUse[]) => stores.flatMap(store => {
+    const name = store.constant ? constants.get(store.name) : store.name;
+    return name === undefined ? [] : [{...store, name}];
+  });
   const add = (map: Map<string, string[]>, name: string, path: string) =>
     map.set(name, [...new Set([...(map.get(name) ?? []), path])]);
   for (const [path, name] of [['data.json', 'data'], ['levels.json', 'levels']]) {
@@ -99,7 +119,7 @@ function projectContracts(files: VirtualFiles, previousFiles = files) {
   }
   for (const {path, ast} of asts) {
     for (const name of ast.globals) add(globals, name, path);
-    for (const store of ast.stores) if (store.write) add(writers, store.name, path);
+    for (const store of storeUses(ast.stores)) if (store.write) add(writers, store.name, path);
   }
   const contracts: Contract[] = [];
   const pathUses = (from: string, {name, line}: Use) => {
@@ -124,7 +144,7 @@ function projectContracts(files: VirtualFiles, previousFiles = files) {
       }
     }
     for (const ref of ast.paths) pathUses(from, ref);
-    for (const store of ast.stores) if (!store.write) {
+    for (const store of storeUses(ast.stores)) if (!store.write) {
       if (!writers.has(store.name)) readers.push({from, name: store.name, line: store.line});
       for (const to of writers.get(store.name) ?? []) if (to !== from) {
         contracts.push({kind: 'store', from, to, name: store.name, line: store.line});

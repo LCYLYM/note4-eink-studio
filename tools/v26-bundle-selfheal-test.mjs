@@ -377,6 +377,20 @@ try {
   }));
   console.log('ok review: same-file dangling calls are rejected without rejecting moved or shadowed helpers');
 
+  const storeBefore = {
+    'keys.js': 'var SCORE_KEY = "score";',
+    'logic.js': 'function saveScore(){store.set(SCORE_KEY, 1);}',
+    'ui.js': 'function display(){return store.get(SCORE_KEY);}',
+  };
+  const storeAfter = {...storeBefore, 'logic.js': 'function saveScore(){store.set("other", 1);}'};
+  assert.throws(() => checkProjectContracts(storeBefore, storeAfter),
+    /ui\.js:1: reads a store key no longer written by logic\.js/);
+  assert.doesNotThrow(() => checkProjectContracts(storeBefore, {...storeAfter, 'ui.js': 'function display(){return store.get("other");}'}));
+  assert.doesNotThrow(() => checkProjectContracts(storeBefore, {...storeAfter, 'ui.js': 'function display(SCORE_KEY){return store.get(SCORE_KEY);}'}));
+  const mutable = {...storeBefore, 'setup.js': 'function setup(){SCORE_KEY = "alternate";}'};
+  assert.doesNotThrow(() => checkProjectContracts(mutable, {...storeAfter, 'setup.js': mutable['setup.js']}));
+  console.log('ok review: Store contracts resolve shared keys across files but not shadowed or mutable bindings');
+
   const before = coordinated.rev;
   const changeset = (id, base_rev, changes) => toolTurn(id, 'apply_changeset', {work_id: coordinated.id, base_rev, changes});
   const editPaint = {path: 'logic.js', action: 'edit', old: 'function paint()', new: 'function draw()'};
