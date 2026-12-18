@@ -195,6 +195,10 @@ async function consumeSSE(
           slot.function.arguments += tc.function.arguments;
           toolArgBytes += tc.function.arguments.length;
           changed = true;
+        } else if (tc.function?.arguments && typeof tc.function.arguments === 'object' && !slot.function.arguments) {
+          slot.function.arguments = JSON.stringify(tc.function.arguments);
+          toolArgBytes += slot.function.arguments.length;
+          changed = true;
         }
       }
     }
@@ -235,8 +239,7 @@ async function consumeSSE(
 
   const tool_calls = [...toolMap.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([, v]) => v)
-    .filter(v => v.function.name);
+    .map(([, v]) => v);
 
   return {
     model: returnedModel,
