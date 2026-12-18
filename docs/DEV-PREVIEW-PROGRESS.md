@@ -197,3 +197,28 @@
 ### 外部卡住
 
 - 无外部依赖阻塞 M4。虚拟项目允许 128 KiB 源文件与元数据，旧机生成后的可执行源码仍须遵守已有 64 KiB 包内源码上限。下一步接入 V2.2-M5 的确定性交互 Playtest 门禁。
+
+## V2.2-M5：多步交互 Playtest 与自动回归锁
+
+### 已实跑看到
+
+- `node tools/v22-m5-playtest-gate-test.mjs`：用本地 Worker 跑真实 NOTE4 WASM，依次验证按键、触摸、固定时钟及离线网络桩；逐步检查状态、像素变化、ASCII 帧、测得回调耗时、预估设备耗时、WASM 内存／JS 堆容量和存储字节。绿灯验证自动重放标记的用例。
+- `node tools/v22-m4-agent-core-test.mjs`、`npm run check`：回归 M4 虚拟项目／旧单文件 Agent 及 TypeScript。
+
+### 测出失败
+
+- 预期负例：重绘相同画面、空白画面、无限循环、越界绘制、旧计分行为改坏、锁定用例被删除或放宽。门禁不推进绿灯指针；失败修订保留为草稿。通过原有恢复入口可回到最近通过的版本。
+
+### 未真跑过
+
+- 触摸、`back` 和 `long_ok` 在 WASM 验证宿主中模拟，不代表旧机固件或新机驱动支持同一输入映射。750 ms 是回调预算的设备估计，不是实机测量。回传的 JS 堆数据是固定容量，不是分配峰值。没有访问真实网络或重新验证 ASR。
+
+### 外部卡住
+
+- 本阶段无外部阻塞；本地 WASM 使用 Emscripten 4.0.15 构建。下一步是 V2.2-M6 可玩的墨水屏小游戏。
+
+### 剧本约定
+
+- 虚拟文件 `tests/playtest.json` 格式：`{"cases":[{"id":"score","regression":true,"steps":[{"type":"key","key":"ok","expect":{"state":{"score":1}}}]}]}`。最多 8 个用例／总 64 步／16 KiB，每个用例 1–32 步。只自动重跑 `regression:true`；已经进绿灯版本的回归用例可追加但不能原地重写、取消标记或删除。
+- `run_playtest` 可独立跑当前修订的临时步骤，不保存状态。每条剧本从空存储及固定日期重新启动。默认按键、触摸和 tick 应产生不同的非空画面；有意静默的步骤用 `expect.changed:false`。可用 `sketch:true` 为任意步骤保留 ASCII 帧。
+- 触摸回调为 `on_touch(kind,x,y,endX,endY)`，tap 起止坐标相同；每个 tick 先推进指定的毫秒数再调用一次 `on_tick()`。`net_mock` 提供后续步骤使用的网络状态，不发出请求；在线响应通过请求键提供，离线回调状态码为 0。可选的 `on_playtest_state()` 返回不超过 1024 字节的 JSON 字符串，应只读；`expect.state` 比较指定顶层标量字段。

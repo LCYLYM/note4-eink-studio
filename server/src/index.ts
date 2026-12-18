@@ -9,7 +9,8 @@ import {Spec,defaults,compile,renderPage,templateSpec,ensureVoiceComponentSource
 import {taskSkills} from './skills';
 import {Hosted,SERVICE_TEMPLATES} from './hosted';
 import {CAPABILITIES} from './capabilities';
-import {checkJs} from './vm-check';
+import {checkJs,runPlaytest} from './vm-check';
+import {lockedRegressionCases} from './playtest';
 import {ModelRouter,AGENT_LIMITS} from './model-router';
 import {RelayHub} from './relay';
 import {runAgent} from './agent';
@@ -124,10 +125,17 @@ export class Platform {
   const b=await body(),target=b.rev==='last_green'?w.last_green_rev:b.rev;
   const rev=this.get('revision',w.id+':'+target);
   if(!rev)fail('Revision missing',404);
+  const green=b.rev==='last_green'?this.get('revision_gate',rev.id+':green'):undefined;
+  let verification=green?.playtest_summary;
+  if(green&&lockedRegressionCases(rev.spec.js?.files?.['tests/playtest.json'],undefined).length){
+   if(w.rev!==b.base_rev)fail('Revision conflict (current_rev='+w.rev+')',409);
+   const report=await checkJs(rev.spec);
+   if(!report.finish_gate_passed)fail('Cannot restore green revision: Finish Gate failed');
+   verification='WASM Finish Gate + Playtest regressions passed: '+report.regression_cases.join(', ');
+  }
   const restored=this.save(uid,rev.spec,w.id,b.base_rev,auth.works);
   if(b.rev==='last_green'){
-   const green=this.get('revision_gate',rev.id+':green');
-   if(green)await this.recordProjectGate(uid,w.id,restored.rev,auth.works,'green','Restored green revision '+target,green.playtest_summary,green.next_suggestions);
+   if(green)await this.recordProjectGate(uid,w.id,restored.rev,auth.works,'green','Restored green revision '+target,verification,green.next_suggestions);
    return json(this.work(uid,w.id,auth.works));
   }
   return json(restored);
@@ -151,7 +159,15 @@ export class Platform {
  return fail('Not found',404);}
  lastInstall(device_id:string){const op=this.byDevice('operation',device_id).filter(o=>o.device_id===device_id&&o.op==='install').sort((a,b)=>(b.created_at??0)-(a.created_at??0))[0];if(!op)return null;const build=this.get('build',op.build_id);return {state:op.state,work_id:build?.work_id??null,rev:build?.rev??null,at:op.created_at};}
  otaReceipt(d:any,op:any,b:any){if(!protocol.ota_receipt_states.includes(b.state))fail('Unknown OTA state');const terminal=['confirmed','failed','cancelled','rolled_back'];const stage=protocol.ota_stages;const actualRollback=b.state==='rolled_back'&&d.firmware?.version===op.previous_version&&d.firmware?.model===op.release.model&&d.firmware?.layout===op.release.layout&&b.boot_id===d.boot_id&&b.boot_id!==op.initial_boot_id&&b.boot_id!==op.failure_boot_id;if(b.state==='rolled_back'&&!actualRollback)fail('Previous firmware must report a distinct actual boot before rollback confirmation',409);let late=(terminal.includes(op.state)&&b.state!==op.state&&!(op.state==='failed'&&actualRollback))||(stage.includes(b.state)&&stage.indexOf(b.state)<stage.indexOf(op.state));const bootMatches=b.boot_id===d.boot_id&&Number(b.connection_epoch??0)>=Number(d.connection_epoch??0);late=late||!bootMatches;if(['ready','confirmed'].includes(b.state)){if(d.firmware?.version!==op.release.version||d.firmware?.model!==op.release.model||d.firmware?.layout!==op.release.layout)fail('New firmware hello required before ready/confirm',409);if(b.state==='confirmed'&&op.state!=='ready'&&op.state!=='confirmed')fail('Ready acknowledgement required before confirmation',409);}this.put('receipt',{...b,id:id('receipt'),device_id:d.id,received_at:now(),late});if(!late){op.state=b.state;op.detail=b.detail;if(b.state==='failed')op.failure_boot_id=b.boot_id;op.updated_at=now();this.put('operation',op,op.id);d.ota_report={...b,at:now(),release_id:op.release_id};d.last_seen=now();this.put('device',d);}return json({accepted:true,late});}
- async checkWork(uid:string,wid:string,rev:number,scope:string[]|null=null,mockNet?:Record<string,{status?:number;body?:unknown}>){const w=this.work(uid,wid,scope);if(w.rev!==rev)fail('Revision conflict (current_rev='+w.rev+')',409);const c=compile(w.spec,'check');const js=w.spec.kind==='js'?await checkJs(w.spec,mockNet):undefined;return {ok:js?js.finish_gate_passed!==false:true,revision:rev,checks:c.checks,...(js?{js}:{}),byte_length:c.bytes.length,hardware:'UNVERIFIED'};}
+ async checkWork(uid:string,wid:string,rev:number,scope:string[]|null=null,mockNet?:Record<string,{status?:number;body?:unknown}>){
+  const w=this.work(uid,wid,scope);if(w.rev!==rev)fail('Revision conflict (current_rev='+w.rev+')',409);
+  const c=compile(w.spec,'check');
+  const green=w.last_green_rev?this.get('revision',w.id+':'+w.last_green_rev):undefined;
+  const lockedPlaytest=green?.spec.js?.files?.['tests/playtest.json'];
+  if(w.spec.kind!=='js')lockedRegressionCases(undefined,lockedPlaytest);
+  const js=w.spec.kind==='js'?await checkJs(w.spec,mockNet,{lockedPlaytest}):undefined;
+  return {ok:js?js.finish_gate_passed!==false:true,revision:rev,checks:c.checks,...(js?{js}:{}),byte_length:c.bytes.length,hardware:'UNVERIFIED'};
+ }
  toolDefs(){const ref={work_id:{type:'string'},base_rev:{type:'integer'}};return [
  {name:'get_work',description:'Read the current work and revision; image bytes remain stored privately',inputSchema:{type:'object',properties:{work_id:ref.work_id},required:['work_id']}},
  {name:'read_file',description:'Read up to 200 1-based inclusive lines from a virtual project file',inputSchema:{type:'object',properties:{...ref,path:{type:'string'},start:{type:'integer'},end:{type:'integer'}},required:['work_id','base_rev','path']}},
@@ -162,7 +178,8 @@ export class Platform {
  {name:'edit_source',description:'Apply targeted unique find-and-replace edits to js.source at base_rev (plus optional metadata fields like title, js.refresh, js.wave, js.conn_mode, js.secret_label). Prefer this over patch_fields when modifying existing JS code so prior features stay intact and tokens are saved.',inputSchema:{type:'object',properties:{...ref,edits:{type:'array',items:{type:'object',properties:{old_text:{type:'string'},new_text:{type:'string'}},required:['old_text','new_text']}},fields:{type:'object'}},required:['work_id','base_rev','edits']}},
  {name:'patch_fields',description:'Set dotted spec fields at pinned revision (use for initial creation, full source replacement, or metadata updates). Omitted fields and images are preserved. Null deletes optional field.',inputSchema:{type:'object',properties:{...ref,changes:{type:'object'}},required:['work_id','base_rev','changes']}},
  {name:'patch_work',description:'Replace structured spec at base_rev; get current first, preserve fields',inputSchema:{type:'object',properties:{...ref,spec:{type:'object'}},required:['work_id','base_rev','spec']}},
- {name:'check_work',description:'Validate pinned work on the device WASM engine (layout, keys, offline net). For networked or relay apps, optionally pass mock_net (e.g. {"rb":{"status":200,"body":"..."}}) to verify populated data rendering in sandbox.',inputSchema:{type:'object',properties:{...ref,mock_net:{type:'object'}},required:['work_id','base_rev']}},
+ {name:'check_work',description:'Validate pinned work on the device WASM engine (layout, keys, offline net and locked tests/playtest.json regressions). For networked or relay apps, optionally pass mock_net (e.g. {"rb":{"status":200,"body":"..."}}) to verify populated data rendering in sandbox.',inputSchema:{type:'object',properties:{...ref,mock_net:{type:'object'}},required:['work_id','base_rev']}},
+ {name:'run_playtest',description:'Replay up to 32 key, touch, tick, or net_mock steps on the pinned JS work; returns state, frame and performance evidence without writes or network. For automatic gating save cases in tests/playtest.json.',inputSchema:{type:'object',properties:{...ref,steps:{type:'array',items:{type:'object'},minItems:1,maxItems:32}},required:['work_id','base_rev','steps']}},
  {name:'build_work',description:'Compile checked pinned work into device package; never installs automatically',inputSchema:{type:'object',properties:ref,required:['work_id','base_rev']}},
  {name:'draft_service',description:'Create a NEW short async JS service bound automatically to this work. Omit service_id and base_rev; server generates them. Query discover_capabilities for full spec and templates. No publish or network during draft.',inputSchema:{type:'object',properties:{spec:{type:'object'}},required:['spec']}},
  {name:'update_service',description:'Update a known service at its current base_rev using a complete spec',inputSchema:{type:'object',properties:{service_id:{type:'string'},base_rev:{type:'integer'},spec:{type:'object'}},required:['service_id','base_rev','spec']}},
@@ -190,6 +207,11 @@ export class Platform {
  case'patch_work':{const old=this.work(auth.id,a.work_id,auth.works);const spec=structuredClone(a.spec);if(spec.js&&old.spec.js){if(old.spec.js.files&&!Object.hasOwn(spec.js,'files'))spec.js.files=old.spec.js.files;delete spec.js.stored_photos;delete spec.js.stored_secret;delete spec.js.stored_relay;if(old.spec.js.secret)spec.js.secret=old.spec.js.secret;else delete spec.js.secret;if(old.spec.js.relay_url)spec.js.relay_url=old.spec.js.relay_url;else delete spec.js.relay_url;if(old.spec.js.photos&&!spec.js.photos)spec.js.photos=old.spec.js.photos;if(old.spec.js.asset&&!spec.js.asset)spec.js.asset=old.spec.js.asset;}if(spec.kind==='reader'&&old.spec.kind==='reader'&&!('text' in (spec.reader??{})))spec.reader=old.spec.reader;for(let i=0;i<(spec.pages?.length??0);i++)if(old.spec.pages?.[i]?.image_data_url&&!('image_data_url'in spec.pages[i]))spec.pages[i].image_data_url=old.spec.pages[i].image_data_url;const updated=this.save(auth.id,spec,a.work_id,a.base_rev,auth.works);return workWriteReceipt(updated,['spec']);}
  case'patch_fields':{const w=this.work(auth.id,a.work_id,auth.works),spec=structuredClone(w.spec);if(!a.changes||Object.keys(a.changes).length>40)fail('Invalid changes');if(w.spec.js?.files&&Object.hasOwn(a.changes,'js.source')&&!Object.hasOwn(a.changes,'js.files'))fail('Use edit_file for virtual projects');for(const [path,value] of Object.entries(a.changes)){if(path==='js.secret'||path==='js.relay_url')fail('Secrets and relay URLs are configured by the user in the Studio UI');if(path==='js'&&value&&typeof value==='object'&&!Array.isArray(value)){const vObj:any={...value};delete vObj.secret;delete vObj.relay_url;spec.js={...(spec.js??{}),...vObj};continue;}const parts=path.split('.');if(parts.length>5||parts.some(k=>!/^([a-z_]+|[0-7])$/.test(k)||['__proto__','constructor','prototype'].includes(k)))fail('Invalid field path');let target:any=spec;for(const p of parts.slice(0,-1)){if(target[p]===undefined)target[p]={};target=target[p];if(!target||typeof target!=='object')fail('Invalid parent field');}if(value===null)delete target[parts.at(-1)!];else target[parts.at(-1)!]=value;}const updated=this.save(auth.id,spec,w.id,a.base_rev,auth.works);return workWriteReceipt(updated,Object.keys(a.changes));}
  case'check_work':return this.checkWork(auth.id,a.work_id,a.base_rev,auth.works,a.mock_net);
+ case'run_playtest':{
+  const w=this.work(auth.id,a.work_id,auth.works);
+  if(w.rev!==a.base_rev)fail('Revision conflict (current_rev='+w.rev+')',409);
+  return runPlaytest(w.spec,a.steps);
+ }
  case'build_work':return this.build(auth.id,a.work_id,a.base_rev,auth.works);
  case'draft_service':if(auth.works)fail('No service permission',403);return this.hosted.draft(auth.id,{...a.spec,work_id:auth.task_work_id??a.spec.work_id},undefined,undefined);
  case'update_service':{const service=this.hosted.get(auth.id,a.service_id);this.work(auth.id,service.spec.work_id,auth.works);if(auth.task_work_id&&service.spec.work_id!==auth.task_work_id)fail('Task service scope',403);return this.hosted.draft(auth.id,{...a.spec,work_id:service.spec.work_id},service.id,a.base_rev);}

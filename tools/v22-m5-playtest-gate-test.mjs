@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {build} from '../server/node_modules/esbuild/lib/main.js';
+import {createStorage} from '../server/scripts/storage.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const temp = await mkdtemp(join(tmpdir(), 'note-v22-m5-'));
+const storage = createStorage(':memory:');
+
+try {
+  const options = {bundle: true, platform: 'node', format: 'esm', target: 'node24', loader: {'.wasm': 'binary'}};
+  const outfile = join(temp, 'core.mjs');
+  await Promise.all([
+    build({...options, outfile, stdin: {resolveDir: root, contents: [
+      "export {Platform} from './server/src/index.ts';",
+      "export {defaults} from './server/src/compiler.ts';",
+      "export {runAgent} from './server/src/agent.ts';",
+      "export {runPlaytest} from './server/src/vm-check.ts';",
+    ].join('\n')}}),
+    build({...options, outfile: join(temp, 'vm-check-worker.mjs'), entryPoints: [join(root, 'server/src/vm-check-worker.ts')]}),
+  ]);
+  const {Platform, defaults, runAgent, runPlaytest} = await import(pathToFileURL(outfile));
+  const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
+  const auth = {id: 'dev-user', works: null};
+  const source = [
+    'var score = 1, now = 0, epoch = Date.now(), touch = "", status = -1;',
+    'function draw(){ui.clear(15);ui.rect(20,20,20+score,30,0);ui.present();}',
+    'function request(){net.request({key:"score",url:"https://example.invalid/score"});}',
+    'function on_start(){draw();}',
+    'function on_key(k){if(k==="long_ok"){request();return;}score+=k==="ok"?2:1;draw();}',
+    'function on_touch(kind,x,y,endX,endY){touch=kind;score+=kind==="drag"?endX-x:1;draw();}',
+    'function on_tick(){now=Date.now()-epoch;score+=1;draw();}',
+    'function on_net(key,s,body){status=s;score+=s===200?JSON.parse(body).bonus:1;draw();}',
+    'function on_playtest_state(){return JSON.stringify({score:score,now:now,touch:touch,status:status});}',
+  ].join('\n');
+  const steps = [
+    {type: 'key', key: 'ok', expect: {state: {score: 3}}},
+    {type: 'touch', gesture: 'tap', x: 20, y: 30, expect: {state: {touch: 'tap', score: 4}}},
+    {type: 'touch', gesture: 'drag', x: 20, y: 30, end_x: 25, end_y: 40, expect: {state: {touch: 'drag', score: 9}}},
+    {type: 'tick', ms: 250, sketch: true, expect: {state: {now: 250, score: 10}}},
+    {type: 'key', key: 'long_ok', expect: {changed: false}},
+    {type: 'net_mock', online: true, responses: {score: {status: 200, body: {bonus: 3}}},
+      expect: {changed: true, state: {status: 200, score: 13}}},
+    {type: 'net_mock', online: false, expect: {changed: false}},
+    {type: 'key', key: 'long_ok', expect: {state: {status: 0, score: 14}}},
+    {type: 'key', key: 'back', expect: {state: {score: 15}}},
+    {type: 'key', key: 'up', expect: {state: {score: 16}}},
+    {type: 'key', key: 'down', expect: {state: {score: 17}}},
+  ];
+  const suite = JSON.stringify({cases: [
+    {id: 'score-and-inputs', regression: true, steps},
+    {id: 'exploratory', regression: false, steps: [{type: 'key', key: 'ok', expect: {state: {score: -1}}}]},
+  ]});
+  const sample = defaults('js');
+  sample.js = {...sample.js, files: {'ui.js': source, 'tests/playtest.json': suite}};
+  const work = platform.save(auth.id, sample);
+  const ref = {work_id: work.id, base_rev: work.rev};
+  const result = await platform.callTool('run_playtest', {...ref, steps}, auth);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.initial.state.score, 1);
+  assert.deepEqual(result.steps.map(s => s.changed), [true, true, true, true, false, true, false, true, true, true, true]);
+  assert.equal(result.steps[3].elapsed_ms, 250);
+  assert.equal(result.steps[3].state.now, 250);
+  for (const ev of result.steps) {
+    assert.equal(ev.non_blank, true);
+    assert.ok(ev.frame_ms >= 0 && ev.estimated_device_ms === ev.frame_ms * 36 && ev.estimated_device_ms <= 750);
+    assert.ok(ev.memory.wasm_memory_bytes >= ev.memory.js_heap_capacity_bytes);
+    assert.equal(ev.memory.js_heap_capacity_bytes, 512 * 1024);
+    assert.equal(ev.memory.store_bytes, 0);
+  }
+  assert.match(result.steps[3].sketch, /[#.]/);
+  assert.equal(platform.work(auth.id, work.id).rev, work.rev);
+  console.log('ok replay: WASM worker, all key/touch types, deterministic tick/Date, online/offline fixtures, state, pixel deltas, sketch, time and memory');
+
+  assert.throws(() => runPlaytest(work.spec, []), /at least 1/);
+  assert.throws(() => runPlaytest(work.spec, [{type: 'touch', gesture: 'drag', x: 0, y: 0}]), /both end coordinates/);
+  assert.throws(() => runPlaytest(work.spec, [{type: 'touch', gesture: 'tap', x: 400, y: 0}]), /399/);
+  const noHooks = (replacement) => ({...work.spec, js: {...work.spec.js, files: undefined, source: 'function on_start(){ui.clear(15);ui.rect(20,20,20,20,0);ui.present();}'+replacement}});
+  const frozen = await runPlaytest(noHooks('function on_key(){on_start();}'), [{type: 'key', key: 'ok'}]);
+  assert.equal(frozen.failed_step, 1);
+  assert.match(frozen.error, /Frozen Playtest frame/);
+  assert.equal((await runPlaytest(noHooks(''), [{type: 'tick', ms: 10, expect: {changed: false}}])).ok, true);
+  const blank = await runPlaytest(noHooks('function on_key(){ui.clear(15);ui.present();}'), [{type: 'key', key: 'ok'}]);
+  assert.match(blank.error, /Blank Playtest frame/);
+  const stuck = await runPlaytest(noHooks('function on_tick(){while(true){}}'), [{type: 'tick', ms: 1}]);
+  assert.match(stuck.error, /Playtest timed out/);
+  const out = await runPlaytest(noHooks('function on_key(){ui.rect(398,298,50,50,0);ui.present();}'), [{type: 'key', key: 'ok'}]);
+  assert.match(out.error, /out-of-bounds/);
+  console.log('ok guard: invalid/empty steps, expected idle, identical redraw, blank frame, looping callback and out-of-bounds drawing');
+
+  platform.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
+  async function round(id, turns) {
+    platform.router.complete = async () => {
+      assert.ok(turns.length, 'Unexpected model call');
+      const next = turns.shift();
+      const message = {role: 'assistant', content: typeof next === 'string' ? next : '',
+        ...(typeof next === 'string' ? {} : {tool_calls: [{id: id + '-' + turns.length, type: 'function',
+          function: {name: next.name, arguments: JSON.stringify(next.args)}}]})};
+      return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
+    };
+    const task = {id, owner: auth.id, work_id: work.id, base_rev: platform.work(auth.id, work.id).rev,
+      state: 'queued', message: '升级应用', steps: []};
+    platform.put('task', task);
+    await runAgent(platform, task, auth);
+    const done = platform.get('task', id);
+    assert.equal(turns.length, 0, done.error);
+    return done;
+  }
+  const check = await platform.checkWork(auth.id, work.id, work.rev);
+  assert.deepEqual(check.js.regression_cases, ['score-and-inputs']);
+  const plan = await round('verify', [
+    {name: 'plan', args: {steps: [{id: 'baseline', title: '设置基线', verify_case: '分数不回退'}]}},
+    {name: 'plan_step', args: {id: 'baseline', action: 'start', base_rev: work.rev}},
+    {name: 'plan_step', args: {id: 'baseline', action: 'verify', base_rev: work.rev}},
+    '已验证。',
+  ]);
+  assert.equal(plan.state, 'completed', plan.error);
+  const green = platform.get('revision_gate', work.id + ':' + work.rev + ':green');
+  assert.match(green.playtest_summary, /Playtest regressions passed: score-and-inputs/);
+  assert.equal(platform.work(auth.id, work.id).last_green_rev, work.rev);
+
+  const failed = await round('break', [
+    {name: 'edit_file', args: {...ref, path: 'ui.js', old: 'k==="ok"?2:1', new: 'k==="ok"?1:1'}},
+    '完成。', '完成。', '完成。',
+  ]);
+  assert.equal(failed.state, 'paused', failed.error);
+  assert.match(failed.error, /regression score-and-inputs failed at step 1: Playtest state mismatch: score/);
+  const draft = platform.work(auth.id, work.id);
+  assert.equal(draft.last_green_rev, work.rev);
+  assert.equal(platform.get('revision_gate', work.id + ':' + draft.rev + ':green'), undefined);
+  assert.equal(platform.get('revision_gate', work.id + ':' + draft.rev + ':draft').gate_status, 'draft');
+  assert.deepEqual(platform.get('revision_gate', green.id), green);
+
+  const reseed = (newSuite) => {
+    const replacement = structuredClone(sample);
+    if (newSuite === undefined) delete replacement.js.files['tests/playtest.json'];
+    else replacement.js.files['tests/playtest.json'] = newSuite;
+    return platform.save(auth.id, replacement, work.id, platform.work(auth.id, work.id).rev);
+  };
+  for (const newSuite of [undefined, suite.replace('"regression":true', '"regression":false'),
+    suite.replace('"score":3', '"score":2')]) {
+    const edited = reseed(newSuite);
+    await assert.rejects(platform.checkWork(auth.id, work.id, edited.rev), /Locked Playtest regression case.*score-and-inputs/);
+  }
+  const malformed = reseed('not JSON');
+  await assert.rejects(platform.checkWork(auth.id, work.id, malformed.rev), /Invalid tests\/playtest\.json/);
+  const restore = await platform.fetch(new Request('http://localhost/api/works/' + work.id + '/restore', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({rev: 'last_green', base_rev: malformed.rev}),
+  }));
+  assert.equal(restore.status, 200, await restore.clone().text());
+  assert.equal((await restore.json()).last_green_rev, malformed.rev + 1);
+  console.log('ok Finish Gate: checks marked regressions only; broken old behavior blocks Agent green, baseline survives test removal/weakening, last green restores');
+  console.log('V2.2 M5 PASS: multi-step Playtest and locked regressions on the real NOTE4 WASM worker.');
+} finally {
+  storage.close();
+  await rm(temp, {recursive: true, force: true});
+}

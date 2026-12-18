@@ -3,6 +3,7 @@ import {Note4Vm} from '../../web/vm.js';
 import {fontData} from './font';
 import {ensureVoiceComponentSource, buildFontPreamble} from './compiler';
 import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual-project.mjs';
+import {lockedRegressionCases, playtestSteps, type PlaytestStep} from './playtest';
 import {existsSync, readFileSync} from 'node:fs';
 
 // wasm takes about 8 ms on the benchmark the device runs in 292 ms.
@@ -58,6 +59,104 @@ const fail = (where: string, log: string, srcForCtx?: string, locate?: (line: nu
 };
 
 export type MockNetMap = Record<string, {status?: number; body?: unknown}>;
+export type VmCheckOptions = {steps?: PlaytestStep[]; lockedPlaytest?: string};
+
+const PLAYTEST_DEVICE_LIMIT_MS = 750;
+const PLAYTEST_EPOCH_MS = Date.UTC(2026, 0, 1);
+
+function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
+  const bundle = spec.js.files ? bundleProject(spec.js) : undefined;
+  const source = bundle?.source ?? spec.js.source;
+  const src = buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
+  const prefixLines = src.slice(0, src.length - source.length).split('\n').length - 1;
+  const locate = bundle ? (line: number) => {
+    const location = resolveBundleLine(bundle, line - prefixLines);
+    return location ? location.path + ':' + location.line : undefined;
+  } : undefined;
+  let elapsed_ms = 0, callbackMs = 0, previous: Uint8Array, index = -1;
+  let network: Extract<PlaytestStep, {type: 'net_mock'}> | undefined;
+  let initial;
+  const evidence = [];
+  const invoke = (where: string, fn: () => number) => {
+    v.clearLog();
+    const start = performance.now();
+    const result = fn();
+    callbackMs += performance.now() - start;
+    if (v.ticks() > TICK_LIMIT || callbackMs * DEVICE_SLOWDOWN > PLAYTEST_DEVICE_LIMIT_MS) {
+      throw Error(where + ': Playtest timed out (750ms estimated device budget per step)');
+    }
+    if (result !== 0) fail(where, v.log(), src, locate);
+    const oob = v.oob();
+    if (oob.count) throw Error(where + ': out-of-bounds drawing at ' + oob.x + ',' + oob.y);
+  };
+  const frame = (step?: PlaytestStep) => {
+    const presented = v.dirty();
+    const pixels = presented ? v.pixels(false) : previous;
+    const changed = !!presented && (!previous || pixels.some((pixel, i) => pixel !== previous[i]));
+    if (!pixels || !pixels.some(pixel => pixel !== pixels[0])) throw Error('Blank Playtest frame');
+    const expectedChange = step?.expect?.changed ?? (step?.type === 'net_mock' ? undefined : true);
+    if (expectedChange !== undefined && changed !== expectedChange) {
+      throw Error(expectedChange ? 'Frozen Playtest frame: expected screen change' : 'Unexpected Playtest screen change');
+    }
+    previous = pixels;
+    const frame_ms = callbackMs;
+    invoke('on_playtest_state', () => v.playtestState());
+    if (v.dirty()) throw Error('on_playtest_state must not present a frame');
+    const json = v.playtestStateJson();
+    let state: any;
+    if (json) {
+      try { state = JSON.parse(json); }
+      catch { throw Error('on_playtest_state returned invalid JSON'); }
+    }
+    for (const [key, value] of Object.entries(step?.expect?.state ?? {})) {
+      if (!state || !Object.hasOwn(state, key) || state[key] !== value) {
+        throw Error('Playtest state mismatch: ' + key);
+      }
+    }
+    return {
+      elapsed_ms, changed, non_blank: true, frame_ms, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
+      memory: v.playtestMemory(), ...(json ? {state} : {}),
+      ...((step?.sketch ?? (!step || step.type === 'key' || step.type === 'touch')) ? {sketch: sketch(pixels)} : {}),
+    };
+  };
+
+  try {
+    v.setClock(PLAYTEST_EPOCH_MS);
+    invoke('on_start', () => v.start(src, {}, spec.js.refresh ?? 'fast', spec.js.asset ? 64 : (spec.js.photos?.length ?? 0)));
+    initial = frame();
+    for (const step of steps) {
+      index++;
+      callbackMs = 0;
+      switch (step.type) {
+        case 'key': invoke('on_key', () => v.key(step.key)); break;
+        case 'touch': invoke('on_touch', () => v.playtestTouch(step.gesture, step.x, step.y, step.end_x ?? step.x, step.end_y ?? step.y)); break;
+        case 'tick':
+          elapsed_ms += step.ms;
+          v.setClock(PLAYTEST_EPOCH_MS + elapsed_ms);
+          invoke('on_tick', () => v.tick());
+          break;
+        case 'net_mock': network = step; break;
+      }
+      if (network) {
+        let delivered = 0;
+        while (v.netQueue.length) {
+          if (delivered++ >= 8) throw Error('Playtest network queue exceeds eight callbacks per step');
+          const {key} = v.netQueue.shift()!;
+          const response = network.responses && Object.hasOwn(network.responses, key) ? network.responses[key] : undefined;
+          if (network.online && !response) throw Error('Missing online Playtest fixture for request: ' + key);
+          const body = response?.body;
+          invoke('on_net', () => v.net(key, response?.status ?? 0, body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body)));
+        }
+      } else if (v.netQueue.length > 8) throw Error('Playtest network queue exceeds eight pending requests');
+      evidence.push({index: index + 1, type: step.type, ...frame(step)});
+    }
+    return {ok: true as const, initial, steps: evidence};
+  } catch (e) {
+    return {ok: false as const, initial, steps: evidence, failed_step: index + 1, error: (e as Error).message};
+  } finally {
+    v.setClock(undefined);
+  }
+}
 
 // Preemptive Worker isolation (A1): prevents infinite or heavy drawing loops inside WASM
 // from blocking the main HTTP/SSE event loop, terminating hung checks after 4.5s wall time.
@@ -81,7 +180,7 @@ function getWorkerEnv() {
   })());
 }
 
-function runInWorker(WorkerCtor: any, workerPath: string, spec: any, mockNet?: MockNetMap): Promise<any> {
+function runInWorker(WorkerCtor: any, workerPath: string, spec: any, mockNet?: MockNetMap, options?: VmCheckOptions): Promise<any> {
   return new Promise((resolve, reject) => {
     let w = checkWorker;
     if (!w) {
@@ -139,7 +238,7 @@ function runInWorker(WorkerCtor: any, workerPath: string, spec: any, mockNet?: M
     w.on('error', onErr);
     w.on('exit', onExit);
     try {
-      w.postMessage({id, spec, mockNet});
+      w.postMessage({id, spec, mockNet, options});
     } catch (e) {
       settled = true;
       cleanup();
@@ -148,21 +247,29 @@ function runInWorker(WorkerCtor: any, workerPath: string, spec: any, mockNet?: M
   });
 }
 
-export function checkJs(spec: any, mockNet?: MockNetMap): Promise<any> {
+export function checkJs(spec: any, mockNet?: MockNetMap, options?: VmCheckOptions): Promise<any> {
   if (pendingChecks >= MAX_PENDING_CHECKS) {
     return Promise.reject(Object.assign(Error('真机校验队列繁忙，请稍后重试'), {status: 429, code: 'CHECK_BUSY'}));
   }
   pendingChecks++;
   const run = queue.then(async () => {
     const env = await getWorkerEnv();
-    return env ? runInWorker(env.Worker, env.workerPath, spec, mockNet) : runCheckDirect(spec, mockNet);
+    return env ? runInWorker(env.Worker, env.workerPath, spec, mockNet, options) : runCheckDirect(spec, mockNet, options);
   });
   queue = run.catch(() => {});
   return run.finally(() => { pendingChecks = Math.max(0, pendingChecks - 1); });
 }
 
-export async function runCheckDirect(spec: any, mockNet?: MockNetMap) {
+export function runPlaytest(spec: any, steps: unknown) {
+  if (!spec.js) throw Error('Playtest requires a JS app');
+  if (new TextEncoder().encode(JSON.stringify(steps)).length > 16384) throw Error('Playtest steps exceed 16 KiB');
+  return checkJs(spec, undefined, {steps: playtestSteps.parse(steps)}) as Promise<ReturnType<typeof replay>>;
+}
+
+export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: VmCheckOptions) {
   const v = await load();
+  if (options?.steps) return replay(v, spec, options.steps);
+  const regressions = lockedRegressionCases(spec.js.files?.['tests/playtest.json'], options?.lockedPlaytest);
   const keys = ['ok', 'up', 'down', 'ok', 'down', 'up', ...(spec.js.wave ? ['wave'] : [])];
   const frames = spec.js.asset ? 64 : (spec.js.photos?.length ?? 0);
   let slowest = 0;
@@ -337,6 +444,13 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap) {
     layoutErrors.push('排查提示：ui.font() 是持久状态，画完 display_lg(48px)/display(36px)/serif(24px) 大字或标题后，务必立刻调用 ui.font(\'sans\') 切回 20px 正文，避免后续文字以超大字号重叠或溢出边框。');
   }
 
+  const regressionCases: string[] = [];
+  for (const test of regressions) {
+    const result = replay(v, spec, test.steps);
+    if (!result.ok) throw Error('Playtest regression ' + test.id + ' failed at step ' + result.failed_step + ': ' + result.error);
+    regressionCases.push(test.id);
+  }
+
   return {
     engine: 'device-mquickjs-wasm',
     slowest_handler_ms_estimate: Math.round(slowest),
@@ -346,6 +460,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap) {
     ...(agInfo.configured ? {agent_configured: true, agent_role: agentRole, agent_tools_probed: agentToolsProbed} : {}),
     oob_pixels: 0,
     finish_gate_passed: layoutErrors.length === 0,
+    ...(regressionCases.length ? {regression_cases: regressionCases} : {}),
     ...(layoutErrors.length ? {layout_errors: layoutErrors} : {}),
     ...(layoutHints.length ? {layout_hints: layoutHints} : {}),
     store_keys: Object.keys(store).length,

@@ -391,6 +391,50 @@ EMSCRIPTEN_KEEPALIVE int vm_net(const char *key, int status, const char *body, s
 }
 EMSCRIPTEN_KEEPALIVE int vm_tick(void) { return ctx ? call("on_tick", NULL) : -1; }
 
+EMSCRIPTEN_KEEPALIVE int vm_playtest_touch(const char *kind, int x, int y, int end_x, int end_y) {
+    if (!ctx) return -1;
+    if (JS_IsUndefined(JS_GetPropertyStr(ctx, JS_GetGlobalObject(ctx), "on_touch"))) return 0;
+    if (JS_StackCheck(ctx, 7)) { report_error(); return -1; }
+    JS_PushArg(ctx, JS_NewInt32(ctx, end_y));
+    JS_PushArg(ctx, JS_NewInt32(ctx, end_x));
+    JS_PushArg(ctx, JS_NewInt32(ctx, y));
+    JS_PushArg(ctx, JS_NewInt32(ctx, x));
+    JS_PushArg(ctx, JS_NewString(ctx, kind));
+    JS_PushArg(ctx, JS_GetPropertyStr(ctx, JS_GetGlobalObject(ctx), "on_touch"));
+    JS_PushArg(ctx, JS_NULL);
+    ticks = 0;
+    if (JS_IsException(JS_Call(ctx, 5))) { report_error(); return -1; }
+    return 0;
+}
+
+static char playtest_state[1025];
+EMSCRIPTEN_KEEPALIVE const char *vm_playtest_state_out(void) { return playtest_state; }
+EMSCRIPTEN_KEEPALIVE int vm_playtest_state(void) {
+    playtest_state[0] = 0;
+    if (!ctx) return -1;
+    if (JS_IsUndefined(JS_GetPropertyStr(ctx, JS_GetGlobalObject(ctx), "on_playtest_state"))) return 0;
+    if (JS_StackCheck(ctx, 2)) { report_error(); return -1; }
+    JS_PushArg(ctx, JS_GetPropertyStr(ctx, JS_GetGlobalObject(ctx), "on_playtest_state"));
+    JS_PushArg(ctx, JS_NULL);
+    ticks = 0;
+    JSValue r = JS_Call(ctx, 0);
+    if (JS_IsException(r)) { report_error(); return -1; }
+    if (JS_IsUndefined(r)) return 0;
+    JSCStringBuf buf;
+    size_t len = 0;
+    const char *s = JS_IsString(ctx, r) ? JS_ToCStringLen(ctx, &len, r, &buf) : NULL;
+    if (!s || !len || len >= sizeof(playtest_state) || memchr(s, 0, len)) {
+        const char msg[] = "on_playtest_state must return a JSON string of at most 1024 bytes";
+        log_write(NULL, msg, sizeof(msg) - 1);
+        return -1;
+    }
+    memcpy(playtest_state, s, len);
+    playtest_state[len] = 0;
+    return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE size_t vm_js_heap_capacity(void) { return sizeof(mem); }
+
 static char vm_ag_out[6144];
 EMSCRIPTEN_KEEPALIVE int vm_agent_configured(void) { return ctx && ag_configured ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int vm_agent_tool_count(void) { return ag_configured ? ag_tool_count : 0; }

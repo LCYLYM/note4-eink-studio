@@ -18,6 +18,12 @@ const projectTools = [
     parameters: {type: 'object', properties: {items: {type: 'array', maxItems: 3, items: {type: 'string', maxLength: 14}}}, required: ['items']}},
 ];
 
+function finishGateSummary(report: any) {
+  const cases = report.js?.regression_cases;
+  return cases?.length ? 'WASM Finish Gate + Playtest regressions passed: ' + cases.join(', ')
+    : 'WASM Finish Gate passed; no Playtest regressions declared';
+}
+
 function parseToolArgs(raw: unknown): Record<string, any> {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, any>;
   const text = String(raw ?? '').trim();
@@ -296,7 +302,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           if (changedNow && latest.spec.js?.files && checked?.ok === true) {
             task.steps.push({tool: 'platform_final_check', result: toolReceipt(checked), at: Date.now()});
             const green = await s.recordProjectGate(auth.id, latest.id, latest.rev, auth.works, 'green',
-              task.message, 'WASM Finish Gate passed; scripted Playtest not run', task.next_suggestions);
+              task.message, finishGateSummary(checked), task.next_suggestions);
             task.last_green_rev = green.rev;
           }
           task.state = 'completed';
@@ -310,7 +316,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         } catch (e: any) {
           if (e?.pauseInsteadOfFail || e?.message === 'CANCELLED') throw e;
           live();
-          if (task.plan || s.work(auth.id, task.work_id, auth.works).spec.js?.files) {
+          if (task.plan || initial.spec.js?.files || s.work(auth.id, task.work_id, auth.works).spec.js?.files) {
             projectFailure = task.project_failure = trackProjectError(projectFailure, e.message);
           }
           messages.push({
@@ -366,7 +372,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
                   live();
                   const green = await s.recordProjectGate(auth.id, current.id, current.rev, auth.works, 'green',
-                    plan.find(step => step.id === args.id)!.title, 'WASM Finish Gate passed; scripted Playtest not run', suggestions);
+                    plan.find(step => step.id === args.id)!.title, finishGateSummary(report), suggestions);
                   task.last_green_rev = green.rev;
                   delete task.project_failure;
                   projectFailure = undefined;

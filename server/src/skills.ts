@@ -12,6 +12,7 @@ export const SKILLS = {
       '当前作品与版本已由平台提供，不要重复读取未变化数据。' +
       '对已有 JS 代码做增量修改时优先用 edit_source（精准查找替换，避免整文件重写丢功能、也更省额度）；新建或整体换模板时用 patch_fields；改完用 check_work 验证通过后简短结束，不要重复成功校验，也不要自行 build（用户网页按钮会构建）。' +
       '复杂应用或游戏先用 plan，再按 plan_step 的 start → verify 推进。用 patch_fields 建立 js.files（例如 project.md、state.js、logic.js、ui.js），现有虚拟文件用 read_file / edit_file，不改生成的 js.source。计划确立和验证里程碑时更新 project.md：记录目标、不变量、已验契约和已知坑点，不超过 4 KiB。绿灯版本可用 next_suggestions 附上至多三条可执行短建议。' +
+      '用 run_playtest 回放交互。步骤示例：{type:"key",key:"ok"}、{type:"touch",gesture:"tap",x:20,y:30}（drag 还需 end_x、end_y）、{type:"tick",ms:500}、{type:"net_mock",online:false}（在线用 responses:{请求键:{status:200,body:数据}}）。可用 expect:{changed:false,state:{score:1}} 验证静默操作或状态；on_playtest_state() 仅返回 JSON.stringify 的状态摘要，不修改应用。将关键用例保存到 tests/playtest.json 的 {cases:[{id,regression:true,steps}]}；绿灯后这些用例不能删改，后续门禁自动重跑。' +
       '修复错误时根据具体字段与版本修改；同类失败不盲目重复。完整保留用户未要求改变的内容和输入。' +
       '后台服务创建用 draft_service，省略 service_id 和 base_rev，平台自动生成并绑定当前作品；更新用 update_service 与已返回 ID，随后 check_service。后台 JS 用标准 await，无轮询、常驻连接、Agent 循环；提供独立 expected 样例。权限发布和设备推送由网页按钮触发。',
   },
