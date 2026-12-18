@@ -131,3 +131,48 @@
 ### 下一步：M5
 
 只留「说」「写」两个许愿入口；用确定性本地 Agent 状态机管理草稿、组件选择及隔离前后预览，确认才写入、取消不改原作、保存可撤销，并覆盖离线手动流程及异常恢复。
+
+## M5：本地许愿、手动编辑和隔离预览
+
+- 基线：`56cf436`（M4）；Node.js `v24.21.0`、Chrome `154.0.8037.93`。独立入口 [`/wish.html`](../web/wish.html) 只显示「说」「写」及对应 SVG，不改 Studio 首页或旧设备端点。
+- [本地状态机](../shared/unified-app/local-agent.mjs) 以 M2 喝水作品为起点：「写」或成功转写生成标题草稿，手动可选择与上下移动组件、添加/移除可选说明、调整默认目标和按键动作。结构化提案必须通过 M2 验证且与当前数据结构兼容，不执行远程模型或任意代码。
+- 预览用打开时的时钟和独立临时 KV。改前/改后保持同一天、同杯数，切换后仍保留试按产生的临时计数；返回编辑后重新打开预览会丢弃试按。只在确认时原子保存声明和撤销副本，保留原作正式数据。取消不写，保存完成页可以撤销当次保存。
+- 页面加载后，手动流程无需网络。浏览器 `localStorage` 是此独立页面的正式作品存储，不同步到服务器或设备。「说」仅在用户选择后请求浏览器语音识别，无法识别时可重试或改用「写」；手动路径不访问 ASR。[浏览器模块](../web/wish-agent.js) 由 `node tools/m5-local-agent-test.mjs --write-browser` 生成，测试核对与源码逐字节一致。
+
+### 已实跑看到
+
+| 命令 | 预期 | 实测与证据 |
+| --- | --- | --- |
+| `node tools/m5-local-agent-test.mjs` | 覆盖状态切换、草稿修改、预览与正式 KV 隔离、确认/取消/撤销、异常恢复、浏览器模块同步。 | `M5 PASS: deterministic local agent and browser module; manual flow offline.` [断言](../tools/m5-local-agent-test.mjs)记录手动流程 0 次网络调用。 |
+| `node "$HOME/note4-m5-browser-smoke.mjs"`（仓外一次性 Chrome CDP 检查） | 仅显示两个 SVG 入口；页面加载后断网，继续语音失败转写、重排、预览和保存。 | `Chrome PASS: two SVG wish entries; offline voice fallback, edit/reorder, same-count comparison, isolated trial, save and undo; 0 requests after page load.` 截图位于 `$HOME/note4-m5-wish-blank.png` 与 `$HOME/note4-m5-wish-preview.png`。 |
+| `node tools/m4-gateway-share-test.mjs` | 网关和私密导入行为保持。 | `M4 PASS: NOTE next Worker routes, offline ASR adapter/mock and private import policy; no live ASR.` |
+| `node tools/m3-run-host.mjs` | 三路线状态和显示一致。 | `M3 PASS: 8/8 scenarios, 18 state/display checkpoints per variant; Host C only.` |
+| `node tools/m2-water-replay.mjs` | 声明、ES5 沙箱和旧机 WASM 仍通过。 | `M2 PASS: 8/8 scenarios; unified reference runtime + ES5 sandbox + legacy NOTE4 WASM`。 |
+| `node tools/scan-templates.mjs --check` | 48 款作品清单不变。 | 网站原始 48、去重 48，缺失/重复为空，与 README 一致。 |
+| `npm run check` | TypeScript 检查通过。 | `tsc --noEmit` 退出码 0。 |
+
+### 测出失败
+
+- 首轮本地测试发现预览 KV 适配器把保存回调的应用 ID 当作值，已有记录无法打开预览；按 M2 的 `save(appId, value)` 签名修正并复跑。
+- 预期负例：无效提案、超范围参数、坏的持久数据均被拒绝；模拟读取、保存、撤销失败和并发更改不覆盖正式记录。语音失败可重试或改用「写」，过时回调不改变草稿。
+
+### 未真跑过
+
+- 实机待验：两代兼容、48 款作品、安装更新回退、断电持久化、墨水刷新与触控、录音质量、弱网重传、内存峰值、功耗和长时稳定性。
+- 未用真实麦克风验证成功转写；未用摄像头扫码。独立网页没有离线安装缓存，断网验证从已打开的页面开始。未部署 Worker，未构建或验证新机 .zxa / Wasm。
+
+### 外部卡住
+
+- 仍需 M3 锁定工具链、[M3 实机包验证](m3-abc-comparison.md)及真实设备。M4 DeepSeek ASR 的授权和网络可用性仍未实跑。M5 手动流程不依赖这些前置条件。
+
+### M1–M5 总结与下一步
+
+| 阶段 | 已验证 | 尚未验证 |
+| --- | --- | --- |
+| M1 | 48 款作品清点、去重及旧机 WASM 回归。 | 48 款逐一实机验收。 |
+| M2 | 统一声明、旧机 ES5 生成、8 场景固定时钟回放。 | 新机执行和双代安装回归。 |
+| M3 | A/B/C 三路线在主机 C 状态、显示、资源指标对照。 | 目标构建、包校验、新机 Wasm 和实机。 |
+| M4 | Worker 路由离线录音合并、重传、清理及私密导入策略。 | 真实 ASR、弱网、实物扫码和部署。 |
+| M5 | 本地 Agent、隔离预览、确认/取消/撤销；已打开页面断网后可全手动完成。 | 成功的真实语音识别及设备集成。 |
+
+下一步先恢复 M3 双交叉工具链并构建、校验候选 .zxa；随后把录音、导入与本地编辑串入两代设备验收，不把主机或浏览器结果当作真机通过。
