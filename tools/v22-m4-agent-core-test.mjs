@@ -310,6 +310,8 @@ try {
   assert.equal(autoRepair.task.state, 'completed', autoRepair.task.error);
   assert.equal(autoRepair.task.check.js.finish_gate_passed, true);
   assert.match(autoRepair.inputs[2].messages.at(-1).content, /deterministic-final-check.*on_start: out-of-bounds drawing near x=400, y=24/);
+  const [boundsHint] = JSON.parse(autoRepair.inputs[2].messages.at(-1).content).fix_hints;
+  assert.deepEqual([boundsHint.code, boundsHint.x, boundsHint.y], ['SCREEN_BOUNDS', 400, 24]);
   console.log('ok Agent repair: a legacy single-file draft cannot finish with off-screen artwork and receives actionable repair feedback');
 
   const restoredRev = current().rev;

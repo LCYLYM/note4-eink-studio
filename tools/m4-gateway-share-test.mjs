@@ -198,6 +198,9 @@ try {
     createHash('sha256').update(new URL(valid.link).hash.slice(1)).digest('hex'));
   const remix = await check(share('create', {kind: 'declarative', definition, parentDigest: valid.digest}, owner), 201);
   assert.equal((await check(resolve(remix.studioLink), 200)).parentDigest, valid.digest);
+  const next = await check(share('create', {kind: 'declarative', definition, parentDigest: remix.digest, ancestors: [valid.digest]}, owner), 201);
+  assert.deepEqual((await check(resolve(next.studioLink), 200)).ancestors, [valid.digest]);
+  await check(share('create', {kind: 'declarative', definition, parentDigest: valid.digest, ancestors: ['not-a-digest']}, owner), 400);
   await check(resolve(valid.link.replace(origin, 'https://untrusted.example.test')), 400);
   await check(share('import', {link: valid.link}, '', 'https://untrusted.example.test/api/note-next/'), 403);
   await check(resolve(valid.link + '?redirect=1'), 400);

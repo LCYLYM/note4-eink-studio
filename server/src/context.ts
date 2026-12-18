@@ -56,7 +56,7 @@ export function workWriteReceipt(work: any, changedFields: string[], extra: Reco
 export function toolReceipt(value: any) {
   if (!value || typeof value !== 'object') return value;
   const keep = [
-    'ok', 'id', 'rev', 'state', 'revision', 'error', 'code', 'next_action',
+    'ok', 'id', 'rev', 'state', 'revision', 'error', 'code', 'fix_hints', 'next_action',
     'checks', 'results', 'byte_length', 'source_bytes', 'edits_applied',
     'changed_fields', 'build_id', 'service_id', 'fingerprint', 'network', 'hardware',
     'path', 'start', 'end', 'total_lines', 'finish_gate_passed', 'engine_check', 'plan', 'last_green_rev', 'next_suggestions', 'failed_step', 'einkSummary', 'coachingHints', 'changeset',
@@ -77,6 +77,7 @@ export function toolReceipt(value: any) {
       regression_cases: value.js.regression_cases,
       einkSummary: value.js.einkSummary,
       layout_errors: value.js.layout_errors?.slice(0, 4),
+      ...(value.js.fix_hints?.length ? {fix_hints: value.js.fix_hints} : {}),
     };
   }
   if (Array.isArray(value.matches)) {

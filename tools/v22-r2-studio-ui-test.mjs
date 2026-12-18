@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 import {createApiAdapter} from '../web/api-adapter.js';
+import {adapterSdkStatus, sdkPreamble} from '../web/sdk-compat.js';
+import {lineageHtml} from '../web/lineage.js';
 
 const source = await readFile(new URL('../web/studio.js', import.meta.url), 'utf8');
 const apiUrl = 'https://provider.example.test/data';
@@ -27,6 +29,40 @@ const limited = createApiAdapter({maxBytes: 5, fetcher: async () => new Response
 assert.deepEqual(await limited(netRequest), {status: -1, body: '', error: 'too-large'});
 assert.deepEqual(await limited({...netRequest, url: 'data:,unsafe'}), {status: 0, body: '', error: 'invalid-url'});
 console.log('PASS: browser API adapter preserves HTTP status, bounds bytes and retries only anonymous reads');
+
+const publishCalls = [];
+const publishTest = runInNewContext(source.slice(source.indexOf('async function publish()'), source.indexOf("usb.addEventListener('disconnected'")) + '\npush', {
+  S: {config: {dev_mode: true}, work: {id: 'work', rev: 7}},
+  usb: {device: null}, device: () => ({id: 'paired', wifi: true, sync_minutes: 5}),
+  api: async (...args) => { publishCalls.push(args); return {build_id: 'build'}; },
+  renderLive() {}, render() {}, loadDevices() {}, tell() {}, syncName() {}, UPDATE_TIP: '',
+});
+await publishTest();
+assert.equal(JSON.stringify(publishCalls), JSON.stringify([
+  ['/works/work/build', 'POST', {base_rev: 7}], ['/devices/paired/install', 'POST', {build_id: 'build'}],
+]));
+let at = 0, offline = false;
+const publicRequest = {...netRequest, registered: true, url: 'https://api.github.com/repos/a/b'};
+const savedBody = '{"full_name":"a/b","stargazers_count":1}';
+const cachedAdapter = createApiAdapter({now: () => at, fetcher: async () => {
+  if (offline) throw Error('offline');
+  return new Response(savedBody);
+}});
+assert.equal((await cachedAdapter(publicRequest)).body, savedBody);
+at += 1000;
+offline = true;
+const stale = await cachedAdapter(publicRequest);
+assert.deepEqual(stale, {status: 200, body: savedBody, stale: true, error: 'network'});
+assert.deepEqual(await cachedAdapter(publicRequest), stale);
+at += 1000;
+const miss = await cachedAdapter({...publicRequest, url: 'https://api.github.com/repos/a/c'});
+assert.equal(miss.body, '');
+const resultOf = status => JSON.stringify(runInNewContext(sdkPreamble() + '\nnet.result(status)', {net: {}, ui: {}, status}));
+assert.equal(resultOf(adapterSdkStatus(stale)), '{"ok":true,"stale":true,"error":null}');
+assert.equal(resultOf(adapterSdkStatus(miss)), '{"ok":false,"stale":false,"error":"network"}');
+assert.match(lineageHtml({digest: 'c'.repeat(64), parentDigest: 'b'.repeat(64), ancestors: ['a'.repeat(64)]}),
+  /aaaaaaa<\/code>.*bbbbbbb<\/code>.*ccccccc<\/code>/);
+assert.equal(lineageHtml({digest: '<img>'}), '');
 
 const handlers = new Map(), elements = new Map(), requests = [], sent = [], reloads = [];
 const classList = {add() {}, remove() {}};

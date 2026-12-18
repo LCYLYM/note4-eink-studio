@@ -1,3 +1,4 @@
+import {lineageHtml} from './lineage.js';
 import {shareReference} from './share-reference.js';
 
 const el = (tag, text) => Object.assign(document.createElement(tag), text ? {textContent: text} : {});
@@ -173,22 +174,23 @@ export function sharePreview(ref, onImport) {
     open.disabled = true;
     dialog.append(image, open);
     say('正在生成预览…');
-    request('preview', ref).then(({image: bitmap}) => {
+    request('preview', ref).then(({image: bitmap, ...lineage}) => {
       if (!dialog.open) return;
       image.src = bitmap;
       image.hidden = false;
+      if (lineage.parentDigest) image.insertAdjacentHTML('afterend', lineageHtml(lineage));
       open.disabled = false;
       say('');
     }).catch(error => say(error.message));
   });
 }
 
-export function shareDialog(definition, parentDigest) {
+export function shareDialog(definition, parentDigest, ancestors) {
   modal('分享作品', (dialog, say) => {
     const create = click('创建分享链接', async () => {
       create.disabled = true;
       try {
-        const share = await request('create', {kind: 'declarative', definition, parentDigest});
+        const share = await request('create', {kind: 'declarative', definition, parentDigest, ancestors});
         if (!dialog.open) return;
         const field = el('input');
         field.value = share.studioLink;

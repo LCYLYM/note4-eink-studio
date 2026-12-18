@@ -5,6 +5,8 @@
   "legacyAbi": 3,
   "compatibleAbis": [3],
   "optionalApis": [{"namespace":"ui","name":"dirty","fallback":"present"}],
+  "adapterStatuses": {"stale": -100, "network": -101, "timeout": -102, "too-large": -103, "response-shape": -104, "rate-limit": -105, "unregistered-api": -106, "invalid-url": -107},
+  "shims": [{"namespace":"net","signature":"result(status)"}],
   "aliases": [
     { "abi": 3, "namespace": "ui", "name": "refresh", "replacement": "present" }
   ],

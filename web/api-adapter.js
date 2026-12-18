@@ -22,10 +22,17 @@ async function readText(response, limit) {
   } finally { reader.releaseLock(); }
 }
 
-export function createApiAdapter({fetcher = fetch, timeoutMs = 15000, maxBytes = MAX_BYTES} = {}) {
+export function createApiAdapter({fetcher = fetch, timeoutMs = 15000, maxBytes = MAX_BYTES, now = Date.now} = {}) {
   const lastRequest = new Map();
+  const cache = new Map();
   return async ({url, method, headers, body, registered = false}) => {
     const signal = AbortSignal.timeout(timeoutMs);
+    let cached;
+    const fail = (status, error) => {
+      if (!cached) return {status, body: '', error};
+      cached.error = error;
+      return {status: cached.status, body: cached.body, stale: true, error};
+    };
     try {
       const parsed = new URL(url);
       if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password) {
@@ -35,9 +42,15 @@ export function createApiAdapter({fetcher = fetch, timeoutMs = 15000, maxBytes =
       const adapter = registered ? publicAdapter({url, method, headers, body}) : undefined;
       if (registered && !adapter) return {status: 0, body: '', error: 'unregistered-api'};
       if (adapter) {
-        const now = Date.now();
-        if (now - (lastRequest.get(adapter.id) ?? -Infinity) < adapter.minIntervalMs) return {status: 0, body: '', error: 'rate-limit'};
-        lastRequest.set(adapter.id, now);
+        const entry = cache.get(adapter.id);
+        const accept = Object.entries(headers).find(([name]) => name.toLowerCase() === 'accept')?.[1];
+        if (entry?.url === parsed.href && entry.accept === accept) cached = entry;
+        const at = now();
+        if (at - (lastRequest.get(adapter.id) ?? -Infinity) < adapter.minIntervalMs) {
+          if (cached?.error) return fail(0, cached.error);
+          return cached ? {status: cached.status, body: cached.body, error: null} : {status: 0, body: '', error: 'rate-limit'};
+        }
+        lastRequest.set(adapter.id, at);
       }
       const init = {method, headers, body: body || undefined, signal, credentials: adapter ? 'omit' : 'same-origin',
         redirect: anonymous && !adapter ? 'follow' : 'error', referrerPolicy: 'no-referrer'};
@@ -49,9 +62,12 @@ export function createApiAdapter({fetcher = fetch, timeoutMs = 15000, maxBytes =
       const text = await readText(response, adapter ? Math.min(adapter.maxBytes, maxBytes) : maxBytes);
       if (text === null) return {status: -1, body: '', error: 'too-large'};
       if (adapter && response.ok && !adapterResponseMatches(adapter, text)) return {status: 0, body: '', error: 'response-shape'};
+      if (adapter && response.ok) cache.set(adapter.id, {url: parsed.href,
+        accept: Object.entries(headers).find(([name]) => name.toLowerCase() === 'accept')?.[1], status: response.status, body: text});
+      if (adapter && cached && response.status >= 500) return fail(response.status, 'http');
       return {status: response.status, body: text, error: response.ok ? null : 'http'};
     } catch {
-      return {status: 0, body: '', error: signal.aborted ? 'timeout' : 'network'};
+      return fail(0, signal.aborted ? 'timeout' : 'network');
     }
   };
 }
