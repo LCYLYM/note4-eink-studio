@@ -1,7 +1,7 @@
 import {boundedBody} from './note-next-voice';
 import {digest} from './ota';
 import {studioError} from './studio-confirm';
-import {canonical, nextPins, nextUnavailable, targetScreen, type TargetCapability, type TargetKey} from './target-state';
+import {canonical, dailyCounterChecks, nextPins, nextUnavailable, targetScreen, type Check, type TargetCapability, type TargetKey} from './target-state';
 
 export const MAX_ZXA_BYTES = 900_000;
 export const sha256 = /^[0-9a-f]{64}$/;
@@ -15,7 +15,7 @@ export class NextTarget {
     if (!this.binding) return null;
     try {
       return await this.binding.fetch(new Request('https://next-target.internal' + path, {
-        ...init, redirect: 'error', signal: AbortSignal.timeout(30_000)
+        ...init, redirect: 'error', signal: AbortSignal.timeout(path === '/build' ? 240_000 : path === '/replay' ? 55_000 : 30_000)
       }));
     } catch {
       return null;
@@ -90,6 +90,16 @@ export class NextTarget {
         response.headers.get('x-wasm-sha256') !== wasm) return {reason: 'REPLAY_FAILED' as const};
     const pixels = new Uint8Array(width * height);
     for (let i = 0; i < pixels.length; i++) pixels[i] = ((packed[i >> 2] >> (6 - 2 * (i & 3))) & 3) * 85;
-    return {pixels};
+    const header = response.headers.get('x-replay-checks') ?? '[]';
+    let checks: Check[];
+    try {
+      if (header.length > 512) throw Error('Unbounded replay checks');
+      const result = JSON.parse(header);
+      if (!Array.isArray(result) || result.length > dailyCounterChecks.length ||
+          result.some(c => !dailyCounterChecks.some(id => c?.id === id) || !['pass', 'fail'].includes(c.status)) ||
+          new Set(result.map(c => c.id)).size !== result.length) throw Error('Invalid replay checks');
+      checks = result.map(({id, status}) => ({id, status}));
+    } catch { return {reason: 'REPLAY_FAILED' as const}; }
+    return {pixels, checks};
   }
 }

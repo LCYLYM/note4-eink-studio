@@ -154,10 +154,47 @@ async function replay(snapshot) {
     const bytes = await response.arrayBuffer();
     const pkg = await readZxa(new File([bytes], 'snapshot.zxa'));
     now = startTime;
-    const pixels = session(await WebAssembly.instantiate(pkg.module), pkg).drive('start');
+    const player = session(await WebAssembly.instantiate(pkg.module), pkg);
+    const pixels = player.drive('start');
+    const checks = [];
+    const asset = pkg.assets.find(item => item.path === 'water-tracker.ink')?.content;
+    if (asset) {
+      const operations = [];
+      let offset = 14;
+      for (let i = 0; i < 4; i++) offset += 1 + asset[offset];
+      for (let i = 0; i < asset[13]; i++) {
+        operations.push(asset[offset]);
+        offset += 4 + asset[offset + 3];
+      }
+      const observe = () => state(files.get(pkg.info.id)?.bytes);
+      const target = new DataView(asset.buffer, asset.byteOffset).getUint16(4, true);
+      const record = (id, test) => {
+        try { checks.push({id, status: test() ? 'pass' : 'fail'}); }
+        catch { checks.push({id, status: 'fail'}); }
+      };
+      record('daily-counter.cold-start', () => observe().count === 0 && observe().params.dailyTarget === target);
+      let focus = 0;
+      const tap = index => {
+        for (let steps = 0; focus !== index && steps < operations.length; steps++) {
+          player.drive('down');
+          focus = (focus + 1) % operations.length;
+        }
+        player.drive('ok');
+      };
+      const increment = operations.indexOf(1), undo = operations.indexOf(2);
+      if (increment !== -1) record('daily-counter.increment', () => {
+        tap(increment);
+        return observe().count === 1 && observe().undoStack[0] === 0;
+      });
+      if (increment !== -1 && undo !== -1) record('daily-counter.undo', () => {
+        tap(undo);
+        return observe().count === 0 && observe().undoStack.length === 0;
+      });
+    }
     let binary = '';
     for (let i = 0; i < pixels.length; i += 8192) binary += String.fromCharCode(...pixels.subarray(i, i + 8192));
-    return {digest: await hash(bytes), packed_frame: btoa(binary)};
+    const target = pkg.info.targets.find(item => item.series === 'note' && item.model === 'zectrix-note');
+    return {digest: await hash(bytes), wasm_sha256: pkg.info.sha256[target.simulator], packed_frame: btoa(binary), checks};
   }
 
   for (const [variant, id] of Object.entries(ids)) {

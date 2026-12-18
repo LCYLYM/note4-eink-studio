@@ -16,6 +16,7 @@ import {sdkPreamble} from '../../web/sdk-compat.js';
 import {assertSdkSource} from './sdk-check';
 import {finishError, finishHints} from './finish-diagnostic';
 import {adapterResponseMatches, publicAdapter} from '../../web/public-adapters.js';
+import {dailyCounterChecks, type Check} from './target-state';
 const sdkScreen = sdk.screen;
 
 export function grayscalePng(width: number, height: number, data: Uint8Array) {
@@ -25,7 +26,7 @@ export function grayscalePng(width: number, height: number, data: Uint8Array) {
   return 'data:image/png;base64,' + btoa(binary);
 }
 
-export async function note4TargetFrame(bytes: ArrayBuffer) {
+export async function note4TargetFrame(bytes: ArrayBuffer, definition?: any) {
   const view = new DataView(bytes);
   const manifestEnd = 12 + view.getUint32(4, true);
   const decoder = new TextDecoder();
@@ -33,12 +34,35 @@ export async function note4TargetFrame(bytes: ArrayBuffer) {
   if (manifest.template !== 'js') throw Error('JS preview is required');
   const v = await load();
   const source = decoder.decode(bytes.slice(manifestEnd, bytes.byteLength - (manifest.asset_bytes ?? 0)));
-  v.setClock(0);
+  v.setClock(definition ? Date.UTC(2026, 11, 17, 15, 59) : 0);
   try {
     if (v.start(source, {}, manifest.refresh, manifest.frames ?? 0) !== 0 || !v.dirty() || v.oob().count) {
       throw Error('The NOTE4 VM did not produce an in-bounds frame');
     }
-    return grayscalePng(sdkScreen.width, sdkScreen.height, v.pixels(false).map(gray => gray * 17));
+    const image = grayscalePng(sdkScreen.width, sdkScreen.height, v.pixels(false).map(gray => gray * 17));
+    const checks: Check[] = [];
+    if (definition) {
+      const operations = definition.components.find((c: any) => c.type === 'actionList').items
+        .map(({action}: {action: string}) => definition.actions[action].op);
+      const observe = () => JSON.parse(v.store().unified_state);
+      const record = (id: string, test: () => boolean) => {
+        try { checks.push({id, status: test() ? 'pass' : 'fail'}); }
+        catch { checks.push({id, status: 'fail'}); }
+      };
+      record(dailyCounterChecks[0], () => observe().count === 0 &&
+        observe().params[definition.stateSchema.targetParam] === definition.params[definition.stateSchema.targetParam].default);
+      let focus = 0;
+      const tap = (index: number) => {
+        for (; focus !== index; focus = (focus + 1) % operations.length) {
+          if (v.key('down') !== 0 || v.oob().count) return false;
+        }
+        return v.key('ok') === 0 && !v.oob().count;
+      };
+      const increment = operations.indexOf('increment'), undo = operations.indexOf('undo');
+      if (increment !== -1) record(dailyCounterChecks[1], () => tap(increment) && observe().count === 1 && observe().undoStack[0] === 0);
+      if (increment !== -1 && undo !== -1) record(dailyCounterChecks[2], () => tap(undo) && observe().count === 0 && !observe().undoStack.length);
+    }
+    return {image, checks};
   } finally {
     v.setClock(undefined);
   }

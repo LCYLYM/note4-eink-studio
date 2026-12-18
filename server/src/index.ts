@@ -50,7 +50,7 @@ export default {async fetch(r:Request,e:Env){const u=new URL(r.url);if(u.pathnam
 export class Platform {
  ctx:DurableObjectState;env:Env;
  inspectSdkMigration=inspectSdkMigration;
- inspectTargetState(work:{id:string;rev:number;spec:any},target:Target){return inspectTargetState(new TargetRoutes(this).attach(work),target);}
+ inspectTargetState=(work:{id:string;rev:number;spec:any},target:Target)=>inspectTargetState(new TargetRoutes(this).attach(work),target);
  private noteNext?:NoteNext;
  accounts=new Accounts(this as any);budget=new Budget(this as any);hosted=new Hosted(this);router=new ModelRouter(this);relay=new RelayHub(this);
  listeners=new Map<string,Set<(value:any)=>void>>();

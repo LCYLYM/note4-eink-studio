@@ -4,6 +4,7 @@ import {digest} from './ota';
 export type Target = 'note4-nd4a' | 'next-zxa';
 export type TargetKey = {work_id: string; rev: number; target: Target};
 export type Check = {id: string; status: 'pass' | 'fail' | 'not_checked'; code?: string; message?: string};
+export const dailyCounterChecks = ['daily-counter.cold-start', 'daily-counter.increment', 'daily-counter.undo'] as const;
 export type Evidence = {
   target: Target; rev: number; level: 'static' | 'simulated' | 'browser_wasm' | 'native_device';
   checks: Check[]; digest: string; recorded_at: number;

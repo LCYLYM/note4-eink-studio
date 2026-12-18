@@ -20,6 +20,8 @@ const elfSha = hash('fixture ELF metadata');
 const wasmSha = hash('fixture Wasm metadata');
 const packed = new Uint8Array(120 * 800).fill(0b00011011);
 let available = false, wrongReplayDigest = false;
+let failedCase = false;
+const checkIds = ['daily-counter.cold-start', 'daily-counter.increment', 'daily-counter.undo'];
 
 try {
   const outfile = join(temp, 'platform.mjs');
@@ -45,7 +47,8 @@ try {
       }
       case '/replay': {
         assert.equal(hash(new Uint8Array(await request.arrayBuffer())), pkgSha);
-        return new Response(packed, {headers: {'x-package-sha256': wrongReplayDigest ? elfSha : pkgSha, 'x-wasm-sha256': wasmSha}});
+        return new Response(packed, {headers: {'x-package-sha256': wrongReplayDigest ? elfSha : pkgSha, 'x-wasm-sha256': wasmSha,
+          'x-replay-checks': JSON.stringify(checkIds.map(id => ({id, status: failedCase && id.endsWith('.undo') ? 'fail' : 'pass'})))}});
       }
       default: throw Error('Unexpected private binding call');
     }
@@ -119,6 +122,12 @@ try {
   wrongReplayDigest = true;
   assert.equal((await preview(next, newBuild.build.build_id)).preview.reason, 'REPLAY_FAILED');
   wrongReplayDigest = false;
+  failedCase = true;
+  const failure = await preview(next, newBuild.build.build_id);
+  assert.equal(failure.reason, 'CHECKS_BLOCKED');
+  assert.deepEqual(failure.evidence.checks.at(-1), {id: checkIds.at(-1), status: 'fail'});
+  failedCase = false;
+  assert.equal((await preview(next, newBuild.build.build_id)).reason, 'NO_NATIVE_EVIDENCE');
   for (const [target, record, renderer, level, width, height] of [
     [legacy, oldBuild, 'note4_vm', 'simulated', 400, 300], [next, newBuild, 'next_browser_wasm', 'browser_wasm', 480, 800]
   ]) {
@@ -131,7 +140,10 @@ try {
     assert.equal(result.evidence.digest, record.evidence.digest);
     const inspection = await inspectTargetState(platform.work('dev-user', initial.id), target);
     assert.equal(inspection.evidence.level, level);
-    assert.deepEqual(await platform.inspectTargetState({id: unified.id, rev, spec: unified.spec}, target), inspection);
+    assert.deepEqual(inspection.evidence.checks.filter(c => c.id.startsWith('daily-counter.')),
+      checkIds.map(id => ({id, status: 'pass'})));
+    const detached = platform.inspectTargetState;
+    assert.deepEqual(await detached({id: unified.id, rev, spec: unified.spec}, target), inspection);
     assert.equal(inspection.deliverable, false);
     assert.equal(inspection.last_green_rev, undefined);
   }

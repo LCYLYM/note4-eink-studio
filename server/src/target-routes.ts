@@ -260,22 +260,24 @@ export class TargetRoutes {
     if (bytes.byteLength !== build.artifact.byte_length || await digest(bytes) !== build.artifact.digest) {
       return unsupported('REPLAY_FAILED');
     }
-    let image: string, level: 'simulated' | 'browser_wasm';
+    let image: string, executed: Check[], level: 'simulated' | 'browser_wasm';
     if (target === 'next-zxa') {
       const replay = await this.next.replay(bytes, build.artifact.digest, build.artifact.payloads!.wasm_sha256);
       if (replay.reason) return unsupported(replay.reason);
       image = grayscalePng(snapshot.screen.width, snapshot.screen.height, replay.pixels!);
+      executed = replay.checks!;
       level = 'browser_wasm';
     } else {
-      try { image = await note4TargetFrame(bytes); }
+      try { ({image, checks: executed} = await note4TargetFrame(bytes, work.spec.unified_project?.definition)); }
       catch { return unsupported('REPLAY_FAILED'); }
       level = 'simulated';
     }
-    const checks: Check[] = [...packageChecks(target), {id: 'preview_frame', status: 'pass'}];
+    const checks: Check[] = [...packageChecks(target), {id: 'preview_frame', status: 'pass'}, ...executed];
     const evidence: Evidence = auth.works
       ? {target, rev: work.rev, level, digest: build.artifact.digest, recorded_at: Date.now(), checks}
       : this.persistEvidence(auth.id, build, level, checks);
-    return json({...snapshot, evidence, preview: {status: 'ready', image, artifact_url: build.artifact.artifact_url,
+    const blocked = executed.some(c => c.status === 'fail');
+    return json({...snapshot, reason: blocked ? 'CHECKS_BLOCKED' : 'NO_NATIVE_EVIDENCE', deliverable: false, evidence, preview: {status: 'ready', image, artifact_url: build.artifact.artifact_url,
       renderer: target === 'next-zxa' ? 'next_browser_wasm' : 'note4_vm'}});
   }
 
