@@ -1017,6 +1017,34 @@ dialog {
   box-shadow: var(--shadow-lg);
 }
 dialog.narrow { max-width: 480px; }
+.publish-target, .publish-transports, .publish-receipt-head, .publish-actions, .publish-heads {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.publish-target select { flex: 1; min-width: 0; max-width: 100%; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 8px; }
+.publish-target b, .publish-receipt-head small { font-variant-numeric: tabular-nums; }
+.publish-transports { margin-block: 12px; }
+.publish-transports [aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.publish-receipt { padding-block: 12px; border-block: 1px solid var(--line); }
+.publish-receipt-head { justify-content: space-between; }
+.publish-receipt progress, .publish-primary { width: 100%; margin-top: 12px; }
+.publish-stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); list-style: none; padding: 0; gap: 6px; font-size: 11px; color: var(--muted); }
+.publish-stages li { border-top: 2px solid var(--line); padding-top: 6px; }
+.publish-stages [aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+#devicePublishMount details { border-top: 1px solid var(--line); padding-block: 12px; }
+#devicePublishMount summary { cursor: pointer; font-size: 13px; display: flex; justify-content: space-between; gap: 10px; }
+#devicePublishMount summary span { color: var(--muted); }
+#devicePublishMount summary::before { content: '›'; margin-right: 2px; }
+#devicePublishMount details[open] > summary::before { content: '⌄'; }
+#devicePublishMount small, #devicePublishMount p { overflow-wrap: anywhere; }
+.publish-warning { font-size: 12px; color: var(--bad); background: var(--bad-bg); border-radius: 6px; padding: 8px; margin-block: 8px; }
+.publish-checks, .publish-slots { list-style: none; padding: 0; font-size: 12px; }
+.publish-checks li { display: grid; grid-template-columns: 18px 1fr; gap: 4px; padding-block: 6px; }
+.publish-checks b { font-weight: 500; }
+.publish-checks small { grid-column: 2; color: var(--muted); }
+.publish-slots li { display: flex; align-items: center; gap: 12px; padding-block: 8px; }
+.publish-slots div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.publish-heads { margin-block: 10px; justify-content: space-between; font-size: 12px; }
+.publish-empty { display: flex; gap: 10px; padding-block: 20px; }
 dialog::backdrop {
   background: rgba(30, 29, 25, 0.4);
   backdrop-filter: blur(2px);
