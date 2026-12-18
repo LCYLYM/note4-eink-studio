@@ -114,13 +114,34 @@ keyed by `note4-nd4a` and `next-zxa`. Every entry includes
 `{work_id, rev, target}`. Only join an entry to the exact selected work
 and revision. The map covers at most the two known targets. A missing entry
 means the Agent did not report that target, not that the target passed.
+The entry's `verification` is `reported` when the shared inspector
+returned a matching target snapshot, or `verification_unavailable` when
+the hook is absent, fails, or returns mismatched coordinates. `reported`
+alone does not mean any check passed.
 
-Build and execution evidence uses the canonical
+The optional `capability` reports build support independently from proof,
+omitting toolchain details. Build and execution `evidence` uses the canonical
 [`v40-dual-target-api.md`](v40-dual-target-api.md) shape:
 `{target, rev, level, checks, digest, recorded_at}`, retrieved by
-`{work_id, rev, target}`. Match all three coordinates, not just the revision.
+`{work_id, rev, target}`. Agent/Wiki only copies the proof when it matches
+the selected build's full key and artifact digest. It includes at most 32
+checks with bounded IDs/status/codes, no free-text diagnostics, artifact URLs
+or device authority. Use the SDK target routes for full build records and
+delivery status. Match all three coordinates, not just the revision.
 `static`, `simulated` and `browser_wasm` are never `native_device` evidence.
 Do not infer build or device evidence from Agent checkpoint or recovery metadata.
+
+Opted-in unified works may carry `semantic_state: {schema_version, digest}`
+from the shared inspector, not a copy of model data or private runtime state.
+Their one plan uses the same named acceptance case on both targets. The
+NOTE4 Finish Gate still runs, and a plan step is only verified when both
+reports agree on the semantic-state identity and Next execution evidence
+passes that case on the exact revision. Static/package checks do not satisfy
+that requirement. Verified unified plan steps add `verified_targets` (up
+to two exact target keys); the Next key includes its artifact `digest`.
+If the artifact changes at the same revision, the old proof is historical,
+not verification of the replacement build. The Agent never edits generated target sources or opts
+an ES5 project into the unified model; make model changes through Studio.
 
 Each Agent target entry may include `last_green_rev` (the target's last known
 good **local check**, not a device receipt), `migration` (the revision-bound

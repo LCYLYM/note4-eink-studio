@@ -1,8 +1,10 @@
 import {bundleProject, projectTree, type VirtualFiles} from '../../shared/unified-app/virtual-project.mjs';
 import {playtestCaseId} from './playtest';
+import type {AgentTargetKey} from './agent-state';
 
 type Status = 'pending' | 'doing' | 'done';
-export type PlanStep = {id: string; title: string; verify_case: string; status: Status; verified_rev?: number; acceptance?: string};
+export type PlanStep = {id: string; title: string; verify_case: string; status: Status; verified_rev?: number; acceptance?: string;
+  verified_targets?: (AgentTargetKey & {digest?: string})[]};
 export type RevisionNode = {
   rev: number; parent_rev: number | null; summary: string; files_hash: string; gate_status: 'green' | 'draft';
   playtest_summary: string; created_at: number; next_suggestions?: string[];

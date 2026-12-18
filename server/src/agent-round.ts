@@ -3,6 +3,7 @@ import {modelWork, redactReply, sanitizeMessages, textBytes, toolReceipt} from '
 import type {AgentWiki} from './agent-state';
 import {virtualSymbols, wikiContracts} from './agent-symbols';
 import {agentProjectSdk, wikiSdkAdapters, wikiSdkLineage, wikiSdkMigration} from './agent-sdk';
+import {inspectAgentTargets, type InspectTargetState} from './agent-targets';
 
 export const estimate = (value: unknown) => Math.ceil(textBytes(value) / 2) + 128;
 
@@ -17,21 +18,25 @@ function fileRole(path: string) {
   return 'runtime logic';
 }
 
-export async function projectWiki(work: any, prior?: AgentWiki, round?: number, priorFiles?: Record<string, string>): Promise<AgentWiki | undefined> {
+export async function projectWiki(work: any, prior?: AgentWiki, round?: number, priorFiles?: Record<string, string>,
+    inspectTargetState?: InspectTargetState): Promise<AgentWiki | undefined> {
   const files = work.spec.js?.files;
   const sdk = agentProjectSdk(work.spec);
-  if (!sdk || (!files && !work.lineage)) return;
+  if (!sdk || (!files && !work.lineage && !work.spec.unified_project)) return;
+  const targets = await inspectAgentTargets(work, inspectTargetState);
   const lineage = wikiSdkLineage(work.lineage), sdk_migration = wikiSdkMigration(work.sdk_migration);
   const sameSdk = JSON.stringify(prior?.sdk) === JSON.stringify(sdk);
   const sameRevision = prior?.revision === work.rev;
   if (sameSdk && sameRevision && prior?.contracts && prior.last_green_rev === work.last_green_rev &&
-      JSON.stringify(prior.lineage) === JSON.stringify(lineage) && JSON.stringify(prior.sdk_migration) === JSON.stringify(sdk_migration)) return prior;
+      JSON.stringify(prior.lineage) === JSON.stringify(lineage) && JSON.stringify(prior.sdk_migration) === JSON.stringify(sdk_migration)) {
+    return JSON.stringify(prior.targets) === JSON.stringify(targets) ? prior : {...prior, targets};
+  }
   const tree = files ? projectTree(files) : {files: [{path: 'source', bytes: new TextEncoder().encode(work.spec.js.source).length}]};
   return {
     revision: work.rev,
     purpose: redactReply(work.spec.title).slice(0, 120),
     last_green_rev: work.last_green_rev,
-    sdk, lineage, sdk_migration,
+    sdk, lineage, sdk_migration, targets,
     adapters: sameSdk && sameRevision ? prior?.adapters : wikiSdkAdapters(work.spec.js),
     documents: tree.files.filter(file => file.path.endsWith('.md')),
     contracts: sameSdk && sameRevision && prior?.contracts ? prior.contracts : files ? wikiContracts(files) : [],
@@ -162,7 +167,8 @@ export function buildAgentRound({system, work, wiki, transcript, summary, requir
   const frame = wiki && {purpose: wiki.purpose, files: wiki.files.map(({path, role, bytes, symbols}) => ({path, role, bytes, symbols})),
     contracts: wiki.contracts,
     project_md: work.spec.js.files?.['project.md'] ?? '', last_green_rev: wiki.last_green_rev,
-    contract: 'ES5 files share one global scope; preserve shared APIs and locked Playtest regressions.'};
+    contract: 'NOTE4 ES5 files share one global scope. Preserve shared APIs and locked Playtest regressions. Do not use one target’s check or rollback as evidence for another target or for hardware.',
+    ...(work.spec.unified_project ? {shared_model: 'This work has one authoritative unified_project definition. Generated files are read-only. Report missing target evidence separately; propose model changes for Studio rather than editing a generated target.'} : {})};
   if (frame && current.spec.js) {
     delete current.spec.js.project;
     delete current.lineage;
@@ -174,6 +180,7 @@ export function buildAgentRound({system, work, wiki, transcript, summary, requir
     pinned_requirements: pinned, current_work: current,
     project: frame, sdk: wiki?.sdk ?? agentProjectSdk(work.spec),
     lineage: wiki?.lineage, sdk_migration: wiki?.sdk_migration, adapters: wiki?.adapters,
+    targets: wiki && wiki.revision === work.rev ? wiki.targets : undefined,
     service_ids: services, plan, layout_spec: layoutSpec, generation_stage: generationStage};
   let receipts = dedupeReceipts(blocks);
   const payload = (extra: Record<string, unknown>, snapshot: object) => [

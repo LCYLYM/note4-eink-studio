@@ -18,6 +18,7 @@ import {ModelRouter,AGENT_LIMITS} from './model-router';
 import {RelayHub} from './relay';
 import {runAgent} from './agent';
 import {projectWiki} from './agent-round';
+import type {InspectTargetState} from './agent-targets';
 import {validateAgentSdkWrite} from './agent-sdk';
 import {AgentFollowUps} from './agent-follow-up';
 import {AgentRepairs} from './agent-repair';
@@ -46,6 +47,7 @@ export default {async fetch(r:Request,e:Env){const u=new URL(r.url);if(u.pathnam
 export class Platform {
  ctx:DurableObjectState;env:Env;
  inspectSdkMigration=inspectSdkMigration;
+ declare inspectTargetState?:InspectTargetState;
  private noteNext?:NoteNext;
  accounts=new Accounts(this as any);budget=new Budget(this as any);hosted=new Hosted(this);router=new ModelRouter(this);relay=new RelayHub(this);
  listeners=new Map<string,Set<(value:any)=>void>>();
@@ -91,7 +93,7 @@ export class Platform {
  async getProjectWiki(w:any,round?:number,persist=true){
   const prior=this.get('project_wiki',w.id)?.wiki;
   const priorFiles=prior&&prior.revision!==w.rev?this.get('revision',w.id+':'+prior.revision)?.spec.js?.files:w.spec.js?.files;
-  const wiki=await projectWiki(w,prior,round,priorFiles);
+  const wiki=await projectWiki(w,prior,round,priorFiles,this.inspectTargetState);
   const latest=this.get('work',w.id);
   if(persist&&wiki&&wiki!==prior&&latest?.rev===w.rev&&latest.last_green_rev===w.last_green_rev){
    this.put('project_wiki',{id:w.id,owner:w.owner,wiki});

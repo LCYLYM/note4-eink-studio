@@ -4,7 +4,18 @@ export type AgentProjectSdk = {source_abi: number; current_abi: number; registry
 
 export type AgentTarget = 'note4-nd4a' | 'next-zxa';
 export type AgentTargetKey = {work_id: string; rev: number; target: AgentTarget};
+export type AgentTargetEvidence = Pick<AgentTargetKey, 'rev' | 'target'> & {
+  level: 'static' | 'simulated' | 'browser_wasm' | 'native_device';
+  checks: {id: string; status: 'pass' | 'fail' | 'not_checked'; code?: string}[];
+  digest: string;
+  recorded_at: number;
+};
 export type AgentTargetState = AgentTargetKey & {
+  verification: 'reported' | 'verification_unavailable';
+  capability?: {target: AgentTarget; supported: boolean; sdk_version: string;
+    reason?: 'TOOLCHAIN_UNAVAILABLE' | 'TOOLCHAIN_MISMATCH' | 'TARGET_DISABLED'};
+  evidence?: AgentTargetEvidence;
+  semantic_state?: {schema_version: number; digest: string};
   last_green_rev?: number;
   migration?: {source_rev: number; from_abi: number; to_abi: number; diagnostics_digest: string};
   rollback?: {source_rev: number; requires_approval: true};
@@ -111,6 +122,6 @@ export type AgentState = {
   sdk_migration?: AgentSdkMigration;
 };
 
-export function appendAgentRecovery(state: AgentState, kind: AgentRecoveryEvent['kind'], round: number, code?: string) {
-  state.recovery = [...state.recovery, {round, at: Date.now(), kind, code}].slice(-12);
+export function appendAgentRecovery(state: AgentState, kind: AgentRecoveryEvent['kind'], round: number, code?: string, target?: AgentTargetKey) {
+  state.recovery = [...state.recovery, {round, at: Date.now(), kind, code, target}].slice(-12);
 }

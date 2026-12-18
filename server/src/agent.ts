@@ -9,7 +9,8 @@ import {prepareChangeset} from './agent-changeset';
 import {previewProjectRepair} from './agent-repair';
 import {agentProjectSdk, previewAgentSdkMigration, validateAgentSdkWrite} from './agent-sdk';
 import {ProjectContractError} from './agent-symbols';
-import {appendAgentRecovery, type AgentState} from './agent-state';
+import {appendAgentRecovery, type AgentState, type AgentTargetKey} from './agent-state';
+import {agentTargetKey, inspectAgentTargets} from './agent-targets';
 import {newFollowUp} from './agent-follow-up';
 import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
 import {lockedRegressionCases, parsePlaytestSuite} from './playtest';
@@ -66,8 +67,30 @@ async function verifyPlanAtRevision(s: any, plan: VerifiedPlanStep[], work: any,
   const files = work.spec.js?.files;
   const suite = parsePlaytestSuite(files?.['tests/playtest.json']);
   const passed = new Set<string>(report.js?.regression_cases ?? []);
+  let verifiedTargets: PlanStep['verified_targets'];
+  if (work.spec.unified_project && plan.some(step => step.status === 'done')) {
+    const targets = await inspectAgentTargets(work, s.inspectTargetState);
+    const note4 = targets?.['note4-nd4a']?.semantic_state;
+    const next = targets?.['next-zxa'];
+    if (!note4 || note4.digest !== next?.semantic_state?.digest || note4.schema_version !== next.semantic_state.schema_version) {
+      throw Error('Shared semantic state could not be verified for both targets at this revision.');
+    }
+    const evidence = next.evidence;
+    if (evidence?.level !== 'browser_wasm' && evidence?.level !== 'native_device') {
+      throw Error('Next acceptance requires exact-revision execution evidence; NOTE4 or static proof does not count.');
+    }
+    for (const step of plan) {
+      if (step.status === 'done' && !evidence.checks.some(check => check.id === step.verify_case && check.status === 'pass')) {
+        throw Error('Next acceptance has no passing evidence for ' + step.verify_case);
+      }
+    }
+    verifiedTargets = [
+      agentTargetKey(work, 'note4-nd4a'),
+      {...agentTargetKey(work, 'next-zxa'), digest: evidence.digest},
+    ];
+  }
   for (const step of plan) {
-    if (step.status === 'done' && step.verified_rev === work.rev && !step.legacy_finish_gate) passed.add(step.verify_case);
+    if (!verifiedTargets && step.status === 'done' && step.verified_rev === work.rev && !step.legacy_finish_gate) passed.add(step.verify_case);
   }
   const verified = [];
   for (const step of plan) {
@@ -75,11 +98,11 @@ async function verifyPlanAtRevision(s: any, plan: VerifiedPlanStep[], work: any,
       verified.push(step);
       continue;
     }
-    if (step.verify_case === 'finish_gate') {
+    if (!verifiedTargets && step.verify_case === 'finish_gate') {
       const previousJs = files && !step.legacy_finish_gate && step.verified_rev !== undefined && step.verified_rev !== work.rev
         ? s.get('revision', work.id + ':' + step.verified_rev)?.spec.js : undefined;
       if (!files || step.legacy_finish_gate || (previousJs && !previousJs.files)) {
-        verified.push({...step, verified_rev: work.rev, legacy_finish_gate: true as const});
+        verified.push({...step, verified_rev: work.rev, verified_targets: undefined, legacy_finish_gate: true as const});
         continue;
       }
     }
@@ -93,7 +116,7 @@ async function verifyPlanAtRevision(s: any, plan: VerifiedPlanStep[], work: any,
       rememberBudget(work.rev, outcome.einkSummary);
       passed.add(test.id);
     }
-    verified.push({...step, verified_rev: work.rev});
+    verified.push({...step, verified_rev: work.rev, verified_targets: verifiedTargets});
   }
   return verified;
 }
@@ -115,6 +138,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let calls = task.model_calls ?? 0;
   let unknownUsage = task.usage_unknown ?? false;
   const initial = s.work(auth.id, task.work_id, auth.works);
+  const originalRequest = task.original_request ?? s.get('work_context', task.work_id)?.original_request;
   const resumesApprovedRepair = task.finalize_repair_rev === initial.rev && initial.last_green_rev !== initial.rev;
   const serviceIds: string[] = task.service_ids ?? [];
   let promptKind = initial.spec.kind;
@@ -124,11 +148,13 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let restart = !!initial.spec.js?.files && !!task.parent_id && !task.is_resume && !task.started_from_project_checkpoint;
   const agentState: AgentState = task.agent_state ??= {round: calls, recovery: []};
   let pinnedSdk = (task.context?.sdk ?? agentState.sdk ?? agentState.project_wiki?.sdk) as AgentState['sdk'];
-  const recovery = (kind: AgentState['recovery'][number]['kind'], code?: string) => appendAgentRecovery(agentState, kind, calls, code);
+  const recovery = (kind: AgentState['recovery'][number]['kind'], code?: string, target?: AgentTargetKey) =>
+    appendAgentRecovery(agentState, kind, calls, code, target);
   const refreshWiki = async (work: any, round?: number) => {
     const wiki = await s.getProjectWiki(work, round);
     if (agentState.sdk_migration?.target.revision !== work.rev) delete agentState.sdk_migration;
     agentState.project_wiki = wiki;
+    agentState.targets = wiki?.targets;
     agentState.wiki = wiki && {revision: wiki.revision, files: wiki.files.length,
       has_notes: wiki.documents.some((doc: {path: string}) => doc.path === 'project.md')};
     return wiki;
@@ -193,6 +219,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   const checkpoint = (state = 'running') => {
     live();
     const revision = s.work(auth.id, task.work_id, auth.works).rev;
+    if (agentState.project_wiki?.revision !== revision) delete agentState.targets;
     agentState.checkpoint = {revision, at: Date.now()};
     agentState.round = calls;
     agentState.plan = task.plan;
@@ -309,7 +336,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         : focused ? 'Use one tool per response. Make short exact replacements instead of rewriting files. Keep dependent virtual-file edits in one changeset.'
           : undefined;
       const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
-        requirements: canonical.requirements, originalRequest: task.original_request,
+        requirements: canonical.requirements, originalRequest,
         hints: {...hints, reference_template: calls || planningStarter || adapterWork ? undefined : hints.reference_template,
           adapter_stage: adapterStage},
         layoutSpec: task.layout_spec,
@@ -434,13 +461,13 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             actual.spec?.js?.conn_mode === 'relay' ||
             /\/\/\s*RELAY_JSON\s*:/.test(bodySrc) ||
             (/\bRELAY\b/.test(bodySrc) && /\bnet\.request\b/.test(bodySrc));
-          if (!auth.works && actual.spec?.kind === 'js' && usesRelay && !actual.spec.js.relay_url && task.origin) {
+          if (!auth.works && !actual.spec.unified_project && actual.spec?.kind === 'js' && usesRelay && !actual.spec.js.relay_url && task.origin) {
             await s.relay.ensure(auth.id, actual.id, task.origin, false);
           }
           // Auto-enable default non-intrusive Voice+Agent hardware spec if source invokes voice({...}) or agent.config({...})
           const strippedVoiceShim = bodySrc.replace(/function\s+voice\s*\([\s\S]*?return\s+V;\s*\}/g, '');
           const usesVoiceComp = /\b(?:voice|agent\.config)\s*\(\s*\{/.test(strippedVoiceShim);
-          if (!auth.works && actual.spec?.kind === 'js' && usesVoiceComp && (!actual.spec.js.voice || actual.spec.js.voice.mode === 'off')) {
+          if (!auth.works && !actual.spec.unified_project && actual.spec?.kind === 'js' && usesVoiceComp && (!actual.spec.js.voice || actual.spec.js.voice.mode === 'off')) {
             const nextSpec = structuredClone(actual.spec);
             nextSpec.js.voice = {mode: 'both', long_trigger: 'double_click', tts: 'stella', search: true, thinking: false};
             s.save(auth.id, nextSpec, actual.id, actual.rev);
@@ -476,7 +503,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             task.steps.push({tool: 'platform_final_service_check', result: toolReceipt(review), at: Date.now()});
           }
           const cleanReply = redactReply(msg.content);
-          const fallbackReply = changedNow && checked?.ok !== false ? '已保存并通过真机引擎核验。' : changedNow ? '已保存更新。' : '';
+          const fallbackReply = changedNow && checked?.ok === true ? '已保存并通过本地核验，未验证真机。' : changedNow ? '已保存更新。' : '';
           if (!cleanReply && !fallbackReply) {
             throw Error('Empty reply; answer the user directly or apply the requested edit.');
           }
@@ -551,7 +578,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             }
             if (call.function.name === ADAPTER_STARTER_TOOL.name) {
               const current = s.work(auth.id, task.work_id, auth.works);
-              if (pureQ || current.spec.js?.source !== STARTER_JS || current.spec.js?.files) {
+              if (pureQ || current.spec.unified_project || current.spec.js?.source !== STARTER_JS || current.spec.js?.files) {
                 throw Error('Adapter starter only applies to an untouched JS starter');
               }
               const {layout, title, files, conn_mode} = adapterStarter(args.adapter, args.repository);
@@ -583,6 +610,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 if (!current.spec.js?.files) throw Error('Work has no virtual files');
                 const spec = structuredClone(current.spec);
                 const rollback = call.function.name === 'rollback_changeset';
+                if (current.spec.unified_project) validateAgentSdkWrite(current.spec, spec);
                 if (rollback) {
                   const applied = task.applied_changeset;
                   if (!applied || applied.revision !== current.rev) throw Error('No rollback available at the current revision');
@@ -628,7 +656,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 delete agentState.repair;
                 if (rollback) {
                   delete task.applied_changeset;
-                  recovery('changeset_rolled_back');
+                  recovery('changeset_rolled_back', undefined, agentTargetKey(updated, 'note4-nd4a'));
                 } else task.applied_changeset = manifest;
                 result = {ok: true, rev: updated.rev, changeset: manifest};
               } else if (call.function.name === 'plan') {
@@ -697,7 +725,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             if (e?.message === 'CANCELLED') throw e;
             if (['apply_changeset', 'rollback_changeset'].includes(call.function.name) && agentState.changeset?.status === 'checking') {
               agentState.changeset.status = 'rejected';
-              recovery('changeset_rejected');
+              recovery('changeset_rejected', undefined, agentTargetKey({id: task.work_id, rev: agentState.changeset.base_rev}, 'note4-nd4a'));
             }
             const errStr = String(e?.message ?? 'Validation error');
             recovery('tool_failed', errStr === 'TOOL_BUDGET' ? 'TOOL_BUDGET' : 'TOOL_VALIDATION');
@@ -792,6 +820,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       task.usage_unknown = unknownUsage;
       task.completed_at = Date.now();
       const draft = s.work(auth.id, task.work_id, auth.works);
+      if (agentState.project_wiki?.revision !== draft.rev) delete agentState.targets;
       if (draft.rev !== task.base_rev && draft.spec.js?.files && draft.last_green_rev !== draft.rev) {
         try {
           await s.recordProjectGate(auth.id, draft.id, draft.rev, auth.works, 'draft', task.message, e.message);
@@ -834,6 +863,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         messages: cleanMessages,
         summary: saved.context?.summary ?? summary,
         sdk: saved.context?.sdk,
+        original_request: prior?.original_request ?? (virtual && saved.changed ? originalRequest ?? task.message : undefined),
         ...(virtual ? {project_receipts: projectReceipts(task.steps).history} : {}),
         ...(acceptedLayout ? {layout_spec: acceptedLayout, layout_rev: saved.check.revision}
           : prior?.layout_spec ? {layout_spec: prior.layout_spec, layout_rev: prior.layout_rev} : {}),
