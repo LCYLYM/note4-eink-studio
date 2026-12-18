@@ -207,9 +207,9 @@ try {
   const ambiguous = await inspectSdkMigration({...beforeMigration, spec: {...beforeMigration.spec,
     js: {...beforeMigration.spec.js, source: source + 'function dormant(){ return this.ui.refresh(); }'}}}, 4);
   assert.equal(ambiguous.status, 'guidance');
-  const paddedSource = source + '\n/*' + 'x'.repeat(65530 - Buffer.byteLength(source)) + '*/';
+  const oversizedMigrationSource = source + '\n/*' + 'x'.repeat(65530 - Buffer.byteLength(source)) + '*/';
   const oversized = {...beforeMigration, id: 'sdk-oversized', spec: {...beforeMigration.spec,
-    js: {...beforeMigration.spec.js, source: paddedSource}}};
+    js: {...beforeMigration.spec.js, source: oversizedMigrationSource}}};
   const {candidate} = sdkMigrationCandidate(oversized.spec, 3, 4);
   assert.ok(Buffer.byteLength(candidate.js.source) < 65536);
   assert.equal((await checkJs(candidate)).finish_gate_passed, true);

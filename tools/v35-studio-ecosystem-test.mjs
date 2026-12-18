@@ -181,7 +181,7 @@ for (const mutate of [p => { p.evidence = 'not_checked'; }, p => { p.source_rev+
     run = keepStore => starts.push(keepStore ? {...S.store} : {});
     studioEcosystem();
     S;
-  `, {document: {body: {insertAdjacentHTML() {}}, addEventListener() {}}, window: {addEventListener() {}},
+  `, {document: {body: {insertAdjacentHTML() {}}, addEventListener() {}, querySelector: () => null}, window: {addEventListener() {}},
     location: {}, Note4USB: EventTarget, createSimHardwareVoice: () => ({}), starts,
     createStudioEcosystem: options => { changed = options.changed; }});
   const h = ecosystemHarness((...args) => changed(...args));
