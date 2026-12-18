@@ -226,4 +226,49 @@ assert.equal(conflict.send('CONFIRM').error, 'conflict');
 assert.deepEqual(conflict.official().app, update);
 assert.equal(conflict.writes(), 0);
 console.log('ok recovery: invalid proposals/edits/data, read/write/undo failure and concurrent changes preserve official data');
+
+class Element extends EventTarget {
+  constructor(tag) { super(); this.tag = tag; this.children = []; }
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; }
+  setAttribute() {}
+}
+const page = new Element('main');
+const find = (tag, element = page) => [ ...(element.tag === tag ? [element] : []),
+  ...element.children.flatMap(child => child instanceof Element ? find(tag, child) : [])];
+const click = text => find('button').find(button => button.children.includes(text)).dispatchEvent(new Event('click'));
+const setField = (el, value) => { el.value = value; el.dispatchEvent(new Event('input')); };
+const originalDocument = globalThis.document;
+const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+globalThis.document = {querySelector: () => page, createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag)};
+Object.defineProperty(globalThis, 'localStorage', {configurable: true, value: {
+  getItem: () => null, setItem: () => assert.fail('A row edit wrote official storage')
+}});
+try {
+  await import('../web/wish.js');
+  click('写');
+  click('手动编辑');
+  click('按键');
+  setField(find('input')[0], '喝水一次');
+  setField(find('input')[1], '撤回一次');
+  setField(find('select')[1], 'save');
+  find('form')[0].dispatchEvent(new Event('submit', {cancelable: true}));
+  assert.equal(find('input')[0].value, '喝水一次');
+  assert.equal(find('input')[1].value, '撤回一次');
+  assert.equal(find('select')[1].value, 'save');
+  find('form')[1].dispatchEvent(new Event('submit', {cancelable: true}));
+  click('预览');
+  assert.deepEqual(find('li').slice(0, 2).map(li => li.textContent), ['喝水一次', '撤回一次']);
+  click('取消');
+  click('写');
+  click('手动编辑');
+  click('按键');
+  assert.equal(find('input')[1].value, '撤销');
+} finally {
+  if (originalDocument === undefined) delete globalThis.document;
+  else globalThis.document = originalDocument;
+  if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
+  else delete globalThis.localStorage;
+}
+console.log('ok action editor: applying a row preserves another row’s pending label and action');
 console.log('M5 PASS: deterministic local agent and browser module; manual flow offline.');
