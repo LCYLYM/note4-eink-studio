@@ -373,7 +373,7 @@ function afterRun(code, where) {
     : off.count
       ? `画面超出 400x300 边界（约 x=${off.x}, y=${off.y}，共 ${off.count} 像素），点右侧「让 AI 修复」即可`
       : '';
-  if (!currentRecording()?.active) S.store = vm.store();
+  if (!S.recording?.active && !S.recording?.stopping) S.store = vm.store();
   paint();
   renderLive();
 }
@@ -445,6 +445,7 @@ async function runHero(id = S.heroId, keepStore = false) {
   }
   if (S.view !== 'home' || S.heroId !== id) return;
   await attachFrames(tpl);
+  vm.setClock(undefined);
   vm.onNet = q => pump(q);
   vm.start(tpl.source, keepStore ? S.heroStore : {}, tpl.refresh ?? 'fast', tpl.asset ? 64 : 0);
   S.heroStore = vm.store();
@@ -457,7 +458,7 @@ async function runHero(id = S.heroId, keepStore = false) {
 async function run(keepStore, recording) {
   if (S.work?.spec.kind !== 'js') return;
   const work = S.work;
-  if (!recording && currentRecording()?.active) {
+  if (!recording && S.recording?.active) {
     S.recording = null;
     drawRecorder();
   }
@@ -466,11 +467,12 @@ async function run(keepStore, recording) {
   if (!keepStore) S.netLogs = [];
   const j = work.spec.js;
   await attachFrames(j);
-  if (S.work !== work || (recording && currentRecording() !== recording)) return;
+  if (S.work !== work || (recording && (!recording.active || currentRecording() !== recording))) return;
   vm.setClock(recording ? Date.UTC(2026, 0, 1) : undefined);
   vm.onNet = recording ? null : q => pump(q);
   const preamble = buildPreamble(recording ? {...j, secret: undefined, relay_url: undefined} : j);
   const code = vm.start(preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
+  if (!recording && S.recording?.stopping) S.recording.stopping = false;
   afterRun(code, '启动');
   vm.dirty();
   if (recording) clearTimeout(tickTimer);
@@ -495,7 +497,7 @@ function animateLoop() {
 }
 
 function press(k) {
-  if (!vm) return;
+  if (!vm || S.recording?.stopping || (S.recording?.active && !currentRecording())) return;
   if (S.view === 'app') {
     if (k === 'wave' && !S.work?.spec.js.wave) return;
     const code = ['up', 'down', 'ok', 'back', 'long_ok'].includes(k)
@@ -529,6 +531,7 @@ async function loadRelay() {
 }
 
 async function ensureRelay(rotate = false) {
+  await discardActiveRecording();
   const res = await api(`/works/${S.work.id}/relay${rotate ? '/rotate' : ''}`, 'POST', {});
   S.relay = res;
   S.work = await api('/works/' + S.work.id);
@@ -580,6 +583,7 @@ async function openWork(id, known) {
 }
 
 async function save(mut) {
+  await discardActiveRecording();
   const attempt = async () => {
     const spec = structuredClone(S.work.spec);
     mut(spec);
@@ -597,6 +601,7 @@ async function save(mut) {
 }
 
 async function reload(keepStore) {
+  await discardActiveRecording();
   S.work = await api('/works/' + S.work.id);
   S.liveDraftRev = S.work.rev;
   await Promise.all([history(), loadRelay()]);
@@ -802,6 +807,7 @@ async function ask(text, opts = {}) {
   renderStream();
 
   const sendTask = async () => {
+    await discardActiveRecording();
     const fresh = await api('/works/' + S.work.id);
     S.work = fresh;
     S.liveDraftRev = fresh.rev;
@@ -1648,8 +1654,23 @@ function drawRecorder() {
 
 async function stopRecording(record) {
   record.active = false;
+  record.ready = false;
+  record.stopping = true;
   drawRecorder();
   await run(true);
+}
+
+async function discardActiveRecording() {
+  const record = currentRecording();
+  if (!record?.active) return;
+  try {
+    await stopRecording(record);
+  } finally {
+    if (S.recording === record) {
+      S.recording = null;
+      drawRecorder();
+    }
+  }
 }
 
 function playtestTouchInput(start, end) {
@@ -1998,6 +2019,7 @@ const ACTS = {
   toggleRecording: async () => {
     if (!S.work?.spec?.js?.files) return;
     const current = currentRecording();
+    if (current?.stopping) return;
     if (current?.active) return stopRecording(current);
     interruptSimulatorVoice();
     clearTimeout(tickTimer);

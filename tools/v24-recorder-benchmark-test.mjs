@@ -77,10 +77,11 @@ try {
   const canvas = {getBoundingClientRect: () => ({left: 10, top: 20, width: 200, height: 150})};
   const browser = runInNewContext(code.slice(0, code.indexOf('\nboot().catch(')).replace(/^import .*;$/gm, '') + `
     vm = fakeVm;
-    ({S, recordPreviewInput, playtestTouchInput, playtestPoint, recorderHtml});
+    ({S, recordPreviewInput, playtestTouchInput, playtestPoint, recorderHtml, save,
+      stubPreview(restart, request) { run = restart; api = request; }});
   `, {
     document: {body: {insertAdjacentHTML() {}}, querySelector: () => null, addEventListener() {}},
-    window: {addEventListener() {}}, Note4USB: EventTarget, createSimHardwareVoice: () => ({}),
+    window: {addEventListener() {}}, Note4USB: EventTarget, createSimHardwareVoice: () => ({}), structuredClone,
     fakeVm: {pixels: () => Uint8Array.of(executions), oob: () => ({count: 0}), dirty: () => true},
   });
   const work = loaded[1];
@@ -131,6 +132,26 @@ try {
   for (let i = 0; i < 40; i++) browser.recordPreviewInput({type: 'key', key: 'up'}, run);
   assert.equal(record.steps.length, 32);
   console.log('ok recorder: key/tap/drag, idle expectation, validated append and replay, stale/malformed draft protection, bounded capture');
+  browser.S.store = {official: 'unchanged'};
+  const transitions = [];
+  browser.stubPreview(async keepStore => {
+    assert.equal(keepStore, true);
+    assert.equal(record.active, false);
+    assert.deepEqual(browser.S.store, {official: 'unchanged'});
+    transitions.push('live preview');
+  }, async (url, method, payload) => {
+    if (method === 'PATCH') {
+      assert.equal(browser.S.recording, null);
+      assert.equal(payload.spec.title, '新标题');
+      transitions.push('rename');
+      return {...work, rev: work.rev + 1, spec: payload.spec};
+    }
+    return url.endsWith('/revisions') ? {revisions: []} : {tasks: []};
+  });
+  await browser.save(spec => { spec.title = '新标题'; });
+  assert.deepEqual(transitions, ['live preview', 'rename']);
+  assert.deepEqual(browser.S.store, {official: 'unchanged'});
+  console.log('ok review: renaming restores the normal preview before advancing the revision');
   console.log('V2.4 PASS: contrast linter, benchmark loader, and interactive Playtest recorder.');
 } finally {
   storage.close();
