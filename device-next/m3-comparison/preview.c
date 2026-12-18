@@ -78,22 +78,28 @@ static void number_line(const Band *band, unsigned x, unsigned y, const char *li
 
 static void cups(const Band *band, unsigned count, unsigned target) {
     if (!target) return;
-    unsigned columns = (target + 7) / 8;
+    unsigned rows = (target + 7) / 8;
+    if (rows > 8) rows = 8;
+    unsigned columns = (target + rows - 1) / rows;
     if (columns < 8) columns = 8;
-    unsigned rows = (target + columns - 1) / columns;
     unsigned dx = 416 / columns, dy = 60 / rows;
     if (dy > 40) dy = 40;
     unsigned w = dx - (dx >= 8 ? dx / 4 : dx >= 4 ? 1 : 0);
     unsigned h = dy - (dy >= 5 ? 2 : 0);
     unsigned inset = w >= 8 ? 1 : 0;
-    for (unsigned i = 0; i < target; i++) {
-        unsigned x = 32 + i % columns * dx, y = 290 + i / columns * dy;
-        rect(band, x, y, w, 1, 0);
-        rect(band, x + inset, y + 1, 1, h - 1, 0);
-        rect(band, x + w - inset - 1, y + 1, 1, h - 1, 0);
-        rect(band, x + inset, y + h - 1, w - 2 * inset, 1, 0);
-        if (i < count && h > 2 && w - 2 * inset > 2)
-            rect(band, x + inset + 1, y + 2, w - 2 * inset - 2, h - 2, 0);
+    unsigned i = 0;
+    for (unsigned r = 0; r < rows; r++) {
+        unsigned length = target / rows + (r < target % rows);
+        unsigned left = rows > 1 ? (columns - length) * dx / 2 : 0;
+        for (unsigned c = 0; c < length; c++, i++) {
+            unsigned x = 32 + left + c * dx, y = 290 + r * dy;
+            rect(band, x, y, w, 1, 0);
+            rect(band, x + inset, y + 1, 1, h - 1, 0);
+            rect(band, x + w - inset - 1, y + 1, 1, h - 1, 0);
+            rect(band, x + inset, y + h - 1, w - 2 * inset, 1, 0);
+            if (i < count && h > 2 && w - 2 * inset > 2)
+                rect(band, x + inset + 1, y + 2, w - 2 * inset - 2, h - 2, 0);
+        }
     }
 }
 

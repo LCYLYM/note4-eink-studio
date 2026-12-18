@@ -6,10 +6,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-async function replay(snapshot) {
+async function replay(snapshot, checkGoalRange) {
   const {readZxa} = await import('/sdk/zxa.js');
   const {matchesCounterText} = await import('/counter-glyphs.mjs');
-  const {hasWhiteGaps, matchNumberLine, matchesCupGauge} = await import('/counter-presentation.mjs');
+  const {hasWhiteGaps, hasWhiteMargins, matchNumberLine, matchesCupGauge} = await import('/counter-presentation.mjs');
   const font = new Uint8Array(await (await fetch('/counter-font')).arrayBuffer());
   const abi = await import('/sdk/app-abi.js');
   const {ids, startTime, scenario, expected} = snapshot
@@ -33,13 +33,20 @@ async function replay(snapshot) {
   const cups = (frame, count, target) => !!frame && matchesCupGauge(
     (x, y) => pixel(frame, x, y), count, target, 32, 290, 416, 60, 3);
   const readable = (frame, labels, actions, count, target, focus) =>
-    !!frame && hasWhiteGaps((x, y) => pixel(frame, x, y), 32, 416, 3,
-      [[88, 106], [108, 134], [166, 178], [242, 250], [282, 290], [350, 359], [391, 404]]) &&
+    !!frame && hasWhiteMargins((x, y) => pixel(frame, x, y), width, height, 32, 40, 756, 3) &&
+    hasWhiteGaps((x, y) => pixel(frame, x, y), 32, 416, 3,
+      [[88, 106], [108, 134], [166, 178], [242, 250], [282, 290], [350, 359], [391, 404], [406, 424]]) &&
     expect(frame, labels[0], 32, 40, 3) && expect(frame, labels[1], 32, 134, 2) &&
     countText(frame, count, target) &&
     expect(frame, labels[2], 32, 250, 2) && (!labels[3] || expect(frame, labels[3], 32, 359, 2)) &&
     actions.length > 0 &&
-    actions.every((label, i) => expect(frame, label, 78, 438 + i * 68, 2, i === focus ? 3 : 0, i === focus ? 0 : 3));
+    actions.every((label, i) => {
+      const y = 424 + i * 68, selected = i === focus;
+      return pixel(frame, 32, y) === (selected ? 0 : 3) &&
+        pixel(frame, 447, y + 59) === (selected ? 0 : 1) &&
+        hasWhiteGaps((x, y) => pixel(frame, x, y), 32, 416, 3, [[y + 60, y + 68]]) &&
+        expect(frame, label, 78, y + 14, 2, selected ? 3 : 0, selected ? 0 : 3);
+    });
 
   function check(value, message) {
     if (!value) throw new Error(message);
@@ -48,6 +55,11 @@ async function replay(snapshot) {
     message + ': ' + JSON.stringify({actual, want}));
   const hash = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
     .map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const pack = pixels => {
+    let binary = '';
+    for (let i = 0; i < pixels.length; i += 8192) binary += String.fromCharCode(...pixels.subarray(i, i + 8192));
+    return btoa(binary);
+  };
 
   function state(bytes) {
     check(bytes?.length === 696 && decoder.decode(bytes.subarray(0, 4)) === 'WTR1', 'Invalid state file');
@@ -176,6 +188,7 @@ async function replay(snapshot) {
     const player = session(await WebAssembly.instantiate(pkg.module), pkg);
     const pixels = player.drive('start');
     const checks = [];
+    const goalFrames = {};
     const asset = pkg.assets.find(item => item.path === 'water-tracker.ink')?.content;
     if (asset) {
       const operations = [];
@@ -194,7 +207,9 @@ async function replay(snapshot) {
         actions.push(label());
       }
       const observe = () => state(files.get(pkg.info.id)?.bytes);
-      const target = new DataView(asset.buffer, asset.byteOffset).getUint16(4, true);
+      const header = new DataView(asset.buffer, asset.byteOffset);
+      const target = header.getUint16(4, true);
+      const coldState = checkGoalRange && files.get(pkg.info.id).bytes.slice();
       const record = (id, test) => {
         try { checks.push({id, status: test() ? 'pass' : 'fail'}); }
         catch { checks.push({id, status: 'fail'}); }
@@ -226,11 +241,30 @@ async function replay(snapshot) {
       if (increment !== -1 && undo !== -1) record('daily-counter.visible-count-change', () =>
         countText(pixels, 0, target) && countText(incrementPixels, 1, target) && countText(undoPixels, 0, target) &&
         cups(pixels, 0, target) && cups(incrementPixels, 1, target) && cups(undoPixels, 0, target));
+      if (checkGoalRange) {
+        const min = header.getUint16(6, true), max = header.getUint16(8, true);
+        const capture = async (n, target, save) => {
+          const bytes = coldState.slice(), state = new DataView(bytes.buffer);
+          state.setUint16(10, n, true);
+          state.setUint16(12, target, true);
+          files.set(pkg.info.id, {bytes, writes: 0});
+          const app = session(await WebAssembly.instantiate(pkg.module), pkg);
+          app.drive('start');
+          const focus = actions.length - 1;
+          for (let i = 0; i < focus; i++) app.drive('down');
+          const frame = app.pixels();
+          check(readable(frame, labels, actions, n, target, focus) && cups(frame, n, target),
+            'Next goal-range frame failed: ' + n + ' / ' + target);
+          if (save) goalFrames[n + '-of-' + target] = pack(frame);
+        };
+        for (let goal = min; goal <= max; goal++) await capture(0, goal, [min, 8, 9, max].includes(goal));
+        await capture(max, max, true);
+        if (max < 999) await capture(999, max, true);
+      }
     }
-    let binary = '';
-    for (let i = 0; i < pixels.length; i += 8192) binary += String.fromCharCode(...pixels.subarray(i, i + 8192));
     const target = pkg.info.targets.find(item => item.series === 'note' && item.model === 'zectrix-note');
-    return {digest: await hash(bytes), wasm_sha256: pkg.info.sha256[target.simulator], packed_frame: btoa(binary), checks};
+    return {digest: await hash(bytes), wasm_sha256: pkg.info.sha256[target.simulator], packed_frame: pack(pixels), checks,
+      ...(checkGoalRange ? {goalFrames} : {})};
   }
 
   for (const [variant, id] of Object.entries(ids)) {
@@ -285,7 +319,7 @@ async function replay(snapshot) {
   return report;
 }
 
-const [sdk, artifacts, chrome, snapshot] = process.argv.slice(2);
+const [sdk, artifacts, chrome, snapshot, mode] = process.argv.slice(2);
 if (!sdk || !artifacts || !chrome) throw new Error('Usage: node tools/m3-replay-wasm.mjs SDK_ROOT ARTIFACT_ROOT CHROME_BIN [SNAPSHOT_ZXA]');
 const fixture = snapshot ? null : execFileSync(process.execPath, [fileURLToPath(new URL('./m3-run-host.mjs', import.meta.url)),
   '--wasm-fixture']);
@@ -355,7 +389,8 @@ try {
   onLoad = loaded.resolve;
   await send('Page.navigate', {url: 'http://127.0.0.1:' + server.address().port});
   await loaded.promise;
-  const result = await send('Runtime.evaluate', {expression: '(' + replay + ')(' + Boolean(snapshot) + ')', awaitPromise: true, returnByValue: true});
+  const result = await send('Runtime.evaluate', {expression: '(' + replay + ')(' + Boolean(snapshot) + ',' +
+    (mode === '--goal-range') + ')', awaitPromise: true, returnByValue: true});
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception.description);
   console.log(snapshot ? JSON.stringify(result.result.value) : result.result.value.join('\n'));
 } finally {

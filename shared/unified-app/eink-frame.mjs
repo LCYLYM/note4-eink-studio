@@ -25,13 +25,18 @@ function drawNumber(x, y, value) {
 function drawCups(count, target) {
   var grid = cupLayout(target, 380, 24);
   var w = grid[3], h = grid[4], inset = w >= 8 ? 1 : 0;
-  for (var j = 0; j < target; j++) {
-    var x = 10 + j % grid[0] * grid[1], y = 130 + Math.floor(j / grid[0]) * grid[2];
-    ui.rect(x, y, w, 1, 0);
-    ui.rect(x + inset, y + 1, 1, h - 1, 0);
-    ui.rect(x + w - inset - 1, y + 1, 1, h - 1, 0);
-    ui.rect(x + inset, y + h - 1, w - 2 * inset, 1, 0);
-    if (j < count && h > 2 && w - 2 * inset > 2) ui.rect(x + inset + 1, y + 2, w - 2 * inset - 2, h - 2, 0);
+  var rows = grid[5], j = 0;
+  for (var r = 0; r < rows; r++) {
+    var length = Math.floor(target / rows) + (r < target % rows ? 1 : 0);
+    var left = rows > 1 ? Math.floor((grid[0] - length) * grid[1] / 2) : 0;
+    for (var c = 0; c < length; c++, j++) {
+      var x = 10 + left + c * grid[1], y = 130 + r * grid[2];
+      ui.rect(x, y, w, 1, 0);
+      ui.rect(x + inset, y + 1, 1, h - 1, 0);
+      ui.rect(x + w - inset - 1, y + 1, 1, h - 1, 0);
+      ui.rect(x + inset, y + h - 1, w - 2 * inset, 1, 0);
+      if (j < count && h > 2 && w - 2 * inset > 2) ui.rect(x + inset + 1, y + 2, w - 2 * inset - 2, h - 2, 0);
+    }
   }
 }
 
@@ -57,10 +62,10 @@ function drawLegacy(screen) {
         break;
       case 'actionList':
         for (var j = 0; j < block.items.length; j++) {
-          var y = 179 + j * 24;
+          var y = 179 + j * 22;
           var selected = j === screen.focus;
-          if (selected) ui.rect(10, y, 380, 22, 0);
-          ui.text(18, y + 3, block.items[j].label, 1, selected ? 15 : 0, 364);
+          if (selected) ui.rect(10, y, 380, 20, 0);
+          ui.text(18, y + 2, block.items[j].label, 1, selected ? 15 : 0, 364);
         }
         break;
     }

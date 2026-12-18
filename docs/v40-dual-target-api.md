@@ -239,9 +239,12 @@ metric and progress labels, count/target, optional hint, and the ordered
 action labels with the correct focus match rendered glyphs), and
 `daily-counter.visible-count-change` (the entire number line and filled cup
 cells show 0, then 1, then 0). The water starter shows eight outlined cells at
-target 8; the grid reflows to one cell per target unit and fills up to the goal.
+target 8. The starter clamps goals to 1–24, reflows up to eight cups per row
+(9 becomes 5+4), and fills up to the goal even when the count reaches 999.
 The readable-content case also checks that blank rows separate the header,
-metric, number line, progress label, cups, and hint.
+metric, number line, progress label, cups, hint, and action rows, with blank
+margins around the frame. The real-kit regression replays all 24 goals,
+including full and over-goal gauges, with the last action focused.
 Both runtimes compare actual frame pixels to expected text, not merely
 frame coverage or a pixel delta. A failed, absent, or `not_checked` case
 blocks replay acceptance even when an image is available. Older evidence
