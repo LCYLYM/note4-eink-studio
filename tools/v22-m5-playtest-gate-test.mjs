@@ -123,7 +123,7 @@ try {
       return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
     };
     const task = {id, owner: auth.id, work_id: workId, base_rev: platform.work(auth.id, workId).rev,
-      state: 'queued', message: '升级应用', steps: []};
+      message: '升级应用', steps: [], ...platform.get('task', id), state: 'queued'};
     platform.put('task', task);
     await runAgent(platform, task, auth);
     const done = platform.get('task', id);
@@ -161,13 +161,25 @@ try {
   assert.equal(followup.status, 202);
   assert.equal((await followup.json()).plan, undefined);
   console.log('ok resume: an explicit repair keeps the paused plan and receipts; a new follow-up does not inherit the plan');
-  const plan = await round('verify', [
+  const invalidStep = {id: 'old', title: '旧计划', verify_case: 'contains spaces', status: 'doing'};
+  platform.put('task', {id: 'legacy-invalid', owner: auth.id, work_id: work.id, state: 'paused', steps: [], plan: [invalidStep]});
+  const repair = await platform.fetch(new Request('http://localhost/api/ai/tasks/legacy-invalid/resume', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+  }));
+  assert.equal(repair.status, 202);
+  const recovered = await repair.json();
+  assert.equal(recovered.plan, undefined);
+  assert.deepEqual(platform.get('task', 'legacy-invalid').plan, [invalidStep]);
+  const plan = await round(recovered.id, [
+    {name: 'plan', args: {steps: [invalidStep]}},
     {name: 'plan', args: {steps: [{id: 'baseline', title: '设置基线', verify_case: 'score-and-inputs'}]}},
     {name: 'plan_step', args: {id: 'baseline', action: 'start', base_rev: work.rev}},
     {name: 'plan_step', args: {id: 'baseline', action: 'verify', base_rev: work.rev}},
     '已验证。',
   ]);
   assert.equal(plan.state, 'completed', plan.error);
+  assert.match(plan.steps.find(s => s.tool === 'plan' && s.result.ok === false).result.error, /Invalid plan verify_case/);
+  console.log('ok verification IDs: invalid IDs are rejected and legacy paused plans can be replaced during repair');
   const green = platform.get('revision_gate', work.id + ':' + work.rev + ':green');
   assert.match(green.playtest_summary, /Playtest regressions passed: score-and-inputs/);
   assert.equal(platform.work(auth.id, work.id).last_green_rev, work.rev);

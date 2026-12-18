@@ -1,4 +1,5 @@
 import {bundleProject, projectTree, type VirtualFiles} from '../../shared/unified-app/virtual-project.mjs';
+import {playtestCaseId} from './playtest';
 
 type Status = 'pending' | 'doing' | 'done';
 export type PlanStep = {id: string; title: string; verify_case: string; status: Status; verified_rev?: number};
@@ -12,8 +13,8 @@ export function createPlan(input: unknown): PlanStep[] {
   const ids = new Set<string>();
   return input.map(({id, title, verify_case} = {}) => {
     if (typeof id !== 'string' || !/^[a-z0-9_-]{1,32}$/i.test(id) || ids.has(id) ||
-        typeof title !== 'string' || !title.trim() || title.length > 120 ||
-        typeof verify_case !== 'string' || !verify_case.trim() || verify_case.length > 240) throw Error('Invalid plan step');
+        typeof title !== 'string' || !title.trim() || title.length > 120) throw Error('Invalid plan step');
+    if (!playtestCaseId.safeParse(verify_case).success) throw Error('Invalid plan verify_case: use a 1–40 character Playtest ID (letters, digits, _ or -)');
     ids.add(id);
     return {id, title, verify_case, status: 'pending'};
   });

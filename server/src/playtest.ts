@@ -27,8 +27,9 @@ const step = z.discriminatedUnion('type', [
 
 export const playtestSteps = z.array(step).min(1).max(32);
 export type PlaytestStep = z.infer<typeof step>;
+export const playtestCaseId = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
 const suite = z.object({cases: z.array(z.object({
-  id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+  id: playtestCaseId,
   regression: z.boolean(),
   steps: playtestSteps,
 }).strict()).max(8).default([])}).strict();

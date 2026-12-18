@@ -155,6 +155,10 @@ try {
   assert.equal(advancePlan(doing, 'logic', 'verify', true)[0].status, 'done');
   assert.throws(() => createPlan([]), /1–6/);
   assert.throws(() => createPlan([...steps, ...steps]), /Invalid/);
+  for (const verify_case of ['', 'has spaces', '分数', 'x'.repeat(41)]) {
+    assert.throws(() => createPlan([{...steps[0], verify_case}]), /Invalid plan verify_case/);
+  }
+  assert.equal(createPlan([{...steps[0], verify_case: 'finish_gate'}])[0].verify_case, 'finish_gate');
   const one = trackProjectError(undefined, 'failed');
   assert.equal(one.next_action, undefined);
   assert.match(trackProjectError(one, 'failed').next_action, /Switch strategy or shrink/);
