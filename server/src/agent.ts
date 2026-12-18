@@ -6,6 +6,8 @@ import {toolReceipt, sanitizeMessages, redactReply, projectReceipts} from './con
 import {boundToolResult, buildAgentRound} from './agent-round';
 import {normalizeModelMessage} from './agent-message';
 import {prepareChangeset} from './agent-changeset';
+import {previewProjectRepair} from './agent-repair';
+import {ProjectContractError} from './agent-symbols';
 import {appendAgentRecovery, type AgentState} from './agent-state';
 import {newFollowUp} from './agent-follow-up';
 import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
@@ -434,6 +436,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           task.reply = cleanReply || fallbackReply;
           task.check = checked;
           task.usage_unknown = unknownUsage;
+          delete agentState.repair;
           if (changedNow && checked?.ok === true) agentState.follow_up = newFollowUp(latest);
           checkpoint('completed');
           if (agentState.follow_up) s.queueAlarm();
@@ -505,7 +508,19 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                     files: applied.files.map((item: any) => ({...item, action: item.action === 'add' ? 'remove' : item.action === 'remove' ? 'add' : 'edit'}))};
                 } else {
                   agentState.changeset = {base_rev: current.rev, status: 'checking', files: []};
-                  const candidate = prepareChangeset(spec.js.files, args.changes, current.rev);
+                  let candidate;
+                  try {
+                    candidate = prepareChangeset(spec.js.files, args.changes, current.rev);
+                  } catch (error) {
+                    if (!(error instanceof ProjectContractError)) throw error;
+                    const {proposal, recipe} = await previewProjectRepair(s, task, current, args.changes, error);
+                    live();
+                    if (s.work(auth.id, task.work_id, auth.works).rev === current.rev) {
+                      if (recipe) s.repairs.keepRecipe(task, proposal, recipe);
+                      agentState.repair = proposal;
+                    }
+                    throw error;
+                  }
                   spec.js.files = candidate.files;
                   agentState.changeset = candidate.manifest;
                 }
@@ -524,6 +539,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   status: rollback ? 'rolled_back' : 'applied', revision: current.rev + 1};
                 const updated = s.save(auth.id, spec, current.id, current.rev, auth.works, {task_id: task.id, manifest});
                 agentState.changeset = manifest;
+                delete agentState.repair;
                 if (rollback) {
                   delete task.applied_changeset;
                   recovery('changeset_rolled_back');
@@ -618,6 +634,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 error: errStr,
                 code: e?.code ?? 'VALIDATION',
                 ...(e?.fix_hints?.length ? {fix_hints: e.fix_hints} : {}),
+                ...(e instanceof ProjectContractError ? {diagnostics: e.diagnostics} : {}),
                 ...(latestRev !== undefined ? {current_rev: latestRev} : {}),
                 next_action:
                   projectFailure?.next_action ?? (sameSigCount >= 2
@@ -631,6 +648,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           pendingToolIds.delete(call.id);
           task.steps.push({tool: call.function.name, result: toolReceipt(safe), at: Date.now()});
           checkpoint();
+          if (agentState.repair?.status === 'pending') {
+            throw Object.assign(Error('Cross-file repair verified; awaiting explicit approval'), {code: 'REPAIR_APPROVAL_REQUIRED', pauseInsteadOfFail: true});
+          }
         }
       } finally {
         // Fill any unexecuted tool_call_ids so persisted work_context NEVER contains dangling tool_calls!

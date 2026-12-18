@@ -741,6 +741,15 @@ canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
 .agent-followup > div { display: flex; align-items: center; gap: 8px; }
 .agent-followup b { font-weight: 500; }
 .agent-followup .num { margin-left: auto; }
+.agent-repair { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.agent-repair-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.agent-repair-head b { font-weight: 500; }
+.agent-repair-head .num { margin-left: auto; }
+.agent-repair-details summary { cursor: pointer; font-size: 12px; }
+.agent-repair-diagnostics { list-style: none; padding: 0; margin: 8px 0; font-size: 12px; }
+.agent-repair-diagnostics li { display: flex; flex-direction: column; gap: 3px; padding: 7px 0; }
+.agent-repair-diagnostics code { overflow-wrap: anywhere; }
+.agent-repair .agent-actions { margin-top: 12px; }
 .agent-contracts { margin-top: 12px; font-size: 12px; }
 .agent-contracts summary { cursor: pointer; }
 .agent-contracts ul { list-style: none; margin: 8px 0 0; padding: 0; }
