@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import vm from 'node:vm';
+import {build} from '../server/node_modules/esbuild/lib/main.js';
+import {createStorage} from '../server/scripts/storage.mjs';
+import {bundleProject, editProjectFile, projectTree, readProjectFile, resolveBundleLine} from '../shared/unified-app/virtual-project.mjs';
+
+const files = {
+  'ui.js': 'function on_start(){\n  ui.clear(15);\n  ui.rect(20,20,score,30,0);\n  ui.present();\n}\nfunction on_key(k){score++;on_start();}',
+  'logic.js': 'score = score * data.multiplier;',
+  'levels.json': '[{"id":1},\n{"id":2}]',
+  'project.md': '守住分数规则\n',
+  'state.js': 'var score = levels.length * 10;',
+  'data.json': '{"multiplier":2, "separator":"\u2028"}',
+  'tests/playtest.json': '{}',
+};
+const legacy = 'function on_start(){}\r\nfunction on_key(k){}';
+assert.equal(bundleProject({source: legacy}).source, legacy);
+assert.equal(resolveBundleLine(bundleProject({source: legacy}), 2).line, 2);
+const bundle = bundleProject({files});
+assert.deepEqual(bundleProject({files: Object.fromEntries(Object.entries(files).reverse())}), bundle);
+assert.deepEqual(bundle.spans.map(span => span.path), ['data.json', 'levels.json', 'state.js', 'logic.js', 'ui.js']);
+const sandbox = {ui: {clear() {}, rect() {}, present() {}}};
+vm.runInNewContext(bundle.source + '\non_start();', sandbox);
+assert.equal(sandbox.score, 40);
+assert.equal(sandbox.data.separator, '\u2028');
+const uiStart = bundle.spans.find(span => span.path === 'ui.js').start;
+assert.deepEqual(resolveBundleLine(bundle, uiStart + 2), {path: 'ui.js', line: 3});
+assert.equal(resolveBundleLine(bundle, uiStart - 1), null);
+assert.equal(resolveBundleLine(bundle, 1.5), null);
+assert.throws(() => bundleProject({files: {}}), /virtual files/);
+assert.throws(() => bundleProject({files: {'project.md': ''}}), /executable/);
+assert.throws(() => bundleProject({files: {...files, 'logic.js': '\nlet x = 1;'}}), /logic\.js:2/);
+assert.throws(() => bundleProject({files: {...files, 'data.json': 'x'}}), /data\.json: invalid JSON/);
+assert.throws(() => projectTree({...files, '../bad.js': ''}), /Invalid virtual file/);
+assert.throws(() => projectTree({...files, 'project.md': '水'.repeat(1366)}), /4 KiB/);
+assert.throws(() => projectTree({...files, 'state.js': 'x'.repeat(131072)}), /128 KiB/);
+assert.throws(() => projectTree(Object.fromEntries(Array.from({length: 13}, (_, i) => [i + '.js', '']))), /12 virtual files/);
+console.log('ok bundle: unchanged legacy bytes, deterministic ES5/data order, line mapping and rejected limits/syntax');
+
+assert.deepEqual(readProjectFile(files, 'project.md', 1, 1), {path: 'project.md', start: 1, end: 1, total_lines: 2, text: '守住分数规则'});
+assert.equal(readProjectFile({'project.md': ''}, 'project.md').text, '');
+assert.throws(() => readProjectFile(files, 'missing.js'), /Unknown/);
+assert.throws(() => readProjectFile(files, 'ui.js', 0, 1), /range/);
+const edited = editProjectFile(files, 'logic.js', 'data.multiplier', '3');
+assert.equal(edited['logic.js'], 'score = score * 3;');
+assert.equal(files['logic.js'], 'score = score * data.multiplier;');
+assert.throws(() => editProjectFile(files, 'logic.js', 'score', 'other'), /exactly once/);
+assert.throws(() => editProjectFile(files, 'logic.js', '', 'other'), /targeted edit/);
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const temp = await mkdtemp(join(tmpdir(), 'note-v22-m4-'));
+let storage;
+try {
+  const outfile = join(temp, 'core.mjs');
+  await build({stdin: {contents: [
+    "export {Platform} from './server/src/index.ts';",
+    "export {defaults, Spec} from './server/src/compiler.ts';",
+    "export {runAgent} from './server/src/agent.ts';",
+    "export {compactContext} from './server/src/context.ts';",
+    "export {runCheckDirect} from './server/src/vm-check.ts';",
+    "export * from './server/src/project-agent.ts';",
+  ].join('\n'), resolveDir: root}, outfile, bundle: true, platform: 'node', format: 'esm', target: 'node24',
+  loader: {'.wasm': 'binary'}});
+  const {Platform, defaults, Spec, runAgent, compactContext, runCheckDirect, createPlan, advancePlan,
+    trackProjectError, validateSuggestions, hashProjectFiles, pruneDeviceRevisions} = await import(pathToFileURL(outfile));
+  const sample = defaults('js');
+  assert.equal(Spec.parse({...sample, js: {...sample.js, source: legacy}}).js.source, legacy);
+  delete sample.js.source;
+  sample.js.files = files;
+  assert.equal(Spec.parse(sample).js.source, bundle.source);
+  const verified = await runCheckDirect(Spec.parse(sample));
+  assert.equal(verified.finish_gate_passed, true);
+  const badFiles = {...files, 'ui.js': files['ui.js'].replace('ui.rect(', 'missingFunction(')};
+  const broken = Spec.parse({...sample, js: {...sample.js, font: 'sans', files: badFiles}});
+  await assert.rejects(runCheckDirect(broken), /Virtual source: ui\.js:3/);
+  console.log('ok WASM: actual NOTE4 VM runs the bundle and maps a runtime error through the font preamble');
+
+  const storageHost = createStorage(':memory:');
+  storage = storageHost;
+  const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
+  const auth = {id: 'dev-user', works: null};
+  const work = platform.save(auth.id, sample);
+  const ref = {work_id: work.id, base_rev: work.rev};
+  assert.equal((await platform.callTool('read_file', {...ref, path: 'project.md'}, auth)).text, files['project.md']);
+  const write = await platform.callTool('edit_file', {...ref, path: 'logic.js', old: 'data.multiplier', new: '3'}, auth);
+  await assert.rejects(platform.callTool('edit_file', {...ref, path: 'logic.js', old: '3', new: '4'}, auth), /Revision conflict/);
+  const current = () => platform.work(auth.id, work.id);
+  assert.equal(current().spec.js.files['logic.js'], edited['logic.js']);
+  assert.equal(write.path, 'logic.js');
+  assert.equal((await platform.callTool('get_work', ref, auth)).spec.js.source, undefined);
+  console.log('ok file tools: authenticated work dispatch, inclusive slices, unique edits and stale-revision rejection');
+
+  const staticSystem = '固定前缀\n  byte-stable';
+  const results = [{tool: 'check_work', result: {ok: false, error: 'render regression'}},
+    ...Array.from({length: 5}, (_, i) => ({tool: 'edit_file', result: {ok: true, rev: i, text: 'discard me'}})),
+    {tool: 'read_file', result: {ok: true, text: 'discard large read'}}];
+  const compacted = compactContext(staticSystem, {requirements: [{text: 'latest request'}]}, current(), [], results,
+    [{role: 'assistant', content: 'discard stale draft'}]);
+  assert.equal(compacted[0].content, staticSystem);
+  const anchor = JSON.parse(compacted[1].content);
+  assert.equal(anchor.project.project_md, files['project.md']);
+  assert.deepEqual(anchor.project.files, projectTree(current().spec.js.files).files);
+  assert.deepEqual(anchor.recent_results.map(x => x.result.rev), [1, 2, 3, 4]);
+  assert.equal(anchor.last_error_or_regression.result.error, 'render regression');
+  assert.doesNotMatch(compacted[1].content, /discard|function on_start/);
+  console.log('ok compaction: byte-stable system, current project.md/tree, four receipts and last regression only');
+
+  const steps = [{id: 'logic', title: '关卡逻辑', verify_case: '冷启动绘制'}];
+  const plan = createPlan(steps);
+  assert.equal(plan[0].status, 'pending');
+  const doing = advancePlan(plan, 'logic', 'start');
+  assert.throws(() => advancePlan(doing, 'logic', 'verify'), /passing gate/);
+  assert.equal(advancePlan(doing, 'logic', 'verify', true)[0].status, 'done');
+  assert.throws(() => createPlan([]), /1–6/);
+  assert.throws(() => createPlan([...steps, ...steps]), /Invalid/);
+  const one = trackProjectError(undefined, 'failed');
+  assert.equal(one.next_action, undefined);
+  assert.match(trackProjectError(one, 'failed').next_action, /Switch strategy or shrink/);
+  assert.equal(trackProjectError(one, 'different').count, 1);
+  const suggestions = ['加入第三关', '记录最高分'];
+  assert.deepEqual(validateSuggestions([]), []);
+  assert.deepEqual(validateSuggestions(suggestions), suggestions);
+  assert.throws(() => validateSuggestions(['水'.repeat(15)]), /14/);
+  assert.throws(() => validateSuggestions(['一', '二', '三', '四']), /at most 3/);
+
+  const tool = (name, args) => ({name, args});
+  async function runRound(taskId, turns, parent_id) {
+    const inputs = [];
+    platform.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
+    platform.router.complete = async (_id, input) => {
+      inputs.push(structuredClone(input));
+      const next = turns.shift();
+      assert.ok(next, 'Unexpected model call');
+      const message = {role: 'assistant', content: typeof next === 'string' ? next : '',
+        ...(typeof next === 'string' ? {} : {tool_calls: [{id: taskId + '-' + inputs.length, type: 'function',
+          function: {name: next.name, arguments: JSON.stringify(next.args)}}]})};
+      return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
+    };
+    const task = {id: taskId, owner: auth.id, work_id: work.id, base_rev: current().rev, state: 'queued',
+      message: '继续复杂应用', parent_id, steps: [], context: parent_id ? platform.get('task', parent_id).context : undefined};
+    platform.put('task', task);
+    await runAgent(platform, task, auth);
+    assert.equal(turns.length, 0, platform.get('task', taskId).error);
+    return {task: platform.get('task', taskId), inputs};
+  }
+
+  const greenRev = current().rev;
+  const checkpoint = await runRound('green-task', [
+    tool('plan', {steps}), tool('plan_step', {action: 'start', id: 'logic', base_rev: greenRev}),
+    tool('plan_step', {action: 'verify', id: 'logic', base_rev: greenRev, next_suggestions: suggestions}), '完成。',
+  ]);
+  assert.equal(checkpoint.task.state, 'completed', checkpoint.task.error);
+  assert.equal(checkpoint.task.plan[0].status, 'done');
+  const green = platform.get('revision_gate', work.id + ':' + greenRev + ':green');
+  assert.equal(current().last_green_rev, greenRev);
+  assert.equal(green.parent_rev, greenRev - 1);
+  assert.deepEqual(green.next_suggestions, suggestions);
+  assert.equal(green.files_hash, await hashProjectFiles({files: edited}));
+  const draft = await runRound('draft-task', [
+    tool('edit_file', {work_id: work.id, base_rev: greenRev, path: 'ui.js', old: 'ui.rect(', new: 'missingFunction('}),
+    '完成。', '完成。', '完成。',
+  ], 'green-task');
+  assert.equal(draft.task.state, 'paused', draft.task.error);
+  assert.match(draft.inputs[3].messages.at(-1).content, /Switch strategy or shrink/);
+  assert.equal(draft.inputs[0].messages.length, 2);
+  assert.deepEqual(draft.inputs[0].messages[0], checkpoint.inputs[0].messages[0]);
+  assert.equal(platform.get('revision_gate', work.id + ':' + current().rev + ':draft').gate_status, 'draft');
+  assert.equal(current().last_green_rev, greenRev);
+  assert.deepEqual(platform.get('revision_gate', green.id), green);
+  const draftRev = current().rev;
+  const response = await platform.fetch(new Request('http://localhost/api/works/' + work.id + '/restore', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({rev: 'last_green', base_rev: draftRev}),
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(current().spec.js.files, edited);
+  assert.ok(current().rev > draftRev);
+  assert.equal(current().last_green_rev, current().rev);
+  const restoredRev = current().rev;
+  platform.checkWork = async () => ({ok: false, js: {finish_gate_passed: false, layout_errors: ['overlapping text']}});
+  const layoutDraft = await runRound('layout-draft-task', [
+    tool('edit_file', {work_id: work.id, base_rev: restoredRev, path: 'logic.js', old: '* 3', new: '* 2'}),
+    '完成。', '完成。', '完成。',
+  ], 'green-task');
+  assert.equal(layoutDraft.task.state, 'paused', layoutDraft.task.error);
+  assert.equal(current().last_green_rev, restoredRev);
+  assert.match(layoutDraft.task.error, /overlapping text/);
+  assert.deepEqual(pruneDeviceRevisions([
+    {rev: 1, gate_status: 'green'}, {rev: 5, gate_status: 'green'}, {rev: 6, gate_status: 'draft'},
+    {rev: 2, gate_status: 'green'}, {rev: 4, gate_status: 'green'},
+  ]).map(x => x.rev), [5, 4, 2]);
+  assert.deepEqual(pruneDeviceRevisions([]), []);
+  console.log('ok plan and revisions: live Agent dispatch, two-error strategy switch, draft retention, green rollback, three-device-revision cap and suggestions');
+  console.log('V2.2 M4 PASS: virtual projects and Agent core; offline model fixture + real NOTE4 WASM.');
+} finally {
+  storage?.close();
+  await rm(temp, {recursive: true, force: true});
+}

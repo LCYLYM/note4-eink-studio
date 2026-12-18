@@ -1,8 +1,16 @@
+import {projectTree} from '../../shared/unified-app/virtual-project.mjs';
+
 /** Persistent facts are authoritative; transcript compaction never rewrites them. */
 export const textBytes = (value: any) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 export function modelWork(work: any) {
   const result = structuredClone(work);
+  if (result.spec?.js?.files) {
+    const js = result.spec.js;
+    js.project = {...projectTree(js.files), project_md: js.files['project.md'] ?? ''};
+    delete js.files;
+    delete js.source;
+  }
   if (result.spec?.js?.secret) {
     delete result.spec.js.secret;
     result.spec.js.stored_secret = true;
@@ -51,6 +59,7 @@ export function toolReceipt(value: any) {
     'ok', 'id', 'rev', 'state', 'revision', 'error', 'code', 'next_action',
     'checks', 'results', 'byte_length', 'source_bytes', 'edits_applied',
     'changed_fields', 'build_id', 'service_id', 'fingerprint', 'network', 'hardware',
+    'path', 'start', 'end', 'total_lines', 'finish_gate_passed', 'engine_check', 'plan', 'last_green_rev', 'next_suggestions',
   ];
   const out: Record<string, any> = Object.fromEntries(
     keep.filter(k => value[k] !== undefined).map(k => [k, value[k]])
@@ -64,6 +73,8 @@ export function toolReceipt(value: any) {
       oob: value.js.oob_pixels ?? 0,
       store_keys: value.js.store_keys,
       store_bytes: value.js.store_bytes,
+      finish_gate_passed: value.js.finish_gate_passed,
+      layout_errors: value.js.layout_errors?.slice(0, 4),
     };
   }
   if (Array.isArray(value.matches)) {
@@ -144,14 +155,44 @@ export function sanitizeMessages(raw: any[]): any[] {
  * + latest work snapshot, and retains the last 2 completed user/assistant turns
  * (stripped of bulky code payloads) so multi-turn nuance is never lost.
  */
+export function projectReceipts(steps: any[]) {
+  const effective = steps.filter(step => step.result && (step.result.ok === false ||
+    !['read_file', 'get_work', 'get_template', 'discover_capabilities'].includes(step.tool)));
+  const recent = effective.slice(-4);
+  const last = [...effective].reverse().find(step => step.result.ok === false ||
+    ['check_work', 'platform_final_check'].includes(step.tool) ||
+    step.tool === 'plan_step' && step.result.last_green_rev !== undefined);
+  const receipt = (step: any) => ({tool: step.tool, result: toolReceipt(step.result)});
+  return {recent: recent.map(receipt), last: last ? receipt(last) : undefined,
+    history: [...(last && !recent.includes(last) ? [last] : []), ...recent].map(receipt)};
+}
+
 export function compactContext(
   system: string,
   canonical: any,
   work: any,
   serviceIds: string[],
   steps: any[],
-  oldMessages: any[] = []
+  oldMessages: any[] = [],
+  plan?: unknown
 ) {
+  if (work.spec?.js?.files) {
+    const {project} = modelWork(work).spec.js;
+    const {recent, last} = projectReceipts(steps);
+    return [
+      {role: 'system', content: system},
+      {role: 'user', content: JSON.stringify({
+        source: 'project-checkpoint',
+        work_id: work.id,
+        rev: work.rev,
+        request: canonical?.requirements?.at(-1)?.text ?? '',
+        project,
+        plan,
+        recent_results: recent,
+        ...(last ? {last_error_or_regression: last} : {}),
+      })},
+    ];
+  }
   const recentReqs = (canonical?.requirements ?? []).slice(-12);
   const reqs = recentReqs
     .map((r: any, idx: number) => {

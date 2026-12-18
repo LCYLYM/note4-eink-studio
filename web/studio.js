@@ -1485,20 +1485,23 @@ function renderInspectorBody() {
   if (tab === 'code') {
     box.innerHTML = `<div class="setting-row">
       <span class="small num">代码大小 ${kb(bytes(j.source))} / 64 KB（ES5）</span>
-      <button type="button" class="btn sm soft" data-act="saveSource">保存并运行</button>
+      ${j.files ? '<span class="small">多文件构建预览，只读</span>' : '<button type="button" class="btn sm soft" data-act="saveSource">保存并运行</button>'}
     </div>
-    <textarea id="source" class="code-ed" spellcheck="false" aria-label="应用源码">${esc(j.source)}</textarea>`;
+    <textarea id="source" class="code-ed" spellcheck="false" aria-label="应用源码" ${j.files ? 'readonly' : ''}>${esc(j.source)}</textarea>`;
     return;
   }
 
   if (tab === 'rev') {
     const byRev = new Map(S.tasks.filter(t => t.actual_rev && t.actual_rev !== t.base_rev).map(t => [t.actual_rev, t.message]));
-    box.innerHTML = S.revisions.length ? S.revisions.map((r, i) => `<div class="kv-row">
+    const lastGreen = S.work.last_green_rev;
+    const rollback = lastGreen && lastGreen !== S.work.rev
+      ? '<button type="button" class="btn sm soft" data-act="restore" data-rev="last_green">恢复上次通过验证的版本</button>' : '';
+    box.innerHTML = rollback + (S.revisions.length ? S.revisions.map((r, i) => `<div class="kv-row">
       <div style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
         <b class="num">v${r.rev}</b> · ${esc(byRev.get(r.rev) ?? (r.rev === 1 ? '初始版本' : '手动修改'))}
       </div>
       ${i === 0 ? '<span class="small">当前</span>' : `<button type="button" class="link under" data-act="restore" data-rev="${r.rev}">恢复</button>`}
-    </div>`).join('') : `<p class="small">暂无更多历史版本</p>`;
+    </div>`).join('') : `<p class="small">暂无更多历史版本</p>`);
     return;
   }
 
@@ -2101,9 +2104,10 @@ const ACTS = {
     renderInspectorBody();
   },
   restore: async b => {
-    await api(`/works/${S.work.id}/restore`, 'POST', {rev: Number(b.dataset.rev), base_rev: S.work.rev});
+    const green = b.dataset.rev === 'last_green';
+    await api(`/works/${S.work.id}/restore`, 'POST', {rev: green ? 'last_green' : Number(b.dataset.rev), base_rev: S.work.rev});
     await reload(false);
-    tell(`已恢复到 v${b.dataset.rev}`);
+    tell(green ? '已恢复上次通过验证的版本' : `已恢复到 v${b.dataset.rev}`);
   },
   saveSource: async () => {
     const src = $('#source')?.value ?? '';
@@ -2249,7 +2253,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   // Source editor: Cmd/Ctrl+S saves and reruns, Tab indents two spaces (Shift+Tab / Esc keep normal focus navigation).
-  if (e.target.id === 'source') {
+  if (e.target.id === 'source' && !e.target.readOnly) {
     if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 's' || e.key === 'S')) {
       e.preventDefault();
       act('saveSource', null, ACTS.saveSource);

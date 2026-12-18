@@ -1,0 +1,100 @@
+import {parse} from '../../server/node_modules/acorn/dist/acorn.mjs';
+
+const encoder = new TextEncoder();
+const bytes = text => encoder.encode(text).length;
+const dataNames = {'data.json': 'data', 'levels.json': 'levels'};
+const order = ['data.json', 'levels.json', 'data.js', 'state.js', 'logic.js', 'ui.js', 'render.js'];
+const validPath = path => typeof path === 'string' && path.length <= 100 &&
+  path.split('/').every(part => /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(part) && !['constructor', 'prototype'].includes(part));
+const quote = text => JSON.stringify(text).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+const lines = text => text.split(/\r\n|[\r\n\u2028\u2029]/u);
+
+export function projectTree(files) {
+  if (!files || typeof files !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(files))) {
+    throw new Error('Expected a files map');
+  }
+  const paths = Object.keys(files).sort();
+  if (!paths.length || paths.length > 12) throw new Error('Expected 1–12 virtual files');
+  let total = 0;
+  const tree = paths.map(path => {
+    const text = files[path];
+    if (!validPath(path) || !/\.(?:js|json|md)$/.test(path) || typeof text !== 'string') throw new Error('Invalid virtual file: ' + path);
+    const length = bytes(text);
+    if (path === 'project.md' && length > 4096) throw new Error('project.md exceeds 4 KiB');
+    total += length;
+    return {path, bytes: length};
+  });
+  if (total > 131072) throw new Error('Virtual project exceeds 128 KiB');
+  return {files: tree, total_bytes: total};
+}
+
+export function bundleProject(js) {
+  if (js.files === undefined) {
+    if (typeof js.source !== 'string' || !js.source.length) throw new Error('Expected legacy js.source or js.files');
+    return {source: js.source, spans: [{path: 'source', start: 1, end: lines(js.source).length}]};
+  }
+  const {files} = js;
+  const {files: tree} = projectTree(files);
+  const rank = path => order.includes(path) ? order.indexOf(path) : 4;
+  const paths = tree.map(file => file.path).filter(path => path.endsWith('.js') || Object.hasOwn(dataNames, path))
+    .sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
+  if (!paths.some(path => path.endsWith('.js') && files[path].trim())) throw new Error('Virtual project needs executable JavaScript');
+  const output = [], spans = [];
+  for (const path of paths) {
+    const text = files[path];
+    const isData = Object.hasOwn(dataNames, path);
+    const raw = isData ? text.split(/\r\n|[\r\n]/) : lines(text);
+    output.push('// @virtual-file ' + path + ':1');
+    const start = output.length + 1;
+    if (isData) {
+      try { JSON.parse(text); }
+      catch { throw new Error(path + ': invalid JSON'); }
+      output.push(...raw.map((line, index) =>
+        (index === 0 ? 'var ' + dataNames[path] + ' = JSON.parse(' : '') +
+        quote(line + (index + 1 < raw.length ? '\n' : '')) + (index + 1 < raw.length ? ' +' : ');')));
+    } else {
+      try { parse(text, {ecmaVersion: 5, locations: true}); }
+      catch (error) { throw new Error(path + ':' + (error.loc?.line ?? 1) + ': ' + error.message); }
+      output.push(...raw);
+    }
+    spans.push({path, start, end: output.length});
+    output.push(';');
+  }
+  const bundled = {source: output.join('\n') + '\n', spans};
+  try { parse(bundled.source, {ecmaVersion: 5, locations: true}); }
+  catch (error) {
+    const location = resolveBundleLine(bundled, error.loc?.line);
+    throw new Error((location ? location.path + ':' + location.line : 'Bundle') + ': ' + error.message);
+  }
+  return bundled;
+}
+
+export function resolveBundleLine(bundled, line) {
+  if (!Number.isInteger(line)) return null;
+  const span = bundled.spans.find(file => line >= file.start && line <= file.end);
+  return span ? {path: span.path, line: line - span.start + 1} : null;
+}
+
+export function readProjectFile(files, path, start = 1, end) {
+  projectTree(files);
+  if (!validPath(path) || !Object.hasOwn(files, path)) throw new Error('Unknown virtual file');
+  const content = lines(files[path]);
+  end ??= Math.min(content.length, start + 199);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start ||
+    end > content.length || end - start >= 200) throw new Error('Invalid file line range (max 200 lines)');
+  const text = content.slice(start - 1, end).join('\n');
+  if (bytes(text) > 16384) throw new Error('File read exceeds 16 KiB; request fewer lines');
+  return {path, start, end, total_lines: content.length, text};
+}
+
+export function editProjectFile(files, path, oldText, newText) {
+  projectTree(files);
+  if (!validPath(path) || !Object.hasOwn(files, path)) throw new Error('Unknown virtual file');
+  if (typeof oldText !== 'string' || !oldText || typeof newText !== 'string' ||
+    bytes(oldText) > 16384 || bytes(newText) > 16384 || oldText === newText) throw new Error('Expected a targeted edit of at most 16 KiB');
+  const text = files[path], at = text.indexOf(oldText);
+  if (at < 0 || text.indexOf(oldText, at + 1) !== -1) throw new Error('Edit text must match exactly once');
+  const edited = {...files, [path]: text.slice(0, at) + newText + text.slice(at + oldText.length)};
+  projectTree(edited);
+  return edited;
+}

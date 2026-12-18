@@ -2,10 +2,21 @@ import {AGENT_LIMITS, StreamDelta, UserModelRuntime} from './model-router';
 import {buildStaticSystemPrompt} from './skills';
 import {JS_TEMPLATES, pickTemplate} from './js-templates';
 import {suggestPublicApiHint} from './public-apis';
-import {modelWork, toolReceipt, compactContext, sanitizeMessages, redactReply, textBytes} from './context';
+import {modelWork, toolReceipt, compactContext, sanitizeMessages, redactReply, textBytes, projectReceipts} from './context';
+import {advancePlan, createPlan, trackProjectError, validateSuggestions} from './project-agent';
 
 const enc = new TextEncoder();
 const estimate = (v: any) => Math.ceil(enc.encode(JSON.stringify(v)).length / 2) + 128;
+const projectTools = [
+  {name: 'plan', description: 'For a complex JS app, define at most six ordered steps before editing. Maintain project.md with goals, invariants and verified milestones.',
+    parameters: {type: 'object', properties: {steps: {type: 'array', maxItems: 6, items: {type: 'object',
+      properties: {id: {type: 'string'}, title: {type: 'string'}, verify_case: {type: 'string'}}, required: ['id', 'title', 'verify_case']}}}, required: ['steps']}},
+  {name: 'plan_step', description: 'Start the next pending step, or verify the active step at the current revision using the WASM gate. Supply up to three short next_suggestions on the final step.',
+    parameters: {type: 'object', properties: {id: {type: 'string'}, action: {enum: ['start', 'verify']}, base_rev: {type: 'integer'},
+      next_suggestions: {type: 'array', maxItems: 3, items: {type: 'string', maxLength: 14}}}, required: ['id', 'action', 'base_rev']}},
+  {name: 'next_suggestions', description: 'Propose up to three actions of at most 14 characters for the next green revision, without editing it.',
+    parameters: {type: 'object', properties: {items: {type: 'array', maxItems: 3, items: {type: 'string', maxLength: 14}}}, required: ['items']}},
+];
 
 function parseToolArgs(raw: unknown): Record<string, any> {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, any>;
@@ -30,7 +41,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let tools = task.tools_used ?? 0;
   let calls = task.model_calls ?? 0;
   let unknownUsage = task.usage_unknown ?? false;
-  const initial = modelWork(s.work(auth.id, task.work_id, auth.works));
+  const initial = s.work(auth.id, task.work_id, auth.works);
   const serviceIds: string[] = task.service_ids ?? [];
   const staticSystem = buildStaticSystemPrompt(initial.spec.kind);
   let messages: any[] = sanitizeMessages(task.context?.messages ?? []);
@@ -50,6 +61,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let lastFailErr = '';
   let sameErrCount = 0;
   let lastStreamEmit = 0;
+  let projectFailure = task.project_failure;
 
   const live = () => {
     const t = s.get('task', task.id);
@@ -100,7 +112,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
     // Never overwrite messages[0] when valid — preserves KV prefix cache!
     // Only seed/upgrade if empty or missing a system message (or legacy dynamic system prompt from pre-v2).
-    if (!messages.length) {
+    if (initial.spec.js?.files && task.parent_id && !task.started_from_project_checkpoint) {
+      messages = compactContext(staticSystem, canonical, initial, serviceIds, task.steps, messages, task.plan);
+      task.started_from_project_checkpoint = true;
+    } else if (!messages.length) {
       const pureQ = isPureQuestion(task.message);
       const apiHint = !pureQ && initial.spec.kind === 'js' ? suggestPublicApiHint(task.message) : undefined;
       messages = [
@@ -114,8 +129,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             ...(task.voice_component && !pureQ
               ? {voice_component_enabled: '请围绕本应用独立设计专属界面（切勿套用待办列表样式），启用 js.voice={mode:"both",long_trigger:"double_click",tts:"stella",search:true} 并用内置无头组件 var V=voice({role,state,tools}) 定义本应用专属工具（保留上下/单击确认/挥手原交互）。'}
               : {}),
-            current_work: initial,
-            ...(!pureQ && initial.spec.kind === 'js' && String(initial.spec.js?.source ?? '').length < 1500
+            current_work: modelWork(initial),
+            ...(!pureQ && initial.spec.kind === 'js' && !initial.spec.js?.files && String(initial.spec.js?.source ?? '').length < 1500
               ? {reference_template: JS_TEMPLATES[pickTemplate(task.message)]}
               : {}),
             ...(apiHint ? {available_public_apis_hint: apiHint} : {}),
@@ -135,7 +150,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     const toolPayload = s
       .toolDefs()
       .filter((v: any) => v.name !== 'create_work')
-      .map((v: any) => ({type: 'function', function: {name: v.name, description: v.description, parameters: v.inputSchema}}));
+      .map((v: any) => ({type: 'function', function: {name: v.name, description: v.description, parameters: v.inputSchema}}))
+      .concat(projectTools.map(tool => ({type: 'function', function: tool})));
 
     while (calls < AGENT_LIMITS.max_calls && tools < AGENT_LIMITS.max_tools) {
       live();
@@ -146,10 +162,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         : s.router.backends();
       const context = Math.min(AGENT_LIMITS.context_tokens, ...backends.map((b: any) => b.context_tokens));
       const output = Math.min(AGENT_LIMITS.max_output_tokens, ...backends.map((b: any) => b.max_output_tokens));
-      const threshold = Math.min(Math.floor(context * 0.72), context - output - 2048);
+      const threshold = Math.min(Math.floor(context * 0.70), context - output - 2048);
 
       if (estimate(messages) >= threshold) {
-        messages = compactContext(staticSystem, canonical, work, serviceIds, task.steps, messages);
+        messages = compactContext(staticSystem, canonical, work, serviceIds, task.steps, messages, task.plan);
         task.compactions = (task.compactions ?? 0) + 1;
         if (estimate(messages) > context * 0.5) throw Error('CONTEXT_REQUIRES_SLICES');
         checkpoint();
@@ -246,6 +262,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             nextSpec.js.voice = {mode: 'both', long_trigger: 'double_click', tts: 'stella', search: true, thinking: false};
             s.save(auth.id, nextSpec, actual.id, actual.rev);
           }
+          if (task.plan?.some((step: any) => step.status !== 'done')) throw Error('Verify every step in the project plan before finishing');
           const latest = s.work(auth.id, task.work_id, auth.works);
           // For pure Q&A (no edit made and no code block), don't fail the conversation if the user's pre-existing manual draft had an error
           let checked: any = null;
@@ -253,7 +270,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works);
             if (checked?.js && checked.js.finish_gate_passed === false) {
               fgGuardCount = (fgGuardCount ?? 0) + 1;
-              if (fgGuardCount <= 2) {
+              if (fgGuardCount <= 2 || latest.spec.js?.files || task.plan) {
                 throw Error('Finish Gate layout check failed: ' + (checked.js.layout_errors ?? []).slice(0, 4).join(' | '));
               }
             }
@@ -276,6 +293,12 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           if (!cleanReply && !fallbackReply) {
             throw Error('Empty reply; answer the user directly or apply the requested edit.');
           }
+          if (changedNow && latest.spec.js?.files && checked?.ok === true) {
+            task.steps.push({tool: 'platform_final_check', result: toolReceipt(checked), at: Date.now()});
+            const green = await s.recordProjectGate(auth.id, latest.id, latest.rev, auth.works, 'green',
+              task.message, 'WASM Finish Gate passed; scripted Playtest not run', task.next_suggestions);
+            task.last_green_rev = green.rev;
+          }
           task.state = 'completed';
           task.actual_rev = latest.rev;
           task.changed = changedNow;
@@ -287,16 +310,20 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         } catch (e: any) {
           if (e?.pauseInsteadOfFail || e?.message === 'CANCELLED') throw e;
           live();
+          if (task.plan || s.work(auth.id, task.work_id, auth.works).spec.js?.files) {
+            projectFailure = task.project_failure = trackProjectError(projectFailure, e.message);
+          }
           messages.push({
             role: 'user',
             content: JSON.stringify({
               source: 'deterministic-final-check',
               error: e.message,
-              next_action: 'Repair the concrete error with edit_source or patch_fields and check_work; do not claim completion.',
+              next_action: projectFailure?.next_action ?? 'Repair the concrete error with edit_file, edit_source or patch_fields and check_work; do not claim completion.',
             }),
           });
           task.steps.push({tool: 'platform_final_check', result: {ok: false, error: e.message}, at: Date.now()});
           checkpoint();
+          if (projectFailure?.count >= 3) throw Object.assign(Error('LOOP_GUARD_PAUSED: ' + e.message), {code: 'LOOP_GUARD_PAUSED', pauseInsteadOfFail: true});
           continue;
         }
       }
@@ -319,7 +346,44 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             if (args.service_id && !serviceIds.includes(args.service_id)) {
               throw Error('To create a new service OMIT service_id and base_rev; the server generates the ID. Updates require a returned service_id.');
             }
-            result = await s.callTool(call.function.name, args, {...auth, task_work_id: task.work_id, origin: task.origin}, control.signal);
+            if (projectTools.some(tool => tool.name === call.function.name)) {
+              if (initial.spec.kind !== 'js') throw Error('Project tools require a JS work');
+              if (call.function.name === 'plan') {
+                if (task.plan?.length) throw Error('This round already has a plan');
+                task.plan = createPlan(args.steps);
+                result = {ok: true, plan: task.plan};
+              } else if (call.function.name === 'next_suggestions') {
+                task.next_suggestions = validateSuggestions(args.items);
+                result = {ok: true, next_suggestions: task.next_suggestions};
+              } else {
+                const current = s.work(auth.id, task.work_id, auth.works);
+                if (current.rev !== args.base_rev) throw Error('Revision conflict (current_rev=' + current.rev + ')');
+                if (!task.plan?.length || !['start', 'verify'].includes(args.action)) throw Error('Expected a plan and a start or verify action');
+                const plan = advancePlan(task.plan, args.id, args.action, true);
+                if (args.action === 'verify') {
+                  const suggestions = args.next_suggestions === undefined ? task.next_suggestions : validateSuggestions(args.next_suggestions);
+                  const report = await s.checkWork(auth.id, current.id, current.rev, auth.works);
+                  if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
+                  live();
+                  const green = await s.recordProjectGate(auth.id, current.id, current.rev, auth.works, 'green',
+                    plan.find(step => step.id === args.id)!.title, 'WASM Finish Gate passed; scripted Playtest not run', suggestions);
+                  task.last_green_rev = green.rev;
+                  delete task.project_failure;
+                  projectFailure = undefined;
+                }
+                task.plan = plan;
+                result = {ok: true, plan, last_green_rev: task.last_green_rev};
+              }
+            } else {
+              result = await s.callTool(call.function.name, args, {...auth, task_work_id: task.work_id, origin: task.origin}, control.signal);
+              if (call.function.name === 'check_work') {
+                if (result.ok === false && (task.plan || s.work(auth.id, task.work_id, auth.works).spec.js?.files)) {
+                  throw Error('Finish Gate failed: ' + (result.js?.layout_errors ?? []).slice(0, 4).join(' | '));
+                }
+                delete task.project_failure;
+                projectFailure = undefined;
+              }
+            }
             live();
             if (['draft_service', 'update_service'].includes(call.function.name)) {
               touched.add(result.id);
@@ -344,16 +408,18 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
               lastFailSig = callSig;
               sameErrCount = errStr === lastFailErr ? sameErrCount + 1 : 1;
               lastFailErr = errStr;
-              const latestRev = s.work(auth.id, task.work_id, auth.works)?.rev;
+              const latest = s.work(auth.id, task.work_id, auth.works);
+              if (task.plan || latest.spec.js?.files) projectFailure = task.project_failure = trackProjectError(projectFailure, errStr);
+              const latestRev = latest.rev;
               result = {
                 ok: false,
                 error: errStr,
                 code: e?.code ?? 'VALIDATION',
                 ...(latestRev !== undefined ? {current_rev: latestRev} : {}),
                 next_action:
-                  sameSigCount >= 2
+                  projectFailure?.next_action ?? (sameSigCount >= 2
                     ? 'You repeated the exact same failing call. Change your approach, inspect get_work if needed, or simplify the layout.'
-                    : 'Fix the specific error using the current_rev and capability contract.',
+                    : 'Fix the specific error using the current_rev and capability contract.'),
               };
             }
           }
@@ -375,7 +441,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       }
 
       // Smarter, gentle loop guard: pause cleanly instead of crashing on 2nd retry
-      if (sameSigCount >= 3 || sameErrCount >= 4) {
+      if (sameSigCount >= 3 || sameErrCount >= 4 || projectFailure?.count >= 3) {
         throw Object.assign(Error('LOOP_GUARD_PAUSED: ' + lastFailErr), {code: 'LOOP_GUARD_PAUSED', pauseInsteadOfFail: true});
       }
     }
@@ -407,6 +473,13 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       task.service_ids = serviceIds;
       task.usage_unknown = unknownUsage;
       task.completed_at = Date.now();
+      const draft = s.work(auth.id, task.work_id, auth.works);
+      if (draft.rev !== task.base_rev && draft.spec.js?.files && draft.last_green_rev !== draft.rev) {
+        try {
+          await s.recordProjectGate(auth.id, draft.id, draft.rev, auth.works, 'draft', task.message, e.message);
+          task.last_green_rev = draft.last_green_rev;
+        } catch {}
+      }
       s.put('task', task);
     }
   } finally {
@@ -427,8 +500,11 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     }
     if (saved?.checkpoint) {
       let latestRev: number | undefined;
+      let virtual = false;
       try {
-        latestRev = s.work(auth.id, task.work_id, auth.works)?.rev;
+        const work = s.work(auth.id, task.work_id, auth.works);
+        latestRev = work.rev;
+        virtual = !!work.spec.js?.files;
       } catch {}
       s.put('work_context', {
         id: task.work_id,
@@ -436,6 +512,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         requirements: task.requirements,
         canonical: saved.checkpoint.canonical,
         messages: cleanMessages,
+        ...(virtual ? {project_receipts: projectReceipts(task.steps).history} : {}),
         last_model_rev: latestRev ?? saved.checkpoint.work_rev,
         last_task_id: task.id,
         updated_at: Date.now(),

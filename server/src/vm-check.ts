@@ -2,6 +2,7 @@ import wasm from '../../wasm/note4_vm.wasm';
 import {Note4Vm} from '../../web/vm.js';
 import {fontData} from './font';
 import {ensureVoiceComponentSource, buildFontPreamble} from './compiler';
+import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual-project.mjs';
 import {existsSync, readFileSync} from 'node:fs';
 
 // wasm takes about 8 ms on the benchmark the device runs in 292 ms.
@@ -38,11 +39,13 @@ function sketch(px: Uint8Array) {
   return rows.join('\n');
 }
 
-const fail = (where: string, log: string, srcForCtx?: string) => {
+const fail = (where: string, log: string, srcForCtx?: string, locate?: (line: number) => string | undefined) => {
   let msg = `JS ${where} failed on the device engine: ${log.trim().slice(0, 500)}`;
   const m = srcForCtx ? log.match(/app\.js:(\d+)(?::(\d+))?/) : null;
   if (m && srcForCtx) {
     const ln = Number(m[1]), lines = srcForCtx.split('\n');
+    const location = locate?.(ln);
+    if (location) msg += '\nVirtual source: ' + location;
     const lo = Math.max(1, ln - 1), hi = Math.min(lines.length, ln + 1);
     const snip = [];
     for (let i = lo; i <= hi; i++) snip.push(`${i === ln ? '>' : ' '}${i}: ${(lines[i - 1] ?? '').slice(0, 180)}`);
@@ -163,18 +166,26 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap) {
   const keys = ['ok', 'up', 'down', 'ok', 'down', 'up', ...(spec.js.wave ? ['wave'] : [])];
   const frames = spec.js.asset ? 64 : (spec.js.photos?.length ?? 0);
   let slowest = 0;
-  const jsSrc = buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(spec.js.source);
-  const timed = (fn: () => number, where: string, retryOnJitter = true, limitMs = DEVICE_LIMIT_MS, ctxSrc = jsSrc) => {
+  const bundle = spec.js.files ? bundleProject(spec.js) : null;
+  const source = bundle?.source ?? spec.js.source;
+  const jsSrc = buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
+  let activeSrc = jsSrc;
+  const timed = (fn: () => number, where: string, retryOnJitter = true, limitMs = DEVICE_LIMIT_MS, ctxSrc = activeSrc) => {
+    const locate = bundle ? (line: number) => {
+      const preambleLines = ctxSrc.slice(0, ctxSrc.length - source.length).split('\n').length - 1;
+      const location = resolveBundleLine(bundle, line - preambleLines);
+      return location ? location.path + ':' + location.line : undefined;
+    } : undefined;
     v.clearLog();
     const t = performance.now(), r = fn();
     let ms = (performance.now() - t) * DEVICE_SLOWDOWN;
-    if (r !== 0) fail(where, v.log(), ctxSrc);
+    if (r !== 0) fail(where, v.log(), ctxSrc, locate);
     if (ms > limitMs && retryOnJitter && ms < 60000) {
       // Single idempotent retry filters out transient Node GC / OS scheduler hiccups.
       v.clearLog();
       const t2 = performance.now(), r2 = fn();
       const ms2 = (performance.now() - t2) * DEVICE_SLOWDOWN;
-      if (r2 !== 0) fail(where, v.log(), ctxSrc);
+      if (r2 !== 0) fail(where, v.log(), ctxSrc, locate);
       ms = Math.min(ms, ms2);
     }
     slowest = Math.max(slowest, ms);
@@ -262,7 +273,8 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap) {
       (spec.js.conn_mode === 'apikey'
         ? 'var SECRET="sandbox-mock-key";\n'
         : 'var SECRET="https://sandbox.note4.invalid/api/relay/mock";\n');
-    timed(() => v.start(mockPreamble + jsSrc, {}, mode, frames), 'on_start(mock_net)', true, DEVICE_LIMIT_MS, mockPreamble + jsSrc);
+    activeSrc = mockPreamble + jsSrc;
+    timed(() => v.start(activeSrc, {}, mode, frames), 'on_start(mock_net)', true);
     v.dirty();
     const queued = v.netQueue.splice(0);
     for (const q of queued) {
@@ -288,6 +300,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap) {
   // 3. Declarative Voice Agent (agent.config) tool-probe & Finish Gate verification
   let agentToolsProbed = 0;
   let agentRole = '';
+  activeSrc = jsSrc;
   timed(() => v.start(jsSrc, {}, mode, frames), 'on_start(agent_probe)', true);
   v.dirty();
   const agInfo = (v as any).agent?.() ?? {configured: false, toolCount: 0, role: '', tools: []};
