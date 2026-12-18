@@ -536,11 +536,11 @@ try {
   };
   const resumeRepair = () => repairPlatform.fetch(new Request('http://localhost/api/ai/tasks/repair-approve/resume',
     {method: 'POST', headers: {'content-type': 'application/json'}, body: '{}'}));
-  const resumed = await resumeRepair();
-  assert.equal(resumed.status, 202);
-  const resumedId = (await resumed.json()).id;
+  const repairResumeResponse = await resumeRepair();
+  assert.equal(repairResumeResponse.status, 202);
+  const resumedRepairId = (await repairResumeResponse.json()).id;
   await Promise.all(storage.pending);
-  const verifiedRepair = repairPlatform.get('task', resumedId);
+  const verifiedRepair = repairPlatform.get('task', resumedRepairId);
   assert.equal(resumedCalls, 1);
   assert.equal(verifiedRepair.state, 'completed', verifiedRepair.error);
   assert.equal(verifiedRepair.check.ok, true);
