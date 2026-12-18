@@ -16,8 +16,10 @@ export function targetEvidenceModel(record, work, target) {
   if (!evidence || evidence.target !== target || evidence.rev !== work.rev ||
       evidence.work_id !== undefined && evidence.work_id !== work.id || !own(LEVELS, evidence.level) ||
       !matchingTargetRecord(build, work, target) || build.artifact?.digest !== evidence.digest) return null;
+  const required = work.spec?.unified_project?.profile === 'daily-counter/v1' && ['simulated', 'browser_wasm'].includes(evidence.level)
+    ? ['daily-counter.cold-start', 'daily-counter.increment', 'daily-counter.undo'] : [];
   return {level: evidence.level, label: LEVELS[evidence.level], checks: list(evidence.checks),
-    passed: Array.isArray(evidence.checks) && evidence.checks.length > 0 && evidence.checks.every(check => typeof check?.id === 'string' && check.status === 'pass'),
+    passed: Array.isArray(evidence.checks) && evidence.checks.length > 0 && evidence.checks.every(check => typeof check?.id === 'string' && check.status === 'pass') && required.every(id => evidence.checks.some(check => check.id === id && check.status === 'pass')),
     digest: typeof evidence.digest === 'string' && /^[a-f0-9]{64}$/.test(evidence.digest) ? evidence.digest : null,
     recorded_at: Number.isFinite(evidence.recorded_at) ? evidence.recorded_at : null};
 }

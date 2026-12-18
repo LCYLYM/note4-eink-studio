@@ -16,6 +16,11 @@ for (const evidence of [{...record.evidence, rev: 3}, {...record.evidence, targe
   assert.equal(targetEvidenceModel({...record, evidence}, work, 'next-zxa'), null);
 }
 assert.equal(targetEvidenceModel(record, work, 'next-zxa').level, 'browser_wasm', 'browser evidence is never upgraded to hardware');
+const dailyWork = {...work, spec: {unified_project: {version: 1, profile: 'daily-counter/v1'}}};
+assert.equal(targetEvidenceModel(record, dailyWork, 'next-zxa').passed, false, 'absent named cases are not acceptance');
+const named = {...record, evidence: {...record.evidence, checks: ['cold-start', 'increment', 'undo'].map(id => ({id: 'daily-counter.' + id, status: 'pass'}))}};
+assert.equal(targetEvidenceModel(named, dailyWork, 'next-zxa').passed, true);
+assert.equal(targetEvidenceModel({...named, evidence: {...named.evidence, checks: named.evidence.checks.map((c, i) => i ? c : {...c, status: 'fail'})}}, dailyWork, 'next-zxa').passed, false);
 assert.equal(targetAgentState(context, 'next-zxa'), null, 'legacy green cannot certify Next');
 work.project_wiki = {targets: {'next-zxa': {...key, last_green_rev: 4}}};
 assert.equal(targetAgentState(context, 'next-zxa').last_green_rev, 4);
