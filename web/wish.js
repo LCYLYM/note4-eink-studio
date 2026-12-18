@@ -1,6 +1,6 @@
 import {createLocalAgent, waterTracker} from './wish-agent.js';
 import {CLIPBOARD_IMPORT, shareReference, watchShareClipboard} from './share-reference.js';
-import {importDialog, shareDialog} from './wish-share.js';
+import {importDialog, shareDialog, sharePreview} from './wish-share.js';
 
 const root = document.querySelector('#wish');
 const storageKey = 'note-next-wish-official-v1';
@@ -18,30 +18,34 @@ function appAgent(digest, seed) {
 }
 let agent = appAgent('', waterTracker);
 
+function acceptShare({definition, digest, parentDigest}) {
+  if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('作品格式无效');
+  let next;
+  try { next = appAgent(digest, definition); } catch { throw Error('此版本的创作台不支持该作品'); }
+  try {
+    if (!record(digest)) localStorage.setItem(appKey(digest), JSON.stringify({app: definition, data: null, previous: null}));
+    const lineage = {kind: 'share', digest, ...(parentDigest ? {parentDigest} : {})};
+    const prior = copies.find(copy => copy.digest === digest);
+    const entries = prior?.lineage ? copies : [...copies.filter(copy => copy.digest !== digest), {name: definition.name, digest, lineage}];
+    localStorage.setItem(copiesKey, JSON.stringify(entries));
+    copies = entries;
+  } catch { throw Error('无法保存作品，请检查浏览器存储空间'); }
+  selected = digest;
+  agent = next;
+  offered = null;
+  pendingActions.clear();
+  manual = false;
+  send('WRITE');
+}
+
 function openImport(initial, submit = false) {
-  importDialog(initial, ({definition, digest}) => {
-    if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('作品格式无效');
-    let next;
-    try { next = appAgent(digest, definition); } catch { throw Error('此版本的创作台不支持该作品'); }
-    try {
-      if (!record(digest)) localStorage.setItem(appKey(digest), JSON.stringify({app: definition, data: null, previous: null}));
-      const entries = [...copies.filter(copy => copy.digest !== digest), {name: definition.name, digest}];
-      localStorage.setItem(copiesKey, JSON.stringify(entries));
-      copies = entries;
-    } catch { throw Error('无法保存作品，请检查浏览器存储空间'); }
-    selected = digest;
-    agent = next;
-    offered = null;
-    pendingActions.clear();
-    manual = false;
-    send('WRITE');
-  }, submit);
+  importDialog(initial, acceptShare, submit);
 }
 
 function shareSaved() {
   try {
     const saved = record(selected);
-    if (saved) shareDialog(saved.app);
+    if (saved) shareDialog(saved.app, selected || undefined);
   } catch {}
 }
 
@@ -422,7 +426,8 @@ function openShareLink() {
     } catch {}
   }
   history.replaceState(null, '', location.pathname);
-  openImport(ref, confirmed);
+  if (fromStudio) openImport(ref, confirmed);
+  else sharePreview(ref, acceptShare);
 }
 if (typeof window !== 'undefined') {
   openShareLink();

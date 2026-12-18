@@ -154,12 +154,41 @@ export function importDialog(initial, onImport, submit = false) {
   });
 }
 
-export function shareDialog(definition) {
+export function sharePreview(ref, onImport) {
+  modal('作品预览', (dialog, say) => {
+    const image = el('img');
+    image.width = 400;
+    image.height = 300;
+    image.alt = '墨水屏作品预览';
+    image.hidden = true;
+    image.className = 'share-preview';
+    const open = click('导入', async () => {
+      open.disabled = true;
+      try {
+        const imported = await request('import', ref);
+        if (dialog.open) { onImport(imported); dialog.close(); }
+      } catch (error) { say(error.message); open.disabled = false; }
+    });
+    open.className = 'primary';
+    open.disabled = true;
+    dialog.append(image, open);
+    say('正在生成预览…');
+    request('preview', ref).then(({image: bitmap}) => {
+      if (!dialog.open) return;
+      image.src = bitmap;
+      image.hidden = false;
+      open.disabled = false;
+      say('');
+    }).catch(error => say(error.message));
+  });
+}
+
+export function shareDialog(definition, parentDigest) {
   modal('分享作品', (dialog, say) => {
     const create = click('创建分享链接', async () => {
       create.disabled = true;
       try {
-        const share = await request('create', {kind: 'declarative', definition});
+        const share = await request('create', {kind: 'declarative', definition, parentDigest});
         if (!dialog.open) return;
         const field = el('input');
         field.value = share.studioLink;

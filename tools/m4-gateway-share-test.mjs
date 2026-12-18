@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
+import {decode} from '../server/node_modules/fast-png/lib/index.js';
 import {createStorage} from '../server/scripts/storage.mjs';
 import definition from '../shared/unified-app/water-tracker-v1.json' with {type: 'json'};
 
@@ -177,6 +178,14 @@ try {
   assert.deepEqual(await check(resolve(valid.qrPayload), 200), imported);
   assert.deepEqual(await check(resolve(valid.studioLink), 200), imported);
   assert.deepEqual(await check(resolve(valid.studioLink.replace('/wish.html', '/wish')), 200), imported);
+  const redirect = await platform.fetch(new Request(valid.link));
+  assert.equal(redirect.status, 302);
+  assert.equal(redirect.headers.get('location'), '/wish.html');
+  const preview = await check(share('preview', {link: valid.studioLink}), 200);
+  assert.match(preview.image, /^data:image\/png;base64,/);
+  const frame = decode(Buffer.from(preview.image.split(',')[1], 'base64'));
+  assert.deepEqual([frame.width, frame.height], [400, 300]);
+  assert.ok(frame.data.some(pixel => pixel !== frame.data[0]));
   assert.match(valid.code, /^N4(?:-[0-9A-HJKMNP-TV-Z]{4}){4}$/);
   assert.deepEqual(await check(resolveCode(valid.code.toLowerCase()), 200), imported);
   assert.equal(storage.db.prepare('SELECT code_hash FROM next_private_share').get().code_hash,
@@ -187,6 +196,8 @@ try {
   await check(share('revoke', {code: valid.code}, owner), 400);
   assert.equal(storage.db.prepare('SELECT id FROM next_private_share').get().id,
     createHash('sha256').update(new URL(valid.link).hash.slice(1)).digest('hex'));
+  const remix = await check(share('create', {kind: 'declarative', definition, parentDigest: valid.digest}, owner), 201);
+  assert.equal((await check(resolve(remix.studioLink), 200)).parentDigest, valid.digest);
   await check(resolve(valid.link.replace(origin, 'https://untrusted.example.test')), 400);
   await check(share('import', {link: valid.link}, '', 'https://untrusted.example.test/api/note-next/'), 403);
   await check(resolve(valid.link + '?redirect=1'), 400);
@@ -195,6 +206,7 @@ try {
   time += 2000;
   await check(resolve(valid.link), 410);
   await check(resolveCode(valid.code), 410);
+  await check(share('preview', {code: valid.code}), 410);
   const revoked = await check(create(), 201);
   await check(share('revoke', {link: revoked.link}), 401);
   await check(share('revoke', {link: revoked.link}, owner), 200);

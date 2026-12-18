@@ -24,6 +24,7 @@ import {readJSON} from './http';
 import protocol from '../../shared/protocol.json';
 import {digest,inspectImage,newer} from './ota';
 import {NoteNext,type NoteNextEnv} from './note-next';
+import {validateStudioImport,type ImportLineage} from './studio-import';
 import {diffVirtualProject,editProjectFile,exportVirtualProjectBundle,importVirtualProjectBundle,readProjectFile} from '../../shared/unified-app/virtual-project.mjs';
 import {hashProjectFiles,validateSuggestions,type RevisionNode} from './project-agent';
 interface Env extends NoteNextEnv {PLATFORM:any;ASSETS:Fetcher;DEV_MODE?:string;API_TOKEN?:string;DEVICE_TOKENS?:string;MODEL_API_KEY?:string;MODEL_BASE_URL?:string;MODEL_NAME?:string;MODEL_THINKING?:string;MODEL_MAX_CONCURRENT?:string;MODEL_ROUTING?:string;MAX_ACCOUNTS?:string;MCP_GRANTS?:string;BOOTSTRAP_TOKEN?:string;APP_SEAL_KEY?:string;SSO_ISSUER?:string;SSO_CLIENT_ID?:string;SSO_KEY_ID?:string;SSO_REDIRECT_URI?:string;SSO_CLIENT_HMAC_SECRET?:string;safeFetch?:typeof fetch;modelFetch?:typeof fetch;hostMetrics?:()=>Promise<any>;modelProbe?:(model:string,transport:string)=>Promise<any>;MODEL_CANDIDATES?:string;MODEL_BACKENDS_JSON?:string}
@@ -96,7 +97,7 @@ export class Platform {
    return saved;
   });
  }
- save(uid:string,spec:any,wid?:string,base?:number,scope:string[]|null=null,agentChange?:{task_id:string;manifest:AgentChangeset}){spec=Spec.parse(spec);let w;if(wid){w=this.work(uid,wid,scope);if(w.archived)fail('作品已归档，请先恢复',409);if(w.rev!==base)fail('Revision conflict (current_rev='+w.rev+')',409);}else {if(scope)fail('Scoped grant cannot create works',403);if(this.owned('work',uid).filter(w=>!w.archived).length>=LIMITS.works_per_user)fail('作品数量已达上限',429);w={id:id('w'),owner:uid,rev:0};}w={...w,rev:w.rev+1,spec,updated_at:now()};this.budget.checkStorage(uid,enc.encode(JSON.stringify(w)).length*2);this.ctx.storage.transactionSync(()=>{this.put('work',w);this.put('revision',{...w,id:w.id+':'+w.rev,work_id:w.id,...(agentChange?{agent_change:agentChange}:{})});});return w;}
+ save(uid:string,spec:any,wid?:string,base?:number,scope:string[]|null=null,agentChange?:{task_id:string;manifest:AgentChangeset},lineage?:ImportLineage){spec=Spec.parse(spec);let w;if(wid){w=this.work(uid,wid,scope);if(w.archived)fail('作品已归档，请先恢复',409);if(w.rev!==base)fail('Revision conflict (current_rev='+w.rev+')',409);}else {if(scope)fail('Scoped grant cannot create works',403);if(this.owned('work',uid).filter(w=>!w.archived).length>=LIMITS.works_per_user)fail('作品数量已达上限',429);w={id:id('w'),owner:uid,rev:0,...(lineage?{lineage}:{})};}w={...w,rev:w.rev+1,spec,updated_at:now()};this.budget.checkStorage(uid,enc.encode(JSON.stringify(w)).length*2);this.ctx.storage.transactionSync(()=>{this.put('work',w);this.put('revision',{...w,id:w.id+':'+w.rev,work_id:w.id,...(agentChange?{agent_change:agentChange}:{})});});return w;}
  build(uid:string,wid:string,base:number,scope:string[]|null=null){
   const w=this.work(uid,wid,scope);if(w.rev!==base)fail('Revision conflict',409);
   const prior=this.owned('build',uid).find(x=>x.work_id===wid&&x.rev===base);if(prior)return prior;
@@ -151,7 +152,13 @@ export class Platform {
   return benchmark?json(benchmark):fail('找不到基准项目',404);
  }
  if(p.length===2&&p[1]==='project-bundles'&&method==='POST'){
-  const imported=importVirtualProjectBundle((await body())?.bundle);
+  if(auth.works)fail('Scoped grants cannot import',403);
+  const input=await body();
+  if(input&&typeof input==='object'&&(Object.hasOwn(input,'nd4a')||Object.hasOwn(input,'source'))){
+   const {spec,lineage}=await validateStudioImport(input);
+   return json(this.save(uid,spec,undefined,undefined,auth.works,undefined,lineage),201);
+  }
+  const imported=importVirtualProjectBundle(input?.bundle);
   if(!imported.ok)return fail(imported.error,400);
   const spec=defaults('js');
   let refresh=spec.js?.refresh;
@@ -265,7 +272,7 @@ export class Platform {
  {name:'read_file',description:'Read up to 200 1-based inclusive lines from a virtual project file',inputSchema:{type:'object',properties:{...ref,path:{type:'string'},start:{type:'integer'},end:{type:'integer'}},required:['work_id','base_rev','path']}},
  {name:'edit_file',description:'Replace text matching exactly once in a virtual project file at base_rev',inputSchema:{type:'object',properties:{...ref,path:{type:'string'},old:{type:'string'},new:{type:'string'}},required:['work_id','base_rev','path','old','new']}},
  {name:'get_template',description:'Read a complete tested js app to adapt. ids: '+Object.keys(JS_TEMPLATES).join(', '),inputSchema:{type:'object',properties:{id:{type:'string'}},required:['id']}},
- {name:'lookup_public_api',description:'Search curated verified zero-key public APIs (weather, AQI, sunrise/sunset, A-shares, gold, FX, crypto, oil, hotboards, news, GitHub, HN, poetry, quotes, holidays, dictionary, wiki, ISS, earthquakes) and resolve Chinese/world city coordinates. Pass keywords like "成都 天气 空气" or "list" to browse all.',inputSchema:{type:'object',properties:{query:{type:'string'},category:{type:'string'}},required:[]}},
+ {name:'lookup_public_api',description:'Find registered zero-key public APIs and their endpoint, limits, response shape and offline fixture. Pass keywords like "成都 天气" or "list".',inputSchema:{type:'object',properties:{query:{type:'string'},category:{type:'string'}},required:[]}},
  {name:'discover_capabilities',description:'Read supported templates, SDK, defaults and actual limits',inputSchema:{type:'object',properties:{}}},
  {name:'edit_source',description:'Apply targeted unique find-and-replace edits to js.source at base_rev (plus optional metadata fields like title, js.refresh, js.wave, js.conn_mode, js.secret_label). Prefer this over patch_fields when modifying existing JS code so prior features stay intact and tokens are saved.',inputSchema:{type:'object',properties:{...ref,edits:{type:'array',items:{type:'object',properties:{old_text:{type:'string'},new_text:{type:'string'}},required:['old_text','new_text']}},fields:{type:'object'}},required:['work_id','base_rev','edits']}},
  {name:'patch_fields',description:'Set dotted spec fields at pinned revision (use for initial creation, full source replacement, or metadata updates). Omitted fields and images are preserved. Null deletes optional field.',inputSchema:{type:'object',properties:{...ref,changes:{type:'object'}},required:['work_id','base_rev','changes']}},

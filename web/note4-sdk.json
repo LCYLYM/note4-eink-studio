@@ -2,6 +2,12 @@
   "target": "note4-legacy",
   "template": "js@1.0.0",
   "abi": 3,
+  "legacyAbi": 3,
+  "compatibleAbis": [3],
+  "optionalApis": [{"namespace":"ui","name":"dirty","fallback":"present"}],
+  "aliases": [
+    { "abi": 3, "namespace": "ui", "name": "refresh", "replacement": "present" }
+  ],
   "language": "ES5",
   "screen": { "width": 400, "height": 300, "grays": 16 },
   "modes": { "fast": 0, "gray": 1, "tuned": 2, "flash": 3, "clear": 4 },

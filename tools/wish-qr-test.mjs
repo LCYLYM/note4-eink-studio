@@ -106,7 +106,12 @@ if (process.env.NOTE4_SHARE_TEST_ORIGIN) {
     await button('导入').click();
     await button('预览').waitFor();
     await page.goto(studioLink);
-    assert.equal(await input.inputValue(), studioLink);
+    const snapshot = page.getByAltText('墨水屏作品预览');
+    await snapshot.waitFor();
+    await page.waitForFunction(() => {
+      const image = document.querySelector('.share-preview');
+      return image?.naturalWidth === 400 && image?.naturalHeight === 300;
+    });
     assert.equal(new URL(page.url()).hash, '');
     await button('导入').click();
     await button('预览').waitFor();
