@@ -3,7 +3,8 @@ import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 
 const source = await readFile(new URL('../web/studio.js', import.meta.url), 'utf8');
-const elements = new Map(), handlers = new Map(), messages = [];
+const elements = new Map(), handlers = new Map(), messages = [], timers = new Map();
+let timerId = 0;
 const classList = {add() {}, remove() {}};
 const document = {
   activeElement: null,
@@ -11,13 +12,16 @@ const document = {
   querySelector: selector => elements.get(selector) ?? null, querySelectorAll: () => [],
   getElementById: id => elements.get('#' + id),
   addEventListener: (type, fn) => handlers.set(type, fn),
+  removeEventListener: type => handlers.delete(type),
 };
-const {S, ACTS, agentWorkspaceHtml, renderAgentWorkspace, appHtml} = runInNewContext(
+const {S, ACTS, agentWorkspaceHtml, renderAgentWorkspace, appHtml, watchFollowUp, stopFollow, setApi} = runInNewContext(
   source.slice(0, source.indexOf('\nboot().catch(')).replace(/^import .*;$/gm, '') + `
   tell = text => messages.push(text);
-  ({S, ACTS, agentWorkspaceHtml, renderAgentWorkspace, appHtml});`,
+  ({S, ACTS, agentWorkspaceHtml, renderAgentWorkspace, appHtml, watchFollowUp, stopFollow, setApi: fn => { api = fn; }});`,
   {TextEncoder, document, window: {addEventListener() {}}, Note4USB: EventTarget,
-    createSimHardwareVoice: () => ({}), messages});
+    createSimHardwareVoice: () => ({}), messages,
+    setTimeout: (fn, delay) => { timers.set(++timerId, {fn, delay}); return timerId; },
+    clearTimeout: id => timers.delete(id), clearInterval() {}});
 S.work = {id: 'one', rev: 8, last_green_rev: 7, spec: {title: '测试', js: {
   source: 'var level = 1;', files: {'main.js': 'var level = 1;', '<notes>.md': '边界说明'},
 }}};
@@ -87,6 +91,65 @@ S.task.agent_state.context.budget_tokens = 0;
 S.agentTab = 'wiki';
 assert.doesNotMatch(agentWorkspaceHtml(), /<progress/);
 S.agentTab = 'plan';
+
+// Completed-task follow-up is a bounded read-only observer, not another Agent run.
+S.agentTab = 'plan';
+S.task.state = 'completed';
+S.task.agent_state.follow_up = {target: {work_id: 'one', revision: 8, evidence: 'wasm'},
+  status: 'pending', last_known: 'engine_busy', observe_until: Date.now() + 120000, next_check_at: Date.now() + 1000};
+assert.match(agentWorkspaceHtml(), /复核中/);
+assert.match(agentWorkspaceHtml(), /停止复核/);
+const requests = [];
+setApi(async (...args) => {
+  requests.push(args);
+  return {...S.task, agent_state: {...S.task.agent_state, follow_up: {...S.task.agent_state.follow_up, status: 'verified', last_known: 'confirmed'}}};
+});
+watchFollowUp(S.task);
+assert.equal(timers.size, 1);
+const [timer, scheduled] = [...timers][0];
+assert.equal(scheduled.delay, 5000, 'even overdue checks never hammer the endpoint');
+timers.delete(timer);
+await scheduled.fn();
+assert.equal(requests.length, 1);
+assert.deepEqual(requests[0], ['/ai/tasks/old'], 'no model task or mutation is submitted');
+assert.equal(timers.size, 0, 'confirmed outcome stops polling');
+assert.equal(handlers.has('visibilitychange'), false, 'terminal outcomes remove the visibility observer');
+assert.match(agentWorkspaceHtml(), /复核通过/);
+S.task.agent_state.follow_up.status = 'blocked';
+S.task.agent_state.follow_up.last_known = '<RAW_INTERNAL_CODE>';
+S.task.agent_state.follow_up.proposal = {action: 'review_repair', requires_approval: true};
+assert.match(agentWorkspaceHtml(), /准备修复请求/);
+assert.doesNotMatch(agentWorkspaceHtml(), /RAW_INTERNAL_CODE/);
+const prompt = {value: '已写好自己的要求', focus() {}};
+elements.set('#prompt', prompt);
+ACTS.reviewFollowUp();
+assert.equal(prompt.value, '已写好自己的要求', 'repair proposals never overwrite unsent text');
+prompt.value = '';
+ACTS.reviewFollowUp();
+assert.match(prompt.value, /检查 v8/);
+assert.equal(requests.length, 1, 'repair proposal only prefills; the user must explicitly send');
+S.task.agent_state.follow_up.target.revision = 7;
+assert.doesNotMatch(agentWorkspaceHtml(), /data-act="reviewFollowUp"|data-act="stopFollowUp"/);
+S.task.agent_state.follow_up.target.revision = 8;
+S.task.agent_state.follow_up.status = 'pending';
+watchFollowUp(S.task);
+const [pendingId, pendingTimer] = [...timers][0];
+timers.delete(pendingId);
+let resolveRequest;
+setApi(() => new Promise(resolve => { resolveRequest = resolve; }));
+const pending = pendingTimer.fn();
+const before = S.task;
+stopFollow();
+resolveRequest({...S.task, state: 'completed'});
+await pending;
+assert.equal(S.task, before, 'late responses cannot replace state after navigation/cancellation');
+assert.equal(timers.size, 0);
+S.task.agent_state.follow_up.observe_until = Date.now() - 1;
+watchFollowUp(S.task);
+assert.equal(timers.size, 0, 'observation window is finite');
+assert.match(agentWorkspaceHtml(), /观察已结束/);
+delete S.task.agent_state.follow_up;
+elements.delete('#prompt');
 
 const panel = {scrollTop: 51};
 let writes = 0, focused = 0;

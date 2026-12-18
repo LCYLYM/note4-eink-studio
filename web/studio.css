@@ -735,6 +735,10 @@ canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
   min-width: 0;
 }
 .workspace-switch, .mobile-preview-head { display: none; }
+.agent-followup { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.agent-followup > div { display: flex; align-items: center; gap: 8px; }
+.agent-followup b { font-weight: 500; }
+.agent-followup .num { margin-left: auto; }
 
 .app-head {
   display: flex;

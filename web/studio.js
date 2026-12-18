@@ -126,6 +126,7 @@ const S = {
 
 const usb = new Note4USB();
 let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false;
+let followUpTimer, followUpGeneration = 0;
 let heroStarting = false;
 const previewAutoNetAt = new Map();
 const simHwVoice = createSimHardwareVoice({
@@ -581,6 +582,10 @@ async function openWork(id, known) {
       if (S.work?.id === id) {
         const running = S.tasks.find(t => ACTIVE.includes(t.state));
         if (running && (!S.task || S.task.id !== running.id)) follow(running);
+        if (!running && S.tasks.at(-1)?.agent_state?.follow_up?.status === 'pending') {
+          S.task = S.tasks.at(-1);
+          watchFollowUp(S.task);
+        }
         render();
         paint();
         scrollChatBottom();
@@ -646,6 +651,8 @@ function startTaskClock() {
 let pollVisHandler;
 function stopFollow() {
   clearTimeout(pollTimer);
+  clearTimeout(followUpTimer);
+  followUpGeneration++;
   clearInterval(elapsedTimer);
   if (taskES) {
     try { taskES.close(); } catch {}
@@ -654,6 +661,55 @@ function stopFollow() {
   if (pollVisHandler) {
     document.removeEventListener('visibilitychange', pollVisHandler);
     pollVisHandler = null;
+  }
+}
+
+// Completed tasks close SSE. Observe only the saved revision without editing
+// files, adding chat replies, or rebuilding the editor and device preview.
+function watchFollowUp(task) {
+  const initial = task?.agent_state?.follow_up;
+  const deadline = Math.min(initial?.observe_until, Date.now() + 300000);
+  if (S.view !== 'app' || task?.state !== 'completed' || initial?.status !== 'pending' ||
+      !Number.isFinite(deadline) || deadline <= Date.now() || currentAgentTask()?.id !== task.id ||
+      initial.target?.work_id !== S.work?.id || initial.target?.revision !== S.work?.rev) return;
+  stopFollow();
+  const generation = followUpGeneration;
+  const current = () => generation === followUpGeneration && S.view === 'app' &&
+    S.work?.id === task?.work_id && currentAgentTask()?.id === task?.id &&
+    initial?.target?.work_id === S.work.id && initial?.target?.revision === S.work.rev && !S.pendingMsg;
+  const schedule = value => {
+    const check = value?.agent_state?.follow_up;
+    if (!current() || value.state !== 'completed' || check?.status !== 'pending' ||
+        check.target?.work_id !== S.work?.id || check.target?.revision !== S.work?.rev || Date.now() >= deadline) {
+      if (generation === followUpGeneration) stopFollow();
+      return;
+    }
+    const next = Number.isFinite(check.next_check_at) ? check.next_check_at - Date.now() : 15000;
+    followUpTimer = setTimeout(poll, Math.min(deadline - Date.now(), Math.max(5000, Math.min(next, 30000))));
+  };
+  const poll = async () => {
+    if (!current()) return;
+    if (document.hidden) { schedule(task); return; }
+    try {
+      const updated = await api(`/ai/tasks/${encodeURIComponent(task.id)}`);
+      if (!current() || updated?.id !== task.id || updated.work_id !== task.work_id) return;
+      S.task = updated;
+      S.tasks = S.tasks.map(item => item.id === updated.id ? updated : item);
+      renderAgentWorkspace();
+      schedule(updated);
+    } catch { schedule(task); }
+  };
+  if (current() && task.state === 'completed' && initial?.status === 'pending' && Number.isFinite(deadline) && deadline > Date.now()) {
+    if (pollVisHandler) document.removeEventListener('visibilitychange', pollVisHandler);
+    pollVisHandler = () => {
+      clearTimeout(followUpTimer);
+      if (!document.hidden && current()) {
+        if (Date.now() >= deadline) { stopFollow(); renderAgentWorkspace(); }
+        else void poll();
+      }
+    };
+    document.addEventListener('visibilitychange', pollVisHandler);
+    schedule(task);
   }
 }
 
@@ -793,6 +849,7 @@ async function finish(t) {
     } catch {}
     scrollChatBottom();
     if (t.state === 'completed' && t.actual_rev && t.actual_rev !== t.base_rev) tell('已完成制作并通过核验');
+    watchFollowUp(t);
   } else {
     renderStream();
   }
@@ -809,6 +866,7 @@ async function ask(text, opts = {}) {
     return;
   }
   const voiceComp = !!(opts.voiceComp || S.wantVoiceComp);
+  stopFollow();
   setWorkspacePane('create');
   // Optimistic UI: show user's clean message & streaming indicator immediately
   S.pendingMsg = text;
@@ -1427,6 +1485,24 @@ const RECOVERY_LABELS = {
 };
 const nonnegativeInt = value => Number.isSafeInteger(value) && value >= 0;
 
+function agentFollowUpHtml(task) {
+  const check = task?.agent_state?.follow_up;
+  const labels = {pending: '等待复核', verified: '复核通过', blocked: '需要处理', stopped: '复核已停止'};
+  if (task?.state !== 'completed' || !check || !Object.hasOwn(labels, check.status) ||
+      check.target?.work_id !== S.work?.id || !nonnegativeInt(check.target?.revision)) return '';
+  const current = check.target.revision === S.work.rev;
+  const pending = current && check.status === 'pending' && Number.isFinite(check.observe_until) && check.observe_until > Date.now();
+  const reasons = {engine_busy: '引擎忙碌', gate_failed: '核验未通过', green_mismatch: '验证点未同步',
+    verification_unavailable: '暂时无法核验', replaced: '已有新版本', cancelled: '已停止', irrelevant: '已不适用'};
+  const state = check.status === 'pending' && !pending ? (current ? '观察已结束' : '历史复核') : labels[check.status];
+  return `<section class="agent-followup" aria-label="完成后复核">
+    <div>${studioIcon(check.status === 'verified' ? 'check' : 'recovery')}<b role="status">${state}</b><span class="num">v${check.target.revision}</span></div>
+    <p class="small">${!current ? '历史版本 · ' : ''}${check.target.evidence === 'wasm' ? '设备引擎' : '编译核验'}${pending && Number.isFinite(check.next_check_at) ? ' · 下次 ' + clockFmt(check.next_check_at) : Object.hasOwn(reasons, check.last_known) ? ' · ' + reasons[check.last_known] : ''}</p>
+    ${pending ? '<button type="button" id="agentStopFollowUp" class="btn sm" data-act="stopFollowUp">停止复核</button>' : ''}
+    ${current && check.status === 'blocked' && check.proposal?.action === 'review_repair' && check.proposal.requires_approval === true ? '<button type="button" id="agentReviewFollowUp" class="btn sm" data-act="reviewFollowUp">准备修复请求</button>' : ''}
+  </section>`;
+}
+
 function agentContextHtml(state, active) {
   const c = state?.context;
   if (!c || !nonnegativeInt(c.used_tokens) || !nonnegativeInt(c.budget_tokens) || c.budget_tokens === 0) return '';
@@ -1457,8 +1533,12 @@ function agentWorkspaceHtml() {
   const busy = !!S.pendingMsg || ACTIVE.includes(t?.state);
   const recoverable = !busy && ['failed', 'paused'].includes(t?.state);
   const green = w.last_green_rev === w.rev;
-  const state = busy ? '制作中' : recoverable ? '待修复' : green ? '已验证' : '草稿';
-  const tone = busy ? 'working' : recoverable ? 'attention' : green ? 'verified' : 'draft';
+  const check = snapshot?.follow_up;
+  const followStatus = t?.state === 'completed' && check?.target?.work_id === w.id && check.target.revision === w.rev ? check.status : '';
+  const checking = followStatus === 'pending' && Number.isFinite(check.observe_until) && check.observe_until > Date.now();
+  const blocked = followStatus === 'blocked';
+  const state = busy ? '制作中' : recoverable ? '待修复' : checking ? '复核中' : blocked ? '待处理' : green ? '已验证' : '草稿';
+  const tone = busy || checking ? 'working' : recoverable || blocked ? 'attention' : green ? 'verified' : 'draft';
   const files = w.spec.js.files;
   const paths = files ? Object.keys(files).sort() : [];
   const tabs = [['plan', '计划'], ['project', '工程'], ['wiki', 'Wiki'], ['recovery', '恢复']];
@@ -1485,6 +1565,7 @@ function agentWorkspaceHtml() {
       <ol class="agent-events">${(Array.isArray(snapshot?.recovery) ? snapshot.recovery.filter(e => e && Object.hasOwn(RECOVERY_LABELS, e.kind)).slice(-12).reverse() : []).map(e => `<li>${studioIcon(e.kind === 'resumed' ? 'check' : 'recovery')}<span>${RECOVERY_LABELS[e.kind]}</span>${nonnegativeInt(e.round) ? `<small class="num">第 ${e.round} 轮</small>` : ''}</li>`).join('') || '<li class="small">暂无恢复记录</li>'}</ol>`;
   } else {
     body = agentPlanHtml(plan, true) || `<div class="agent-empty">${studioIcon('plan')}<span>${busy ? '正在整理计划' : '还没有制作计划'}</span></div>`;
+    body += agentFollowUpHtml(t);
   }
   const steps = Array.isArray(plan) ? plan.filter(s => typeof s?.title === 'string' && typeof s.verify_case === 'string' && ['pending', 'doing', 'done'].includes(s.status)).slice(0, 6) : [];
   const count = steps.length ? steps.filter(s => s.status === 'done').length + '/' + steps.length : '';
@@ -2485,6 +2566,28 @@ const ACTS = {
   },
 
   toggleSteps: () => { S.openSteps = !S.openSteps; renderStream(); },
+  stopFollowUp: async () => {
+    const task = currentAgentTask(), check = task?.agent_state?.follow_up;
+    if (task?.state !== 'completed' || check?.status !== 'pending' || check.target?.revision !== S.work?.rev || check.target?.work_id !== S.work?.id) return;
+    const updated = await api(`/ai/tasks/${encodeURIComponent(task.id)}/cancel`, 'POST', {});
+    if (currentAgentTask()?.id !== task.id) return;
+    stopFollow();
+    S.task = updated;
+    S.tasks = S.tasks.map(item => item.id === updated.id ? updated : item);
+    renderAgentWorkspace();
+  },
+  reviewFollowUp: () => {
+    const task = currentAgentTask(), check = task?.agent_state?.follow_up;
+    if (task?.state !== 'completed' || check?.status !== 'blocked' || check.target?.revision !== S.work?.rev ||
+        check.target?.work_id !== S.work?.id || check.proposal?.action !== 'review_repair' || check.proposal.requires_approval !== true) return;
+    const prompt = $('#prompt');
+    if (!prompt) return;
+    if (prompt.value.trim()) { tell('先发送或清空输入框中的内容'); return; }
+    setWorkspacePane('create');
+    prompt.value = `检查 v${check.target.revision} 的核验结果并修复问题`;
+    autoGrowPrompt(prompt);
+    prompt.focus();
+  },
   cancel: async () => {
     if (!S.task) return;
     S.cancelling = true;
