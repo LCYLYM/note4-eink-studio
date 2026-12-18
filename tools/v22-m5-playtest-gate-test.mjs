@@ -113,7 +113,7 @@ try {
   console.log('ok guard: invalid/empty steps, expected idle, identical redraw, blank frame, looping callback and out-of-bounds drawing');
 
   platform.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
-  async function round(id, turns) {
+  async function round(id, turns, workId = work.id) {
     platform.router.complete = async () => {
       assert.ok(turns.length, 'Unexpected model call');
       const next = turns.shift();
@@ -122,7 +122,7 @@ try {
           function: {name: next.name, arguments: JSON.stringify(next.args)}}]})};
       return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
     };
-    const task = {id, owner: auth.id, work_id: work.id, base_rev: platform.work(auth.id, work.id).rev,
+    const task = {id, owner: auth.id, work_id: workId, base_rev: platform.work(auth.id, workId).rev,
       state: 'queued', message: '升级应用', steps: []};
     platform.put('task', task);
     await runAgent(platform, task, auth);
@@ -203,6 +203,39 @@ try {
   assert.equal(restore.status, 200, await restore.clone().text());
   assert.equal((await restore.json()).last_green_rev, malformed.rev + 1);
   console.log('ok Finish Gate: checks marked regressions only; broken old behavior blocks Agent green, baseline survives test removal/weakening, last green restores');
+
+  const milestone = {id: 'milestone', title: '检查标记', verify_case: 'marker'};
+  const nextStep = {id: 'next', title: '检查按键', verify_case: 'score-and-inputs'};
+  const initialSuite = JSON.parse(suite);
+  initialSuite.cases.push({id: 'marker', regression: false, steps: [{type: 'key', key: 'ok', expect: {state: {marker: 1}}}]});
+  for (const scenario of ['next-step', 'finish', 'safe-edit']) {
+    const candidate = platform.save(auth.id, {...sample, js: {...sample.js, files: {
+      'ui.js': source.replace('{score:score,now:now', '{marker:1,score:score,now:now'),
+      'tests/playtest.json': JSON.stringify(initialSuite),
+    }}});
+    const stage = (id, action, base_rev = candidate.rev) => ({name: 'plan_step', args: {id, action, base_rev}});
+    const badEdit = scenario !== 'safe-edit';
+    const second = scenario === 'next-step'
+      ? [stage('next', 'start', candidate.rev + 1), stage('next', 'verify', candidate.rev + 1)] : [];
+    const tested = await round('plan-' + scenario, [
+      {name: 'plan', args: {steps: second.length ? [milestone, nextStep] : [milestone]}},
+      stage('milestone', 'start'), stage('milestone', 'verify'),
+      {name: 'edit_file', args: {work_id: candidate.id, base_rev: candidate.rev, path: 'ui.js',
+        old: 'marker:1', new: badEdit ? 'marker:2' : 'marker:1 /* safe edit */'}},
+      ...second, ...(badEdit ? ['完成。', '完成。', '完成。'] : ['完成。']),
+    ], candidate.id);
+    const current = platform.work(auth.id, candidate.id);
+    assert.equal(current.rev, candidate.rev + 1);
+    assert.equal(tested.plan[0].verified_rev, badEdit ? candidate.rev : current.rev);
+    assert.equal(current.last_green_rev, badEdit ? candidate.rev : current.rev);
+    assert.equal(tested.state, badEdit ? 'paused' : 'completed', tested.error);
+    if (badEdit) {
+      const failure = tested.steps.find(s => s.result?.error?.includes('Playtest verify_case marker failed'));
+      assert.equal(failure.tool, second.length ? 'plan_step' : 'platform_final_check');
+      assert.equal(platform.get('revision_gate', candidate.id + ':' + current.rev + ':green'), undefined);
+    }
+  }
+  console.log('ok plan revisions: next-step and final gates recheck earlier non-regression cases after edits; safe edits advance verification');
   console.log('V2.2 M5 PASS: multi-step Playtest and locked regressions on the real NOTE4 WASM worker.');
 } finally {
   storage.close();

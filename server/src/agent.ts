@@ -3,7 +3,7 @@ import {buildStaticSystemPrompt} from './skills';
 import {JS_TEMPLATES, pickTemplate} from './js-templates';
 import {suggestPublicApiHint} from './public-apis';
 import {modelWork, toolReceipt, compactContext, sanitizeMessages, redactReply, textBytes, projectReceipts} from './context';
-import {advancePlan, createPlan, trackProjectError, validateSuggestions} from './project-agent';
+import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
 import {parsePlaytestSuite} from './playtest';
 import {runPlaytest} from './vm-check';
 
@@ -24,6 +24,32 @@ function finishGateSummary(report: any) {
   const cases = report.js?.regression_cases;
   return cases?.length ? 'WASM Finish Gate + Playtest regressions passed: ' + cases.join(', ')
     : 'WASM Finish Gate passed; no Playtest regressions declared';
+}
+
+async function verifyPlanAtRevision(plan: PlanStep[], work: any, report: any, live: () => void) {
+  const files = work.spec.js?.files;
+  const suite = parsePlaytestSuite(files?.['tests/playtest.json']);
+  const passed = new Set<string>(report.js?.regression_cases ?? []);
+  for (const step of plan) {
+    if (step.status === 'done' && step.verified_rev === work.rev) passed.add(step.verify_case);
+  }
+  const verified = [];
+  for (const step of plan) {
+    if (step.status !== 'done') {
+      verified.push(step);
+      continue;
+    }
+    if (!passed.has(step.verify_case) && (files || step.verify_case !== 'finish_gate')) {
+      const test = suite.find(test => test.id === step.verify_case);
+      if (!test) throw Error('Unknown plan verify_case: ' + step.verify_case);
+      live();
+      const outcome = await runPlaytest(work.spec, test.steps);
+      if (!outcome.ok) throw Error('Playtest verify_case ' + test.id + ' failed at step ' + outcome.failed_step + ': ' + outcome.error);
+      passed.add(test.id);
+    }
+    verified.push({...step, verified_rev: work.rev});
+  }
+  return verified;
 }
 
 function parseToolArgs(raw: unknown): Record<string, any> {
@@ -274,7 +300,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           const latest = s.work(auth.id, task.work_id, auth.works);
           // For pure Q&A (no edit made and no code block), don't fail the conversation if the user's pre-existing manual draft had an error
           let checked: any = null;
-          if (editedInThisTask || latest.rev !== initial.rev) {
+          if (editedInThisTask || latest.rev !== initial.rev || task.plan?.length) {
             checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works);
             if (checked?.js && checked.js.finish_gate_passed === false) {
               fgGuardCount = (fgGuardCount ?? 0) + 1;
@@ -284,6 +310,11 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             }
           } else {
             checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works).catch(() => null);
+          }
+          if (task.plan?.length) {
+            if (!checked?.ok) throw Error('Finish Gate failed for the project plan');
+            task.plan = await verifyPlanAtRevision(task.plan, latest, checked, live);
+            live();
           }
           for (const serviceId of touched) {
             const service = s.hosted.get(auth.id, serviceId);
@@ -367,23 +398,17 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 const current = s.work(auth.id, task.work_id, auth.works);
                 if (current.rev !== args.base_rev) throw Error('Revision conflict (current_rev=' + current.rev + ')');
                 if (!task.plan?.length || !['start', 'verify'].includes(args.action)) throw Error('Expected a plan and a start or verify action');
-                const plan = advancePlan(task.plan, args.id, args.action, true);
+                let plan = advancePlan(task.plan, args.id, args.action, true);
                 if (args.action === 'verify') {
                   const suggestions = args.next_suggestions === undefined ? task.next_suggestions : validateSuggestions(args.next_suggestions);
                   const step = plan.find(step => step.id === args.id)!;
-                  const files = current.spec.js?.files;
-                  const test = parsePlaytestSuite(files?.['tests/playtest.json']).find(test => test.id === step.verify_case);
-                  if (!test && (files || step.verify_case !== 'finish_gate')) throw Error('Unknown plan verify_case: ' + step.verify_case);
                   const report = await s.checkWork(auth.id, current.id, current.rev, auth.works);
                   if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
-                  if (test && !report.js?.regression_cases?.includes(test.id)) {
-                    live();
-                    const outcome = await runPlaytest(current.spec, test.steps);
-                    if (!outcome.ok) throw Error('Playtest verify_case ' + test.id + ' failed at step ' + outcome.failed_step + ': ' + outcome.error);
-                  }
+                  plan = await verifyPlanAtRevision(plan, current, report, live);
                   live();
+                  const named = current.spec.js?.files ? 'Playtest verify_case passed: ' + step.verify_case + '; ' : '';
                   const green = await s.recordProjectGate(auth.id, current.id, current.rev, auth.works, 'green',
-                    step.title, (test ? 'Playtest verify_case passed: ' + test.id + '; ' : '') + finishGateSummary(report), suggestions);
+                    step.title, named + finishGateSummary(report), suggestions);
                   task.last_green_rev = green.rev;
                   delete task.project_failure;
                   projectFailure = undefined;
