@@ -431,6 +431,8 @@ canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
 .recording-touch { touch-action: none; }
 .recorder-controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-block: 6px; }
 .recording-source { width: 100%; min-height: 12rem; }
+.green-diff-file { margin-block: 8px; overflow-wrap: anywhere; }
+.green-diff-file pre { max-height: 12rem; overflow: auto; white-space: pre-wrap; font-size: 12px; }
 
 .hw-bar {
   display: flex;

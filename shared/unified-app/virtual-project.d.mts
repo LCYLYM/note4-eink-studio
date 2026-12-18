@@ -1,4 +1,10 @@
 export type VirtualFiles = Record<string, string>;
+export function diffVirtualProject(prevFiles: VirtualFiles, nextFiles: VirtualFiles): {
+  changed: boolean;
+  summary: {added: number; removed: number; modified: number; linesAdded: number; linesRemoved: number};
+  files: {path: string; status: 'added' | 'removed' | 'modified' | 'unchanged'; bytesDelta: number;
+    linesAdded: number; linesRemoved: number; previewLines: string[]}[];
+};
 export type Bundle = {source: string; spans: {path: string; start: number; end: number}[]};
 export function projectTree(files: unknown): {files: {path: string; bytes: number}[]; total_bytes: number};
 export function bundleProject(js: {source?: string; files?: VirtualFiles}): Bundle;

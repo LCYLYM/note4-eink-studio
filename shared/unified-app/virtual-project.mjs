@@ -11,6 +11,52 @@ const quote = text => JSON.stringify(text).replace(/\u2028/g, '\\u2028').replace
 const lines = text => text.split(/\r\n|[\r\n\u2028\u2029]/u);
 const physicalLines = text => text.split(/\r\n|[\r\n]/);
 
+function diffLines(before, after) {
+  const split = text => text ? text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) : [];
+  const a = split(before), b = split(after);
+  let start = 0, endA = a.length, endB = b.length;
+  while (start < endA && start < endB && a[start] === b[start]) start++;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  const width = endB - start + 1;
+  const cells = (endA - start + 1) * width;
+  const lengths = cells <= 1_000_000 ? new Uint32Array(cells) : null;
+  const at = (i, j) => (i - start) * width + (j - start);
+  if (lengths) for (let i = endA - 1; i >= start; i--) for (let j = endB - 1; j >= start; j--) {
+    lengths[at(i, j)] = a[i] === b[j] ? 1 + lengths[at(i + 1, j + 1)]
+      : Math.max(lengths[at(i + 1, j)], lengths[at(i, j + 1)]);
+  }
+  let linesAdded = 0, linesRemoved = 0;
+  const previewLines = [];
+  const preview = (sign, line) => {
+    if (previewLines.length < 12) previewLines.push(sign + line.replace(/[\r\n]+$/, '').slice(0, 160));
+  };
+  let i = start, j = start;
+  while (i < endA || j < endB) {
+    if (i < endA && j < endB && a[i] === b[j]) { i++; j++; }
+    else if (i < endA && (j === endB || !lengths || lengths[at(i + 1, j)] >= lengths[at(i, j + 1)])) {
+      linesRemoved++; preview('- ', a[i++]);
+    } else {
+      linesAdded++; preview('+ ', b[j++]);
+    }
+  }
+  return {linesAdded, linesRemoved, previewLines};
+}
+
+export function diffVirtualProject(prevFiles, nextFiles) {
+  const summary = {added: 0, removed: 0, modified: 0, linesAdded: 0, linesRemoved: 0};
+  const files = [...new Set([...Object.keys(prevFiles), ...Object.keys(nextFiles)])].sort().map(path => {
+    const before = Object.hasOwn(prevFiles, path) ? prevFiles[path] : undefined;
+    const after = Object.hasOwn(nextFiles, path) ? nextFiles[path] : undefined;
+    const status = before === undefined ? 'added' : after === undefined ? 'removed' : before === after ? 'unchanged' : 'modified';
+    const delta = status === 'unchanged' ? {linesAdded: 0, linesRemoved: 0, previewLines: []} : diffLines(before ?? '', after ?? '');
+    if (status !== 'unchanged') summary[status]++;
+    summary.linesAdded += delta.linesAdded;
+    summary.linesRemoved += delta.linesRemoved;
+    return {path, status, bytesDelta: bytes(after ?? '') - bytes(before ?? ''), ...delta};
+  });
+  return {changed: !!(summary.added + summary.removed + summary.modified), summary, files};
+}
+
 export function projectTree(files) {
   if (!files || typeof files !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(files))) {
     throw new Error('Expected a files map');

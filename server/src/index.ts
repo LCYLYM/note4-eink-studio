@@ -21,7 +21,7 @@ import {readJSON} from './http';
 import protocol from '../../shared/protocol.json';
 import {digest,inspectImage,newer} from './ota';
 import {NoteNext,type NoteNextEnv} from './note-next';
-import {editProjectFile,readProjectFile} from '../../shared/unified-app/virtual-project.mjs';
+import {diffVirtualProject,editProjectFile,readProjectFile} from '../../shared/unified-app/virtual-project.mjs';
 import {hashProjectFiles,validateSuggestions,type RevisionNode} from './project-agent';
 interface Env extends NoteNextEnv {PLATFORM:any;ASSETS:Fetcher;DEV_MODE?:string;API_TOKEN?:string;DEVICE_TOKENS?:string;MODEL_API_KEY?:string;MODEL_BASE_URL?:string;MODEL_NAME?:string;MODEL_THINKING?:string;MODEL_MAX_CONCURRENT?:string;MODEL_ROUTING?:string;MAX_ACCOUNTS?:string;MCP_GRANTS?:string;BOOTSTRAP_TOKEN?:string;APP_SEAL_KEY?:string;SSO_ISSUER?:string;SSO_CLIENT_ID?:string;SSO_KEY_ID?:string;SSO_REDIRECT_URI?:string;SSO_CLIENT_HMAC_SECRET?:string;safeFetch?:typeof fetch;modelFetch?:typeof fetch;hostMetrics?:()=>Promise<any>;modelProbe?:(model:string,transport:string)=>Promise<any>;MODEL_CANDIDATES?:string;MODEL_BACKENDS_JSON?:string}
 const enc=new TextEncoder();const id=(p:string)=>p+'_'+crypto.randomUUID();const now=()=>Date.now();const json=(v:any,status=200)=>Response.json(v,{status});const fail=(m:string,status=400):never=>{throw Object.assign(Error(m),{status});};
@@ -141,6 +141,11 @@ export class Platform {
   const test=suite.find(test=>test.id===b.case_id);
   if(!test)return fail('找不到回放用例',404);
   return json({...await runPlaytest(w.spec,test.steps),revision:w.rev,case_id:test.id});
+ }
+ if(p.length===4&&p[3]==='green-diff'&&method==='GET'){
+  const green=w.last_green_rev?this.get('revision',w.id+':'+w.last_green_rev):undefined;
+  if(!green?.spec.js?.files||!w.spec.js?.files)return fail('没有可对比的虚拟项目绿灯版本',404);
+  return json({revision:w.rev,green_revision:w.last_green_rev,...diffVirtualProject(green.spec.js.files,w.spec.js.files)});
  }
  if(p[3]==='revisions'&&method==='GET'){
   const gates=this.owned('revision_gate',uid).filter(x=>x.work_id===w.id);

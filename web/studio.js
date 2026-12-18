@@ -1540,13 +1540,14 @@ function renderInspectorBody() {
       ${files ? '<span class="small">只读</span>' : '<button type="button" class="btn sm soft" data-act="saveSource">保存并运行</button>'}
     </div>
     ${filePicker}
+    ${greenDiffButtonHtml()}
     <textarea id="source" class="code-ed" spellcheck="false" aria-label="${files ? '源码预览' : '应用源码'}" ${files ? 'readonly' : ''}>\n${esc(path ? files[path] : j.source)}</textarea>`;
     return;
   }
 
   if (tab === 'rev') {
     const byRev = new Map(S.tasks.filter(t => t.actual_rev && t.actual_rev !== t.base_rev).map(t => [t.actual_rev, t.message]));
-    box.innerHTML = greenRestoreHtml() + (S.revisions.length ? S.revisions.map((r, i) => `<div class="kv-row">
+    box.innerHTML = greenRestoreHtml() + greenDiffButtonHtml() + (S.revisions.length ? S.revisions.map((r, i) => `<div class="kv-row">
       <div style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
         <b class="num">v${r.rev}</b> · ${esc(byRev.get(r.rev) ?? (r.rev === 1 ? '初始版本' : '手动修改'))}
       </div>
@@ -1569,6 +1570,23 @@ function greenRestoreHtml() {
   const rev = S.work?.last_green_rev;
   if (!Number.isSafeInteger(rev) || rev < 1 || rev === S.work.rev || S.pendingMsg || ACTIVE.includes(S.task?.state)) return '';
   return `<button type="button" class="btn sm soft" data-act="restore" data-rev="last_green">恢复已验证版本 v${rev}</button>`;
+}
+
+function greenDiffButtonHtml() {
+  const work = S.work;
+  return work?.spec.js?.files && Number.isSafeInteger(work.last_green_rev) && work.last_green_rev > 0
+    ? '<button type="button" class="btn sm soft" data-act="greenDiff">对比绿灯</button>' : '';
+}
+
+function greenDiffHtml(diff) {
+  if (!diff.changed) return '<p class="small">虚拟文件与绿灯版本一致。</p>';
+  const {added, removed, modified, linesAdded, linesRemoved} = diff.summary;
+  const statuses = {added: '新增', removed: '删除', modified: '修改'};
+  return `<p class="small">新增 ${added} · 删除 ${removed} · 修改 ${modified} · +${linesAdded}/−${linesRemoved} 行</p>
+    ${diff.files.filter(file => file.status !== 'unchanged').map(file => `<details class="green-diff-file">
+      <summary>${esc(file.path)} · ${statuses[file.status]} · +${file.linesAdded}/−${file.linesRemoved}</summary>
+      <pre>${esc(file.previewLines.join('\n'))}</pre>
+    </details>`).join('')}`;
 }
 
 function playtestCaseIds(work) {
@@ -1969,6 +1987,14 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
+  greenDiff: async () => {
+    const work = S.work;
+    if (!greenDiffButtonHtml()) return;
+    const diff = await api('/works/' + encodeURIComponent(work.id) + '/green-diff');
+    if (S.view !== 'app' || S.work?.id !== work.id || S.work.rev !== diff.revision ||
+        S.work.last_green_rev !== diff.green_revision) return;
+    openModal('对比绿灯 v' + diff.green_revision, greenDiffHtml(diff));
+  },
   toggleRecording: async () => {
     if (!S.work?.spec?.js?.files) return;
     const current = currentRecording();
