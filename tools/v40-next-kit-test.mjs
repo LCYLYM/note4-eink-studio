@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, relative, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -19,9 +20,9 @@ const storage = createStorage(':memory:');
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 try {
   const outfile = join(temp, 'platform.mjs');
-  await build({stdin: {contents: "export {Platform} from './server/src/index.ts'; export {defaults} from './server/src/compiler.ts';", resolveDir: root},
+  await build({stdin: {contents: "export {Platform} from './server/src/index.ts'; export {defaults} from './server/src/compiler.ts'; export {note4TargetFrame, grayscalePng} from './server/src/vm-check.ts';", resolveDir: root},
     outfile, bundle: true, platform: 'node', format: 'esm', target: 'node24', loader: {'.wasm': 'binary'}});
-  const {Platform, defaults} = await import(pathToFileURL(outfile));
+  const {Platform, defaults, note4TargetFrame, grayscalePng} = await import(pathToFileURL(outfile));
   const NEXT_TARGET = await createNextTargetBinding({sdkRoot: NOTE_SDK_ROOT, chrome: NOTE_NEXT_CHROME});
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true', NEXT_TARGET});
   const call = (path, body, raw = false) => platform.fetch(new Request('http://localhost/api' + path, {
@@ -35,6 +36,7 @@ try {
   const {v40} = await json(call('/capabilities'));
   assert.equal(v40.targets.find(x => x.target === 'next-zxa')?.supported, true, JSON.stringify(v40));
   const {unified_project} = await json(call('/benchmarks/water-tracker-dual'));
+  if (output) await mkdir(join(output, 'extremes'), {recursive: true});
   const work = await json(call('/works', {spec: {...defaults('js'), unified_project}}), 201);
   const {id: work_id, rev} = work;
   const results = [];
@@ -60,6 +62,7 @@ try {
     const png = Buffer.from(scene.preview.image.split(',')[1], 'base64'), frame = decode(png);
     assert.deepEqual([frame.width, frame.height], [width, height]);
     assert.ok(frame.data.some(value => value !== frame.data[0]));
+    let goalFrames;
     if (target === 'next-zxa') {
       assert.match(record.generator_revision, /^[0-9a-f]{64}$/);
       assert.equal(record.generator_revision, v40.targets.find(entry => entry.target === target).generator_revision);
@@ -70,7 +73,37 @@ try {
       assert.equal(confirmed.evidence, null);
       assert.match(record.artifact.payloads.elf_sha256, /^[0-9a-f]{64}$/);
       assert.match(record.artifact.payloads.wasm_sha256, /^[0-9a-f]{64}$/);
+      const pkg = join(temp, 'goal-range.zxa');
+      await writeFile(pkg, bytes, {mode: 0o600});
+      const replay = JSON.parse(execFileSync(process.execPath, [join(root, 'tools/m3-replay-wasm.mjs'),
+        NOTE_SDK_ROOT, temp, NOTE_NEXT_CHROME, pkg, '--goal-range'], {encoding: 'utf8', maxBuffer: 2 ** 21}));
+      assert.equal(replay.digest, record.artifact.digest);
+      assert.equal(replay.wasm_sha256, record.artifact.payloads.wasm_sha256);
+      goalFrames = Object.fromEntries(Object.entries(replay.goalFrames).map(([name, packed]) => {
+        const gray = new Uint8Array(width * height), data = Buffer.from(packed, 'base64');
+        assert.equal(data.length * 4, gray.length);
+        for (let i = 0; i < gray.length; i++) gray[i] = ((data[i >> 2] >> (6 - (i & 3) * 2)) & 3) * 85;
+        return [name, grayscalePng(width, height, gray)];
+      }));
+    } else {
+      ({goalFrames} = await note4TargetFrame(await new Blob([bytes]).arrayBuffer(), unified_project.definition, true));
     }
+    assert.deepEqual(Object.keys(goalFrames), ['0-of-1', '0-of-8', '0-of-9', '0-of-24', '24-of-24', '999-of-24']);
+    for (const [name, data] of Object.entries(goalFrames)) {
+      const png = Buffer.from(data.split(',')[1], 'base64');
+      if (name === '0-of-9') {
+        const {data: pixels} = decode(png);
+        const start = target === 'next-zxa' ? 290 : 130, pitch = target === 'next-zxa' ? 30 : 12;
+        const rims = y => {
+          let runs = 0;
+          for (let x = 1; x < width; x++) if (pixels[y * width + x] === 0 && pixels[y * width + x - 1] === 255) runs++;
+          return runs;
+        };
+        assert.deepEqual([rims(start), rims(start + pitch)], [5, 4]);
+      }
+      if (output) await writeFile(join(output, 'extremes', target + '-' + name + '.png'), png, {mode: 0o600});
+    }
+    console.log('%s GOAL RANGE PASS: all goals 1–24, full 24/24, over-goal 999/24, 5+4 reflow, and last action in bounds.', target);
     if (output) {
       await writeFile(join(output, target + '.' + record.artifact.format), bytes, {mode: 0o600});
       await writeFile(join(output, target + '.png'), png, {mode: 0o600});

@@ -102,6 +102,10 @@ try {
       'drawCups(screen.count, screen.target); ui.rect(10, 126, 1, 4, 0);')}};
   const noGap = await note4TargetFrame(compile(touching, 'blocking-gap-test').bytes.buffer, starter.unified_project.definition);
   assert.deepEqual(noGap.checks, checkIds.map((id, i) => ({id, status: i === 3 ? 'fail' : 'pass'})));
+  const noMargin = {...unified.spec, js: {...unified.spec.js,
+    source: unified.spec.js.source.replace('ui.present();', 'ui.rect(10, 299, 1, 1, 0); ui.present();')}};
+  const bottomInk = await note4TargetFrame(compile(noMargin, 'blocking-margin-test').bytes.buffer, starter.unified_project.definition);
+  assert.deepEqual(bottomInk.checks, checkIds.map((id, i) => ({id, status: i === 3 ? 'fail' : 'pass'})));
   assert.deepEqual((await json(call(rootPath))).spec.unified_project, starter.unified_project);
   assert.equal((await json(patch(initial.spec, rev), 400)).code, 'INVALID_REQUEST');
   assert.equal((await json(patch({...unified.spec, js: {...unified.spec.js, source: 'not generated'}}, rev), 400)).code, 'INVALID_REQUEST');
