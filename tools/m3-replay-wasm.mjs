@@ -8,6 +8,8 @@ import {fileURLToPath} from 'node:url';
 
 async function replay(snapshot) {
   const {readZxa} = await import('/sdk/zxa.js');
+  const {matchesCounterText} = await import('/counter-glyphs.mjs');
+  const font = new Uint8Array(await (await fetch('/counter-font')).arrayBuffer());
   const abi = await import('/sdk/app-abi.js');
   const {ids, startTime, scenario, expected} = snapshot
     ? {startTime: Date.UTC(2026, 11, 17, 15, 59)}
@@ -22,6 +24,16 @@ async function replay(snapshot) {
   const frames = [];
   const report = [];
   let now;
+  const pixel = (frame, x, y) => (frame[y * stride + (x >> 2)] >> (6 - (x & 3) * 2)) & 3;
+  const expect = (frame, str, x, y, scale, fg = 0, bg = 3) => !!frame && matchesCounterText(font,
+    (px, py) => pixel(frame, px, py), str, x, y, scale, fg, bg);
+  const countText = (frame, count) => expect(frame, String(count), 32, 178, 6);
+  const readable = (frame, labels, actions, count, target, focus) =>
+    expect(frame, labels[0], 32, 40, 3) && expect(frame, labels[1], 32, 134, 2) &&
+    countText(frame, count) && expect(frame, '/ ' + target, 48 + String(count).length * 54, 236, 3) &&
+    expect(frame, labels[2], 32, 298, 2) && (!labels[3] || expect(frame, labels[3], 32, 348, 2)) &&
+    actions.length > 0 &&
+    actions.every((label, i) => expect(frame, label, 78, 438 + i * 68, 2, i === focus ? 3 : 0, i === focus ? 0 : 3));
 
   function check(value, message) {
     if (!value) throw new Error(message);
@@ -98,6 +110,7 @@ async function replay(snapshot) {
         arg2: get(r + 28), bytes: call.slice(off.tx + offset, off.tx + offset + length)};
     };
     return {
+      pixels: () => pixels,
       drive(event) {
         const prior = frameId;
         let request = callback(events[event] ?? events.key, keys[event]);
@@ -160,11 +173,19 @@ async function replay(snapshot) {
     const asset = pkg.assets.find(item => item.path === 'water-tracker.ink')?.content;
     if (asset) {
       const operations = [];
+      const labels = [], actions = [];
       let offset = 14;
-      for (let i = 0; i < 4; i++) offset += 1 + asset[offset];
+      const label = () => {
+        const length = asset[offset++];
+        const result = decoder.decode(asset.subarray(offset, offset + length));
+        offset += length;
+        return result;
+      };
+      for (let i = 0; i < 4; i++) labels.push(label());
       for (let i = 0; i < asset[13]; i++) {
         operations.push(asset[offset]);
-        offset += 4 + asset[offset + 3];
+        offset += 3;
+        actions.push(label());
       }
       const observe = () => state(files.get(pkg.info.id)?.bytes);
       const target = new DataView(asset.buffer, asset.byteOffset).getUint16(4, true);
@@ -182,14 +203,22 @@ async function replay(snapshot) {
         player.drive('ok');
       };
       const increment = operations.indexOf(1), undo = operations.indexOf(2);
+      let incrementPixels, undoPixels;
       if (increment !== -1) record('daily-counter.increment', () => {
         tap(increment);
+        incrementPixels = player.pixels();
         return observe().count === 1 && observe().undoStack[0] === 0;
       });
       if (increment !== -1 && undo !== -1) record('daily-counter.undo', () => {
         tap(undo);
+        undoPixels = player.pixels();
         return observe().count === 0 && observe().undoStack.length === 0;
       });
+      record('daily-counter.readable-content', () => readable(pixels, labels, actions, 0, target, 0) &&
+        (increment === -1 || readable(incrementPixels, labels, actions, 1, target, increment)) &&
+        (undo === -1 || increment === -1 || readable(undoPixels, labels, actions, 0, target, undo)));
+      if (increment !== -1 && undo !== -1) record('daily-counter.visible-count-change', () =>
+        countText(pixels, 0) && countText(incrementPixels, 1) && countText(undoPixels, 0));
     }
     let binary = '';
     for (let i = 0; i < pixels.length; i += 8192) binary += String.fromCharCode(...pixels.subarray(i, i + 8192));
@@ -225,15 +254,14 @@ async function replay(snapshot) {
         check(appId === 'water-tracker', 'Unexpected M2 fixture app ID');
         equal(state(record.bytes), logicalState, variant + ' ' + name + ' state');
         equal(record.writes, snapshot.writes, variant + ' ' + name + ' writes');
-        const {focus, count, target} = snapshot.display;
-        const pixel = (x, y) => pixels[y * stride + (x >> 2)] >> (6 - 2 * (x & 3)) & 3;
+        const {focus, count, target, labels} = snapshot.display;
+        check(readable(pixels, labels.slice(0, 4), labels.slice(4), count, target, focus), 'Missing displayed text');
         for (let action = 0; action < 5; action++) {
-          equal(pixel(240, Math.ceil(height * (410 + action * 95) / 1000)), action === focus ? 0 : 3, 'Focus pixel');
+          equal(pixel(pixels, 240, 444 + action * 68), action === focus ? 0 : 3, 'Focus pixel');
         }
-        const progress = Math.floor(620 * Math.min(count, target) / target);
-        for (const x of [100, 125, 150, 240, 385]) {
-          const dx = Math.floor(1000 * x / width);
-          equal(pixel(x, 244), dx >= 805 || dx < 190 + progress ? 0 : 3, 'Progress pixel');
+        const progress = Math.floor(100 * Math.min(count, target) / target);
+        for (const y of [166, 190, 230, 260, 265]) {
+          equal(pixel(pixels, 406, y), y >= 266 - progress ? 1 : 3, 'Cup fill pixel');
         }
         const digest = await hash(pixels);
         if (variant === 'A') frames[index] = digest;
@@ -263,6 +291,8 @@ for (const variant of ['A', 'B', 'C']) for (const version of [1, 2]) {
   paths.set('/packages/' + dir, [join(artifacts, dir, 'build/note_app.zxa'), 'application/octet-stream']);
 }
 if (snapshot) paths.set('/packages/snapshot', [snapshot, 'application/octet-stream']);
+paths.set('/counter-glyphs.mjs', [fileURLToPath(new URL('./m3-counter-glyphs.mjs', import.meta.url)), 'text/javascript']);
+paths.set('/counter-font', [fileURLToPath(new URL('../firmware/main/js_font16.bin', import.meta.url)), 'application/octet-stream']);
 const server = createServer(async (request, response) => {
   if (request.url === '/') return response.writeHead(200, {'Content-Type': 'text/html'}).end('<meta charset="utf-8">');
   if (request.url === '/fixture' && fixture) return response.writeHead(200, {'Content-Type': 'application/json'}).end(fixture);

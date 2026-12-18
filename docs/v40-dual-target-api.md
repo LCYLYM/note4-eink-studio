@@ -21,6 +21,7 @@ type TargetCapability = {
   reason?: 'TOOLCHAIN_UNAVAILABLE' | 'TOOLCHAIN_MISMATCH' | 'TARGET_DISABLED'
   toolchain?: Record<string, string>
   sdk_version: string
+  generator_revision?: string   // required on supported Next capability
 }
 type Screen = {
   width: number; height: number; grays: number
@@ -107,6 +108,7 @@ type BuildRecord = TargetKey & {
   sdk_version: string
   toolchain: Record<string, string>
   source_digest: string
+  generator_revision?: string   // required on new Next builds
   artifact: {
     format: 'nd4a' | 'zxa'; digest: string; byte_length: number
     artifact_url: string
@@ -122,7 +124,7 @@ type TargetInspection = TargetKey & {
   build: BuildRecord | null
   evidence: Evidence | null
   deliverable: boolean
-  reason?: 'WORK_TARGET_UNAVAILABLE' | 'NO_BUILD' | 'NO_NATIVE_EVIDENCE' | 'CHECKS_BLOCKED'
+  reason?: 'WORK_TARGET_UNAVAILABLE' | 'BUILD_STALE' | 'NO_BUILD' | 'NO_NATIVE_EVIDENCE' | 'CHECKS_BLOCKED'
   last_green_rev?: number
   migration?: {source_rev: number; from_abi: number; to_abi: number; diagnostics_digest: string}
   rollback?: {source_rev: number; requires_approval: true}
@@ -132,7 +134,12 @@ type TargetInspection = TargetKey & {
 
 Each build binds the exact source digest, toolchain, SDK and immutable package.
 Only one current build record exists per key; immutable build IDs remain
-separate. A different artifact digest never inherits evidence. Use lowercase
+separate. Next cache reuse additionally requires the live generator revision
+(a SHA-256 fingerprint of generator, renderer, and fonts); preflight binds
+it and the builder echoes it on output. An older or unversioned build is
+stale and does not provide active evidence. Re-running build on the same
+saved revision produces a new build ID with fresh evidence. A different
+artifact digest never inherits evidence. Use lowercase
 64-hex SHA-256 digests. ND4A uses the existing `compile` path and validates
 header, length, package/SDK ABI and digest. ZXA uses the pinned SDK's dual
 build, pack and verifier workflow: validate the full package and both
@@ -191,7 +198,7 @@ or bytes. Existing NOTE4 build/preview routes remain compatible.
 type Preview =
   | {status: 'ready'; renderer: 'note4_vm' | 'next_browser_wasm';
      image: string; artifact_url: string}
-  | {status: 'unsupported'; reason: 'WORK_TARGET_UNAVAILABLE' | 'NO_BUILD' |
+  | {status: 'unsupported'; reason: 'WORK_TARGET_UNAVAILABLE' | 'BUILD_STALE' | 'NO_BUILD' |
      'PREVIEW_RUNTIME_UNAVAILABLE' | 'REPLAY_FAILED'}
 ```
 
@@ -223,11 +230,17 @@ y=0..799 contiguously, 120-byte stride, and pixel offsets within
 budgets. Simulated services are isolated clock, bounded app-owned storage
 and package assets; no arbitrary network or browser permissions are granted.
 
-Daily-counter replay adds named entries to `evidence.checks` for actual
-execution: `daily-counter.cold-start`, `daily-counter.increment`, and
-`daily-counter.undo`, each with `status:'pass'|'fail'`. An absent case was
-not run. A failed case blocks acceptance even when a first-frame image is
-available. Neither these checks nor `preview_frame` replace the native gate.
+Daily-counter replay acceptance requires all five `evidence.checks` IDs to
+pass: `daily-counter.cold-start`, `daily-counter.increment`,
+`daily-counter.undo`, `daily-counter.readable-content` (definition title,
+metric and progress labels, count/target, optional hint, and the ordered
+action labels with the correct focus match rendered glyphs), and
+`daily-counter.visible-count-change` (rendered value is 0, then 1, then 0).
+Both runtimes compare actual frame pixels to expected text, not merely
+frame coverage or a pixel delta. A failed, absent, or `not_checked` case
+blocks replay acceptance even when an image is available. Older evidence
+without the two visual IDs does not pass. Rebuild older bars-only packages
+without editing the saved revision. These checks never replace native-device evidence.
 
 For a private local run, activate ESP-IDF 5.5.6 (ESP32-S3) and Emscripten
 4.0.15, then configure `NOTE_SDK_ROOT` to the unpacked **read-only C/C++

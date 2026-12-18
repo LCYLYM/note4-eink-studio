@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtemp, realpath, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, relative, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -9,7 +9,7 @@ import {decode} from '../server/node_modules/fast-png/lib/index.js';
 import {createNextTargetBinding} from '../server/scripts/next-target-local.mjs';
 import {createStorage} from '../server/scripts/storage.mjs';
 
-const {NOTE_SDK_ROOT, NOTE_NEXT_CHROME, NOTE_NEXT_EVIDENCE_DIR} = process.env;
+const {NOTE_SDK_ROOT, NOTE_NEXT_CHROME, NOTE_NEXT_EVIDENCE_DIR, NOTE_NEXT_OLD_PACKAGE} = process.env;
 assert.ok(NOTE_SDK_ROOT && NOTE_NEXT_CHROME, 'Set NOTE_SDK_ROOT and NOTE_NEXT_CHROME outside the repo');
 const root = await realpath(fileURLToPath(new URL('../', import.meta.url)));
 const output = NOTE_NEXT_EVIDENCE_DIR && await realpath(NOTE_NEXT_EVIDENCE_DIR);
@@ -54,12 +54,15 @@ try {
     assert.deepEqual([scene.evidence.digest, scene.evidence.level], [record.artifact.digest, level]);
     const checks = scene.evidence.checks.filter(x => x.id.startsWith('daily-counter.'));
     assert.deepEqual(checks.map(x => [x.id, x.status]), [
-      ['daily-counter.cold-start', 'pass'], ['daily-counter.increment', 'pass'], ['daily-counter.undo', 'pass']
+      ['daily-counter.cold-start', 'pass'], ['daily-counter.increment', 'pass'], ['daily-counter.undo', 'pass'],
+      ['daily-counter.readable-content', 'pass'], ['daily-counter.visible-count-change', 'pass']
     ]);
     const png = Buffer.from(scene.preview.image.split(',')[1], 'base64'), frame = decode(png);
     assert.deepEqual([frame.width, frame.height], [width, height]);
     assert.ok(frame.data.some(value => value !== frame.data[0]));
     if (target === 'next-zxa') {
+      assert.match(record.generator_revision, /^[0-9a-f]{64}$/);
+      assert.equal(record.generator_revision, v40.targets.find(entry => entry.target === target).generator_revision);
       const imported = await json(call('/target-imports/preview?target=next-zxa', bytes, true));
       assert.equal(imported.digest, record.artifact.digest);
       const confirmed = await json(call('/target-imports', {target, preview_token: imported.preview_token}), 201);
@@ -73,11 +76,20 @@ try {
       await writeFile(join(output, target + '.png'), png, {mode: 0o600});
     }
     results.push({record, evidence: scene.evidence});
-    console.log('%s rev=%d %s %d bytes SHA-256 %s, %d×%d PNG, %d/3 named cases passed',
+    console.log('%s rev=%d %s %d bytes SHA-256 %s, %d×%d PNG, %d/5 named cases passed',
       target, rev, level, bytes.length, record.artifact.digest, width, height, checks.length);
     if (record.artifact.payloads) console.log('Verified ELF and Wasm SHA-256:', record.artifact.payloads);
   }
   assert.equal(results[0].record.source_digest, results[1].record.source_digest);
+  if (NOTE_NEXT_OLD_PACKAGE) {
+    const response = await NEXT_TARGET.fetch(new Request('https://next-target.internal/replay', {
+      method: 'POST', body: await readFile(NOTE_NEXT_OLD_PACKAGE)
+    }));
+    assert.equal(response.status, 200);
+    const checks = JSON.parse(response.headers.get('x-replay-checks'));
+    assert.deepEqual(checks.map(x => x.status), ['pass', 'pass', 'pass', 'fail', 'fail']);
+    console.log('Bars-only SDK package: 3 state checks passed, both visual checks failed.');
+  }
   if (output) await writeFile(join(output, 'evidence.json'), JSON.stringify(results, null, 2), {mode: 0o600});
   console.log('REAL KIT PASS: same work, revision and source digest; SDK package import; no native-device evidence.');
 } finally {

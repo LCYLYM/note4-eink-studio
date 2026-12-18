@@ -39,11 +39,13 @@ export async function note4TargetFrame(bytes: ArrayBuffer, definition?: any) {
     if (v.start(source, {}, manifest.refresh, manifest.frames ?? 0) !== 0 || !v.dirty() || v.oob().count) {
       throw Error('The NOTE4 VM did not produce an in-bounds frame');
     }
-    const image = grayscalePng(sdkScreen.width, sdkScreen.height, v.pixels(false).map(gray => gray * 17));
+    const initial = v.pixels(false);
+    const image = grayscalePng(sdkScreen.width, sdkScreen.height, initial.map(gray => gray * 17));
     const checks: Check[] = [];
     if (definition) {
-      const operations = definition.components.find((c: any) => c.type === 'actionList').items
-        .map(({action}: {action: string}) => definition.actions[action].op);
+      const block = (type: string) => definition.components.find((c: any) => c.type === type);
+      const actions: {action: string; label: string}[] = block('actionList').items;
+      const operations = actions.map(({action}) => definition.actions[action].op);
       const observe = () => JSON.parse(v.store().unified_state);
       const record = (id: string, test: () => boolean) => {
         try { checks.push({id, status: test() ? 'pass' : 'fail'}); }
@@ -59,8 +61,46 @@ export async function note4TargetFrame(bytes: ArrayBuffer, definition?: any) {
         return v.key('ok') === 0 && !v.oob().count;
       };
       const increment = operations.indexOf('increment'), undo = operations.indexOf('undo');
-      if (increment !== -1) record(dailyCounterChecks[1], () => tap(increment) && observe().count === 1 && observe().undoStack[0] === 0);
-      if (increment !== -1 && undo !== -1) record(dailyCounterChecks[2], () => tap(undo) && observe().count === 0 && !observe().undoStack.length);
+      let incrementFrame: Uint8Array | undefined, undoFrame: Uint8Array | undefined;
+      if (increment !== -1) record(dailyCounterChecks[1], () => {
+        if (!tap(increment)) return false;
+        incrementFrame = v.pixels(false);
+        return observe().count === 1 && observe().undoStack[0] === 0;
+      });
+      if (increment !== -1 && undo !== -1) record(dailyCounterChecks[2], () => {
+        if (!tap(undo)) return false;
+        undoFrame = v.pixels(false);
+        return observe().count === 0 && !observe().undoStack.length;
+      });
+      const matches = (frame: Uint8Array | undefined, text: string, x: number, y: number,
+        scale: number, width: number, inverted = false) => {
+        if (!frame) return false;
+        const bg = inverted ? 0 : 15, fg = inverted ? 15 : 0;
+        const commands = `ui.clear(${bg});ui.text(${x},${y},${JSON.stringify(text)},${scale},${fg},${width});ui.present();`;
+        if (v.start('function on_start(){' + commands + '}', {}, 'fast', 0) !== 0 || v.oob().count) return false;
+        const expected = v.pixels(false);
+        let ink = 0;
+        for (let row = y; row < y + 16 * scale; row++) for (let col = x; col < x + width; col++) {
+          const i = row * sdkScreen.width + col;
+          if (expected[i] !== bg) ink++;
+          if (frame[i] !== expected[i]) return false;
+        }
+        return ink > 0;
+      };
+      const goal = definition.params[definition.stateSchema.targetParam].default;
+      const count = (frame: Uint8Array | undefined, n: number) => matches(frame, n + ' / ' + goal, 10, 64, 2, 380);
+      const hint = block('text')?.text;
+      const readable = (frame: Uint8Array | undefined, n: number, focus: number) =>
+        matches(frame, block('header').text, 10, 8, 1, 380) &&
+        matches(frame, block('metric').label, 10, 41, 1, 380) && count(frame, n) &&
+        matches(frame, block('progress').label, 10, 102, 1, 380) &&
+        (!hint || matches(frame, hint, 10, 135, 1, 380)) &&
+        actions.every(({label}, i) => matches(frame, label, 18, 158 + i * 28, 1, 364, i === focus));
+      record(dailyCounterChecks[3], () => readable(initial, 0, 0) &&
+        (increment === -1 || readable(incrementFrame, 1, increment)) &&
+        (undo === -1 || increment === -1 || readable(undoFrame, 0, undo)));
+      if (increment !== -1 && undo !== -1) record(dailyCounterChecks[4], () =>
+        count(initial, 0) && count(incrementFrame, 1) && count(undoFrame, 0));
     }
     return {image, checks};
   } finally {

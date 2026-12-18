@@ -6,8 +6,8 @@ import {boundedBody} from './note-next-voice';
 import {digest} from './ota';
 import {StudioConfirm, studioError} from './studio-confirm';
 import {grayscalePng, note4TargetFrame} from './vm-check';
-import {canonical, hashObject, inspectTargetState, isTarget, legacyCapability, recordKey, targetEligible, targets,
-  targetScreen, withTargetReader, type BuildRecord, type Check, type Evidence, type Target, type TargetInspection} from './target-state';
+import {canonical, dailyCounterChecks, hashObject, incompleteReplay, inspectTargetState, isTarget, legacyCapability, recordKey, targetEligible, targets,
+  matchesBuildGenerator, targetScreen, withTargetReader, type BuildRecord, type Check, type Evidence, type Target, type TargetInspection} from './target-state';
 
 type Auth = {id: string; works: string[] | null};
 type Platform = {
@@ -205,7 +205,8 @@ export class TargetRoutes {
           }
           payload = {digest: await digest(Uint8Array.from(bytes)), package_abi: manifest.abi, sdk_abi: manifest.sdk_abi};
         } else {
-          const result = await this.next.build({work_id: work.id, rev, target}, current.spec.unified_project.definition, binding.source);
+          const result = await this.next.build({work_id: work.id, rev, target}, current.spec.unified_project.definition,
+            binding.source, snapshot.capability.generator_revision!);
           ({bytes, ...payload} = result);
           if (canonical(await this.next.capabilities()) !== binding.pins) {
             studioError(409, 'BUILD_STALE', 'Build toolchain pins changed', {snapshot});
@@ -213,6 +214,7 @@ export class TargetRoutes {
         }
         record = {work_id: work.id, rev, target, build_id, sdk_version: snapshot.capability.sdk_version,
           toolchain: snapshot.capability.toolchain ?? {}, source_digest: binding.source, built_at: Date.now(),
+          ...(snapshot.capability.generator_revision ? {generator_revision: snapshot.capability.generator_revision} : {}),
           artifact: {...payload, format: target === 'note4-nd4a' ? 'nd4a' : 'zxa', byte_length: bytes.length,
             artifact_url: '/api/builds/' + build_id + '/artifact'}};
       }
@@ -221,14 +223,16 @@ export class TargetRoutes {
         const latest = this.app.work(auth.id, work.id);
         if (latest.rev !== rev || latest.archived) studioError(409, 'BUILD_STALE', 'The work changed during build', {current_rev: latest.rev, snapshot});
         validate(true);
-        if (this.app.get('target_build', key)) return false;
+        const existing = this.app.get('target_build', key)?.record;
+        if (existing && matchesBuildGenerator(existing, snapshot.capability)) return false;
         if (!bytes) studioError(409, 'BUILD_STALE', 'Saved build is unavailable', {snapshot});
         this.app.budget.checkStorage(auth.id, bytes.length + 4096);
         this.app.ctx.storage.sql.exec('INSERT INTO blobs VALUES(?,?)', built.build_id, bytes);
         this.app.put('target_artifact', {id: built.build_id, owner: auth.id, work_id: work.id, rev, target,
-          byte_length: built.artifact.byte_length, digest: built.artifact.digest,
+          byte_length: built.artifact.byte_length, digest: built.artifact.digest, built_at: built.built_at,
           owner_only: !!(current.spec.js?.secret || current.spec.js?.relay_url)});
         this.app.put('target_build', {id: key, owner: auth.id, record: built});
+        if (existing) this.app.ctx.storage.sql.exec("DELETE FROM records WHERE type='target_native' AND id=?", key);
         this.persistEvidence(auth.id, built, 'static', packageChecks(target));
         this.app.budget.settle(built.build_id, LIMITS.build_cost);
         return true;
@@ -252,7 +256,7 @@ export class TargetRoutes {
     if (buildId !== undefined && buildId !== build?.build_id) studioError(409, 'PREVIEW_STALE', 'The selected build changed', {snapshot});
     const unsupported = (reason: string) => json({...snapshot, preview: {status: 'unsupported', reason}});
     if (!targetEligible(work, target)) return unsupported('WORK_TARGET_UNAVAILABLE');
-    if (!build) return unsupported('NO_BUILD');
+    if (!build) return unsupported(snapshot.reason === 'BUILD_STALE' ? 'BUILD_STALE' : 'NO_BUILD');
     if (auth.works && this.app.get('target_artifact', build.build_id)?.owner_only) {
       studioError(403, 'FORBIDDEN', 'Preview requires owner access');
     }
@@ -272,11 +276,17 @@ export class TargetRoutes {
       catch { return unsupported('REPLAY_FAILED'); }
       level = 'simulated';
     }
-    const checks: Check[] = [...packageChecks(target), {id: 'preview_frame', status: 'pass'}, ...executed];
+    const cases = work.spec.unified_project?.profile === 'daily-counter/v1'
+      ? dailyCounterChecks.map(id => executed.find(check => check.id === id) ?? {id, status: 'not_checked' as const})
+      : executed;
+    const checks: Check[] = [...packageChecks(target), {id: 'preview_frame', status: 'pass'}, ...cases];
+    if (this.app.get('target_build', recordKey(work.id, work.rev, target))?.record.build_id !== build.build_id) {
+      studioError(409, 'PREVIEW_STALE', 'The build changed during replay');
+    }
     const evidence: Evidence = auth.works
       ? {target, rev: work.rev, level, digest: build.artifact.digest, recorded_at: Date.now(), checks}
       : this.persistEvidence(auth.id, build, level, checks);
-    const blocked = executed.some(c => c.status === 'fail');
+    const blocked = executed.some(c => c.status === 'fail') || incompleteReplay(work, evidence);
     return json({...snapshot, reason: blocked ? 'CHECKS_BLOCKED' : 'NO_NATIVE_EVIDENCE', deliverable: false, evidence, preview: {status: 'ready', image, artifact_url: build.artifact.artifact_url,
       renderer: target === 'next-zxa' ? 'next_browser_wasm' : 'note4_vm'}});
   }
