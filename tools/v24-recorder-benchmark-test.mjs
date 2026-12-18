@@ -75,6 +75,7 @@ try {
   const code = await readFile(join(root, 'web/studio.js'), 'utf8');
   let executions = 0;
   let presented = true;
+  let nextTick, focusRounds = 0;
   const listeners = new Map(), touches = [], utterances = [];
   const voiceInput = {value: '模拟语音'};
   const voiceSubmit = {}, voiceToggle = {};
@@ -84,7 +85,7 @@ try {
     getBoundingClientRect: () => ({left: 10, top: 20, width: 200, height: 150})};
   const browser = runInNewContext(code.slice(0, code.indexOf('\nboot().catch(')).replace(/^import .*;$/gm, '') + `
     vm = fakeVm;
-    ({S, recordPreviewInput, playtestTouchInput, playtestPoint, recorderHtml, save, syncRecorderVoice,
+    ({S, recordPreviewInput, playtestTouchInput, playtestPoint, recorderHtml, save, syncRecorderVoice, animateLoop,
       stubPreview(restart, request) { run = restart; api = request; },
       stubAfterRun(callback) { afterRun = callback; }});
   `, {
@@ -93,7 +94,9 @@ try {
     window: {addEventListener() {}}, Note4USB: EventTarget,
     createSimHardwareVoice: ({getCtx}) => { hardwareContext = getCtx; return {idleHint: () => ''}; }, structuredClone,
     runSimulatorVoiceTurn: ({utterance}) => utterances.push(utterance),
+    setTimeout: callback => { nextTick = callback; }, clearTimeout: () => { nextTick = null; },
     fakeVm: {pixels: () => Uint8Array.of(executions), oob: () => ({count: 0}), dirty: () => presented,
+      tickMs: () => 1000, tick: () => { focusRounds++; return 0; }, store: () => ({focusRounds: String(focusRounds)}),
       playtestTouch(...args) { touches.push(args); return run(); }},
   });
   const work = loaded[1];
@@ -205,6 +208,15 @@ try {
   submitVoice();
   assert.deepEqual(utterances, ['模拟语音']);
   console.log('ok review: voice controls and dispatch are blocked while recording and restored afterward');
+  presented = false;
+  browser.animateLoop();
+  nextTick();
+  assert.deepEqual(browser.S.store, {focusRounds: '1'});
+  browser.S.recording.active = true;
+  nextTick();
+  assert.equal(focusRounds, 1);
+  assert.deepEqual(browser.S.store, {focusRounds: '1'});
+  console.log('ok review: an idle live tick syncs saved rounds and recording leaves the snapshot intact');
   console.log('V2.4 PASS: contrast linter, benchmark loader, and interactive Playtest recorder.');
 } finally {
   storage.close();

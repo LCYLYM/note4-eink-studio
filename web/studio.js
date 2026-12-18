@@ -484,13 +484,15 @@ async function run(keepStore, recording) {
 function animateLoop() {
   clearTimeout(tickTimer);
   const step = () => {
-    if (!vm) return;
+    if (!vm || S.recording?.active || S.recording?.stopping) return;
     const ms = vm.tickMs();
     if (ms && !document.hidden) {
       inAutoTick = true;
       let r = 0;
       try { r = vm.tick(); } finally { inAutoTick = false; }
       if (r !== 0) return afterRun(r, '定时刷新');
+      if (S.view === 'app') S.store = vm.store();
+      else if (S.view === 'home') S.heroStore = vm.store();
       if (vm.dirty()) paint();
     }
     tickTimer = setTimeout(step, document.hidden ? 2000 : Math.max(ms || 250, 250));
