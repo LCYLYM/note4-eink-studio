@@ -213,14 +213,15 @@ try {
   assert.deepEqual(opened[1].work.spec.js.files, packages[0].files);
   console.log('ok review: import prompts for unsaved source before switching, preserves the draft on cancel, and switches on confirmation');
 
-  const clean = 'score = 2; ui.clear(15); ui.rect(80,10,20,20,0);';
-  const broken = 'score = 1; ui.clear(0); ui.rect(80,10,20,20,15);';
+  const clean = 'score = 2; ui.clear(15); ui.rect(80,10,20,20,0); cue(0);';
+  const broken = 'score = 1; ui.clear(0); ui.rect(80,10,20,20,15); cue(15);';
   const steps = [{type: 'key', key: 'ok', expect: {state: {score: 2}}}];
   const files = {
     'project.md': '# 专注回执\n确认键后必须保存分数 2。',
     'ui.js': [
       'var score = 0;',
-      'function on_start(){ui.clear(15);ui.rect(10,10,20,20,0);ui.present();}',
+      'function cue(g){ui.line(19,270,29,270,g,2);ui.line(24,265,24,275,g,2);}',
+      'function on_start(){ui.clear(15);ui.rect(10,10,20,20,0);cue(0);ui.present();}',
       'function on_key(k){if(k==="ok"){' + clean + ' store.set("score",String(score)); ui.present();}}',
       'function on_playtest_state(){return JSON.stringify({score:score,screen:"score"});}',
     ].join('\n'),
@@ -250,8 +251,9 @@ try {
   const replay = revision => ({name: 'run_playtest', args: {...ref(revision), steps}});
   const edit = (revision, old, replacement) => ({name: 'edit_file', args: {...ref(revision), path: 'ui.js', old, new: replacement}});
   const first = await round('v26-create', '把这个作品做成有回归剧本的虚拟工程', [
-    {name: 'layout_spec', args: {screens: [{id: 'score', actions: [{input: 'ok', target: 'score', primary: true}], components: [
+    {name: 'layout_spec', args: {screens: [{id: 'score', actions: [{input: 'ok', target: 'score', primary: true, pictogram: {icon: 'plus', x: 16, y: 262}}], components: [
       {region: 'main', kind: 'board', x: 16, y: 48, w: 368, h: 204, purpose: '显示分数状态'},
+      {region: 'footer', kind: 'icon', x: 16, y: 262, w: 16, h: 16, purpose: '加分'},
     ]}]}},
     {name: 'patch_work', args: {...ref(initial.rev), spec: {...initial.spec, js: {...initial.spec.js, refresh: 'clear', files}}}},
     replay(firstRev), '已验证。']);

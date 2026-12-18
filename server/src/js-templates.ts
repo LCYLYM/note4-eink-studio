@@ -160,4 +160,4 @@ function label(x,y,w,s,g,center){s=fit(s,w);ui.text(x+(center?Math.floor((w-ui.m
 function block(x,y,w,h,s,g){s=String(s).replace(/\\s+/g,' ');var step=ui.font(),n=Math.floor(h/step);for(var i=0;i<n&&s;i++){if(i===n-1){label(x,y,w,s,g,false);break;}var k=prefix(s,w);if(!k)break;ui.text(x,y,s.slice(0,k),1,g,w);s=s.slice(k);y+=step;}}
 例 A｜计时/仪表：ui.clear(15); ui.font('serif'); label(16,16,368,'倒计时',0,false); ui.rbox(16,56,368,152,12,0,1); ui.font('display_lg'); label(30,96,340,time,0,true); ui.font('sans'); label(16,260,368,running?'确认暂停':'确认开始',0,true); ui.present();
 例 B｜待办/选择：标题 y=16；最多四行 y=56+48*i，高 40、x=16、宽 368；先画反白焦点，再用 sans 的 label(30,y+10,340,item,selected?15:0,false)。cur 超出 top..top+3 就移动 top；只有需要时才在 y=260 写 '上下选择  确认完成'。用空心/实心圆表示待办/完成时给图标预留一列，不覆盖文字。
-例 C｜用 get_ui_kit 返回的函数：ui.clear(15); n4Header(16,16,368,'专注','clock'); n4StatCard(16,64,368,128,time,''); n4KeyHints(16,260,368,running?'pause':'play',running?'暂停':'开始'); ui.present();`;
+例 C｜用 get_ui_kit 返回的函数：ui.clear(15); n4Header(16,16,368,'今日饮水','drop'); n4StatCard(16,64,368,128,cups,''); n4KeyHints(16,260,368,'plus',''); ui.present(); 对应主操作 pictogram: {icon:'plus',x:16,y:262}。`;

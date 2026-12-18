@@ -6,6 +6,7 @@
   "scripts": {
     "start": "npm --prefix server run dev:local",
     "check": "npm --prefix server run check",
-    "test:v2": "node tools/run-v2-suite.mjs"
+    "test:v2": "node tools/run-v2-suite.mjs",
+    "benchmark:weak-model": "node tools/weak-model-benchmark.mjs"
   }
 }

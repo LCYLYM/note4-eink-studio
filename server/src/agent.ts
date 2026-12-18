@@ -485,8 +485,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
               throw Error('To create a new service OMIT service_id and base_rev; the server generates the ID. Updates require a returned service_id.');
             }
             if (call.function.name === APP_LAYOUT_TOOL.name) {
-              task.layout_spec = validateAppLayout(args);
-              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write the ES5 app against the accepted layout; then verify on_start and changed states with check_work. Repair concrete gate errors and recheck before reporting completion.'};
+              task.layout_spec = validateAppLayout(args, true);
+              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Use get_ui_kit or draw its exact n4Icon pictogram at the accepted x/y on every frame of each screen. Then verify with check_work. Repair concrete errors and recheck before finishing.'};
             } else if (projectTools.some(tool => tool.name === call.function.name)) {
               if (initial.spec.kind !== 'js') throw Error('Project tools require a JS work');
               if (call.function.name === 'apply_changeset' || call.function.name === 'rollback_changeset') {

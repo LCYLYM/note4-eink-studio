@@ -17,6 +17,7 @@ const component = z.object({
 }).strict();
 const action = z.object({
   input, target: id, primary: z.boolean().optional(),
+  pictogram: z.object({icon, x: z.number().int(), y: z.number().int()}).strict().optional(),
   x: z.number().int().min(0).max(399).optional(), y: z.number().int().min(0).max(299).optional(),
 }).strict();
 const schema = z.object({
@@ -29,7 +30,7 @@ const schema = z.object({
 
 export const APP_LAYOUT_TOOL = {
   name: 'layout_spec',
-  description: 'Stage a new JS app before writing code. First screen is on_start. Use one focus per screen, short labels, and SDK icons. Header y=16..48, main y=48..252, footer y=252..284; x=16..384. Even positions and sizes, max six non-overlapping components. Declare actions: exactly one primary up/down/ok per screen, target = screen ID (same ID for a visible local change). Link every screen to and from the first with physical keys. Optional tap includes x/y. Example for one screen: actions:[{input:"ok",target:"main",primary:true}].',
+  description: 'Stage a new JS app before writing code. First screen is on_start. Use one focus per screen and short labels. Header y=16..48, main y=48..252, footer y=252..284; x=16..384. Even positions and sizes, max six non-overlapping components. Declare exactly one primary up/down/ok per screen with a 16×16 SDK pictogram inside an action, icon or key_hints component. Example: actions:[{input:"ok",target:"main",primary:true,pictogram:{icon:"plus",x:16,y:262}}]. Same target ID means a visible local change. Link every screen to and from the first with physical keys. Optional tap includes x/y.',
   parameters: {
     type: 'object', required: ['screens'], additionalProperties: false,
     properties: {
@@ -43,6 +44,8 @@ export const APP_LAYOUT_TOOL = {
               input: {type: 'string', enum: input.options}, target: {type: 'string'},
               primary: {type: 'boolean'}, x: {type: 'integer', minimum: 0, maximum: 399},
               y: {type: 'integer', minimum: 0, maximum: 299},
+              pictogram: {type: 'object', required: ['icon', 'x', 'y'], additionalProperties: false,
+                properties: {icon: {type: 'string', enum: icon.options}, x: {type: 'integer'}, y: {type: 'integer'}}},
             },
           }},
           components: {type: 'array', minItems: 1, maxItems: 6, items: {
@@ -71,7 +74,7 @@ const kitMin: Partial<Record<z.infer<typeof kind>, [number, number]>> = {
 
 export type AppLayout = z.infer<typeof schema>;
 
-export function validateAppLayout(value: unknown): AppLayout {
+export function validateAppLayout(value: unknown, requirePictogram = false): AppLayout {
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -104,6 +107,16 @@ export function validateAppLayout(value: unknown): AppLayout {
       if (advance * chars > w || glyph + stride * (lines - 1) > item.h) {
         throw Error(`${here}: ${face} budget of ${chars} chars × ${lines} lines does not fit ${w}×${item.h}; reduce the budget or enlarge the component`);
       }
+    }
+    for (const action of screen.actions ?? []) {
+      const slot = action.pictogram;
+      if (requirePictogram && action.primary && !slot) {
+        throw Error(`Layout ${screen.id}: declare a primary action pictogram with icon, x and y inside a 16×16 or larger action, icon or key_hints component.`);
+      }
+      if (slot && (!action.primary || slot.x % 2 || slot.y % 2 || !screen.components.some(item =>
+        ['action', 'icon', 'key_hints'].includes(item.kind) && slot.x >= item.x && slot.y >= item.y &&
+        slot.x + 16 <= item.x + item.w && slot.y + 16 <= item.y + item.h
+      ))) throw Error(`Layout ${screen.id}: place the pictogram of the primary action fully inside an action, icon or key_hints component on the 2px grid.`);
     }
   }
   interactionCases(parsed.data);
