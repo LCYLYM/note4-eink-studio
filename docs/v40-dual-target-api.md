@@ -86,6 +86,8 @@ only; no source inference or ES5↔C/C++ translation.
   `409 REVISION_CONFLICT` for a stale `base_rev`, and
   `422 UNSUPPORTED_PROFILE` for an unregistered profile.
 
+The authorized `GET /api/benchmarks` returns the canonical starter in a separate `dual_target_starters` array (the legacy `benchmarks` list is unchanged). `GET /api/benchmarks/water-tracker-dual` returns the entry directly: `{id:'water-tracker-dual', title, unified_project}`, without generated source or SDK files.
+
 ## Build, evidence and read-only inspection
 
 ```ts

@@ -6,6 +6,7 @@ import {sdkAliasPreamble, sdkPreamble} from '../../web/sdk-compat.js';
 import {unsupportedSdk} from './sdk-check';
 import {studioError} from './studio-confirm';
 import {strFromU8,Unzip,UnzipInflate} from 'fflate';
+import {projectSpec} from './unified-project';
 
 export type ImportLineage = {
   kind: 'nd4a' | 'source' | 'project'; digest: string; artifactId?: string; source_abi?: number;
@@ -80,7 +81,7 @@ export async function validateBackup(bytes: Uint8Array): Promise<[any, ImportLin
   if (manifest?.format !== 'note4.work/1') studioError(422, 'UNSUPPORTED', 'Unsupported package');
   if (rawWork?.kind === 'js' && rawWork.js?.sdk_abi !== undefined &&
       !sdk.compatibleAbis.includes(rawWork.js.sdk_abi)) throw unsupportedSdk(rawWork.js.sdk_abi);
-  const spec = Spec.parse(rawWork);
+  const spec = Spec.parse(projectSpec(rawWork));
   const artifact = files.get('artifact.nd4a');
   const matches = (compiled: Uint8Array) => artifact && compiled.length === artifact.length && compiled.every((v, i) => v === artifact[i]);
   const legacy = spec.kind === 'js' && !Object.hasOwn(rawWork.js, 'sdk_abi');
