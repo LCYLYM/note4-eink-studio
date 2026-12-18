@@ -1654,7 +1654,6 @@ function recorderHtml(record) {
 function drawRecorder() {
   const panel = $('#recorderMount');
   if (panel) panel.innerHTML = recorderHtml(currentRecording());
-  $('#screen')?.classList.toggle('recording-touch', !!currentRecording()?.active);
 }
 
 async function stopRecording(record) {
@@ -1790,7 +1789,7 @@ function appHtml() {
         <div class="bezel">
           <div class="screen-well">
             <div class="playtest-surface">
-              <canvas id="screen" class="eink${recording?.active ? ' recording-touch' : ''}" width="400" height="300" aria-label="设备实时预览"></canvas>
+              <canvas id="screen" class="eink preview-touch" width="400" height="300" aria-label="设备实时预览"></canvas>
               <div id="playtestDirty" class="playtest-dirty" aria-hidden="true" ${dirtyStyle ? `style="${dirtyStyle}"` : 'hidden'}></div>
             </div>
           </div>
@@ -2468,13 +2467,14 @@ document.addEventListener('toggle', e => {
   }
 }, true);
 
-let recorderPointer;
+let previewPointer;
 document.addEventListener('pointerdown', e => {
   const record = currentRecording();
-  if (record?.active && record.ready && e.target.id === 'screen' && e.isPrimary && e.button === 0) {
+  if (vm && S.view === 'app' && e.target.id === 'screen' && e.isPrimary && e.button === 0) {
+    if (S.recording?.stopping || (S.recording?.active && !record?.ready)) return;
     const start = playtestPoint(e, e.target);
     if (start) {
-      recorderPointer = {id: e.pointerId, record, start, canvas: e.target};
+      previewPointer = {id: e.pointerId, record, start, canvas: e.target, work: S.work, generation: vm.gen};
       e.target.setPointerCapture(e.pointerId);
       e.preventDefault();
     }
@@ -2487,11 +2487,12 @@ document.addEventListener('pointerdown', e => {
   }
 });
 document.addEventListener('pointerup', e => {
-  if (recorderPointer?.id === e.pointerId) {
-    const {record, start, canvas} = recorderPointer;
-    recorderPointer = null;
+  if (previewPointer?.id === e.pointerId) {
+    const {record, start, canvas, work, generation} = previewPointer;
+    previewPointer = null;
     const end = playtestPoint(e, canvas);
-    if (end && currentRecording() === record && record.active) {
+    if (end && S.view === 'app' && S.work === work && vm.gen === generation && currentRecording() === record &&
+        !S.recording?.stopping && (!S.recording?.active || record?.ready)) {
       const step = playtestTouchInput(start, end);
       afterRun(recordPreviewInput(step, () => vm.playtestTouch(step.gesture, step.x, step.y, step.end_x ?? step.x, step.end_y ?? step.y)), '触摸');
       vm.dirty();
@@ -2500,7 +2501,7 @@ document.addEventListener('pointerup', e => {
   }
   simHwVoice.onOkUp();
 });
-document.addEventListener('pointercancel', () => { recorderPointer = null; simHwVoice.onOkCancel(); });
+document.addEventListener('pointercancel', () => { previewPointer = null; simHwVoice.onOkCancel(); });
 window.addEventListener('blur', () => {
   kbEnterDown = false;
   simHwVoice.onOkCancel();

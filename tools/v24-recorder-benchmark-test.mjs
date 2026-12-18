@@ -75,15 +75,20 @@ try {
   const code = await readFile(join(root, 'web/studio.js'), 'utf8');
   let executions = 0;
   let presented = true;
-  const canvas = {getBoundingClientRect: () => ({left: 10, top: 20, width: 200, height: 150})};
+  const listeners = new Map(), touches = [];
+  const canvas = {id: 'screen', setPointerCapture() {},
+    getBoundingClientRect: () => ({left: 10, top: 20, width: 200, height: 150})};
   const browser = runInNewContext(code.slice(0, code.indexOf('\nboot().catch(')).replace(/^import .*;$/gm, '') + `
     vm = fakeVm;
     ({S, recordPreviewInput, playtestTouchInput, playtestPoint, recorderHtml, save,
-      stubPreview(restart, request) { run = restart; api = request; }});
+      stubPreview(restart, request) { run = restart; api = request; },
+      stubAfterRun(callback) { afterRun = callback; }});
   `, {
-    document: {body: {insertAdjacentHTML() {}}, querySelector: () => null, addEventListener() {}},
+    document: {body: {insertAdjacentHTML() {}}, querySelector: () => null,
+      addEventListener(type, listener) { listeners.set(type, listener); }},
     window: {addEventListener() {}}, Note4USB: EventTarget, createSimHardwareVoice: () => ({}), structuredClone,
-    fakeVm: {pixels: () => Uint8Array.of(executions), oob: () => ({count: 0}), dirty: () => presented},
+    fakeVm: {pixels: () => Uint8Array.of(executions), oob: () => ({count: 0}), dirty: () => presented,
+      playtestTouch(...args) { touches.push(args); return run(); }},
   });
   const work = loaded[1];
   browser.S.view = 'app';
@@ -167,6 +172,18 @@ try {
   assert.deepEqual(transitions, ['live preview', 'rename']);
   assert.deepEqual(browser.S.store, {official: 'unchanged'});
   console.log('ok review: renaming restores the normal preview before advancing the revision');
+  browser.stubAfterRun((result, label) => assert.deepEqual([result, label], [0, '触摸']));
+  const pointer = {target: canvas, pointerId: 1, button: 0, isPrimary: true, preventDefault() {}, clientX: 35, clientY: 45};
+  listeners.get('pointerdown')(pointer);
+  listeners.get('pointerup')(pointer);
+  assert.deepEqual(touches, [['tap', 50, 50, 50, 50]]);
+  browser.S.recording = {...record, revision: browser.S.work.rev, active: true, stopping: false, ready: true, steps: []};
+  listeners.get('pointerdown')(pointer);
+  listeners.get('pointerup')({...pointer, clientX: 65});
+  assert.deepEqual(touches.at(-1), ['drag', 50, 50, 110, 50]);
+  assert.equal(browser.S.recording.steps.length, 1);
+  assert.equal(browser.S.recording.steps[0].gesture, 'drag');
+  console.log('ok review: live canvas dispatches taps; recording additionally captures drag steps');
   console.log('V2.4 PASS: contrast linter, benchmark loader, and interactive Playtest recorder.');
 } finally {
   storage.close();
