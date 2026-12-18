@@ -1590,9 +1590,12 @@ function renderAgentWorkspace() {
   if (mount.agentHtml === html) return;
   const focused = mount.contains(document.activeElement) ? document.activeElement?.id : null;
   const scroll = mount.querySelector('.agent-panel')?.scrollTop || 0;
+  const contractsOpen = mount.querySelector('.agent-contracts')?.open;
   mount.innerHTML = html;
   mount.agentHtml = html;
   if (focused) document.getElementById(focused)?.focus({preventScroll: true});
+  const contracts = mount.querySelector('.agent-contracts');
+  if (contracts && contractsOpen !== undefined) contracts.open = contractsOpen;
   const panel = mount.querySelector('.agent-panel');
   if (panel) panel.scrollTop = scroll;
 }
@@ -2192,9 +2195,13 @@ function render() {
   // render() replaces the whole tree. Snapshot what the user would otherwise lose:
   // keyboard focus + caret, chat scroll position, and unsaved text in the source editor.
   const focused = document.activeElement;
-  const keep = !enter && focused && KEEP_FOCUS_IDS.includes(focused.id)
-    ? {id: focused.id, start: focused.selectionStart, end: focused.selectionEnd}
+  const agentFocused = !!focused && !!$('#agentMount')?.contains(focused);
+  const keep = !enter && focused && (KEEP_FOCUS_IDS.includes(focused.id) || agentFocused)
+    ? {id: focused.id, start: focused.selectionStart, end: focused.selectionEnd, agent: agentFocused}
     : null;
+  const oldAgentPanel = !enter && $('#agentPanel');
+  const agentTop = oldAgentPanel ? oldAgentPanel.scrollTop : null;
+  const contractsOpen = !enter ? $('.agent-contracts')?.open : undefined;
   const oldEd = $('#source');
   const draft = !enter && oldEd && !oldEd.readOnly && S.work && !S.work.spec.js.files && render.srcSeen === S.work.spec.js.source && oldEd.value !== render.srcSeen
     ? {value: oldEd.value, top: oldEd.scrollTop}
@@ -2222,10 +2229,14 @@ function render() {
     if (draft && ed) { ed.value = draft.value; ed.scrollTop = draft.top; }
     const chat = $('.chat-list');
     if (chat && chatTop !== null) chat.scrollTop = chatTop;
+    const contracts = $('.agent-contracts');
+    if (contracts && contractsOpen !== undefined) contracts.open = contractsOpen;
+    const agentPanel = $('#agentPanel');
+    if (agentPanel && agentTop !== null) agentPanel.scrollTop = agentTop;
   }
 
   if (keep) {
-    const el = document.getElementById(keep.id);
+    const el = document.getElementById(keep.id) || (keep.agent ? document.getElementById('agentTab-' + S.agentTab) : null);
     if (el && !el.disabled) {
       el.focus({preventScroll: true});
       try { if (keep.start != null) el.setSelectionRange(keep.start, keep.end); } catch {}

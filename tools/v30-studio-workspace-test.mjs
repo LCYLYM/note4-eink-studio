@@ -206,4 +206,30 @@ S.work.last_green_rev = undefined;
 const page = appHtml();
 assert.match(page, /data-act="workspacePane"/);
 assert.doesNotMatch(page, /一键接入语音\+Agent组件|主内容字号放大一点|加一页历史统计/);
+
+// Terminal task handling calls the full render path, not only the live panel path.
+const terminalElements = new Map();
+const terminalDoc = {activeElement: {id: 'agentTab-recovery'}, getElementById: id => terminalElements.get('#' + id)};
+terminalElements.set('#agentMount', {contains: node => node.id === 'agentTab-recovery'});
+terminalElements.set('#agentPanel', {scrollTop: 120});
+terminalElements.set('.agent-contracts', {open: true});
+terminalElements.set('#prompt', {value: '尚未发送的下一轮要求'});
+terminalElements.set('#root', {set innerHTML(value) {
+  terminalDoc.activeElement = {tagName: 'BODY'};
+  terminalElements.set('#agentPanel', {scrollTop: 0});
+  terminalElements.set('.agent-contracts', {open: false});
+  terminalElements.set('#prompt', {value: ''});
+  terminalElements.set('#agentTab-recovery', {id: 'agentTab-recovery', focus() { terminalDoc.activeElement = this; }});
+}});
+const {render: renderTerminal} = runInNewContext(
+  source.slice(source.indexOf('const KEEP_FOCUS_IDS'), source.indexOf('// ---- Actions & Event Delegation ----')) + '\n({render});',
+  {S: {view: 'app', agentTab: 'recovery', work: {id: 'one', spec: {js: {source: 'var x = 1;'}}}},
+    document: terminalDoc, $: selector => terminalElements.get(selector), requestAnimationFrame() {},
+    appHtml: () => '<main>completed task</main>', renderStream() {}, renderInspectorBody() {}, renderLive() {}, paint() {}, autoGrowPrompt() {}});
+renderTerminal.at = 'appone';
+renderTerminal();
+assert.equal(terminalDoc.activeElement.id, 'agentTab-recovery', 'terminal renders retain Agent keyboard focus');
+assert.equal(terminalElements.get('#agentPanel').scrollTop, 120, 'terminal renders retain panel scroll');
+assert.equal(terminalElements.get('.agent-contracts').open, true, 'expanded associations survive task completion');
+assert.equal(terminalElements.get('#prompt').value, '尚未发送的下一轮要求', 'terminal renders retain the next unsent prompt');
 console.log('V3 Studio PASS: legacy and live snapshots, XSS, stale Wiki, recovery, context budgets, mobile pane retention, keyboard tabs and unsaved edits.');
