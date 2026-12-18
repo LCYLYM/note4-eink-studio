@@ -518,6 +518,19 @@ try {
   assert.match(lookupReceipt?.content ?? '', /api\.open-meteo\.com/);
   console.log('ok Agent recovery: focused public adapter lookup returns the requested contract after truncation');
 
+  function relayPreview(source) {
+    const lines = new Map(), measured = [];
+    const width = text => Array.from(text).reduce((sum, ch) => sum + (ch.codePointAt(0) < 128 ? 8 : 16), 0);
+    const app = vm.runInNewContext(source + '\n({on_net,on_key,on_playtest_state});', {
+      ui: {clear() {}, font() {}, line() {}, present() {},
+        text(_x, y, text) { lines.set(y, text); },
+        measure(text) { measured.push(text.length); return width(text); }},
+      net: {result: status => ({ok: status === 200})},
+    });
+    return {lines, measured, width, app, receive(title) {
+      app.on_net('feed', 200, JSON.stringify({state: {title}}));
+    }};
+  }
   for (const [adapter, request, conn_mode] of [
     ['github_repo', '做一个 GitHub 仓库卡', 'public'],
     ['relay', '做一个 relay 推送文档看板', 'relay'],
@@ -535,6 +548,18 @@ try {
     assert.equal(saved.spec.js.conn_mode, conn_mode);
     assert.ok(saved.spec.js.files['ui.js'].length < 2200);
     if (conn_mode === 'public') assert.match(saved.spec.js.files['ui.js'], /api\.github\.com\/repos\/owner\/project/);
+    if (conn_mode === 'relay') {
+      const preview = relayPreview(saved.spec.js.files['ui.js']);
+      preview.app.on_key('ok');
+      preview.measured.length = 0;
+      preview.receive('文'.repeat(10000));
+      assert.equal(JSON.parse(preview.app.on_playtest_state()).status, 'fresh');
+      assert.match(preview.lines.get(124), /^文+\.\.$/);
+      assert.ok(preview.width(preview.lines.get(124)) <= 368);
+      assert.ok(preview.measured.length < 30 && Math.max(...preview.measured) < 1000,
+        'two detail lines require only a bounded number of short measurements');
+      console.log('ok Agent relay preview: 10,000 characters render with bounded text measurement');
+    }
     assert.equal(saved.last_green_rev, saved.rev);
   }
   console.log('ok Agent adapter starters: compact editable GitHub and relay projects pass navigation and locked state replay');
