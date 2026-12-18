@@ -75,18 +75,24 @@ try {
   const code = await readFile(join(root, 'web/studio.js'), 'utf8');
   let executions = 0;
   let presented = true;
-  const listeners = new Map(), touches = [];
+  const listeners = new Map(), touches = [], utterances = [];
+  const voiceInput = {value: '模拟语音'};
+  const voiceSubmit = {}, voiceToggle = {};
+  const controls = {'#voiceSimInput': voiceInput, '#voiceSimForm button[type="submit"]': voiceSubmit, '[data-act="toggleSimText"]': voiceToggle};
+  let hardwareContext;
   const canvas = {id: 'screen', setPointerCapture() {},
     getBoundingClientRect: () => ({left: 10, top: 20, width: 200, height: 150})};
   const browser = runInNewContext(code.slice(0, code.indexOf('\nboot().catch(')).replace(/^import .*;$/gm, '') + `
     vm = fakeVm;
-    ({S, recordPreviewInput, playtestTouchInput, playtestPoint, recorderHtml, save,
+    ({S, recordPreviewInput, playtestTouchInput, playtestPoint, recorderHtml, save, syncRecorderVoice,
       stubPreview(restart, request) { run = restart; api = request; },
       stubAfterRun(callback) { afterRun = callback; }});
   `, {
-    document: {body: {insertAdjacentHTML() {}}, querySelector: () => null,
+    document: {body: {insertAdjacentHTML() {}}, querySelector: selector => controls[selector] ?? null,
       addEventListener(type, listener) { listeners.set(type, listener); }},
-    window: {addEventListener() {}}, Note4USB: EventTarget, createSimHardwareVoice: () => ({}), structuredClone,
+    window: {addEventListener() {}}, Note4USB: EventTarget,
+    createSimHardwareVoice: ({getCtx}) => { hardwareContext = getCtx; return {idleHint: () => ''}; }, structuredClone,
+    runSimulatorVoiceTurn: ({utterance}) => utterances.push(utterance),
     fakeVm: {pixels: () => Uint8Array.of(executions), oob: () => ({count: 0}), dirty: () => presented,
       playtestTouch(...args) { touches.push(args); return run(); }},
   });
@@ -184,6 +190,21 @@ try {
   assert.equal(browser.S.recording.steps.length, 1);
   assert.equal(browser.S.recording.steps[0].gesture, 'drag');
   console.log('ok review: live canvas dispatches taps; recording additionally captures drag steps');
+  browser.S.work.spec.js.voice = {mode: 'both'};
+  const submitVoice = () => listeners.get('submit')({target: {id: 'voiceSimForm', dataset: {}}, preventDefault() {}});
+  browser.syncRecorderVoice();
+  assert.ok([voiceInput, voiceSubmit, voiceToggle].every(control => control.disabled));
+  assert.equal(hardwareContext().voiceMode, 'off');
+  submitVoice();
+  assert.deepEqual(utterances, []);
+  assert.equal(voiceInput.value, '模拟语音');
+  browser.S.recording.active = false;
+  browser.syncRecorderVoice();
+  assert.ok([voiceInput, voiceSubmit, voiceToggle].every(control => !control.disabled));
+  assert.equal(hardwareContext().voiceMode, 'both');
+  submitVoice();
+  assert.deepEqual(utterances, ['模拟语音']);
+  console.log('ok review: voice controls and dispatch are blocked while recording and restored afterward');
   console.log('V2.4 PASS: contrast linter, benchmark loader, and interactive Playtest recorder.');
 } finally {
   storage.close();

@@ -123,7 +123,7 @@ const usb = new Note4USB();
 let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false;
 const previewAutoNetAt = new Map();
 const simHwVoice = createSimHardwareVoice({
-  getCtx: () => ({vm, work: S.work, voiceMode: S.view === 'app' ? (S.work?.spec?.js?.voice?.mode || 'off') : 'off'}),
+  getCtx: () => ({vm, work: S.work, voiceMode: S.view === 'app' && !voiceSimulationBlocked() ? (S.work?.spec?.js?.voice?.mode || 'off') : 'off'}),
   onKeyOk: () => press('ok'),
   onRevoked: () => { S.aiCred = null; render(); },
   api, paint, tell, usb,
@@ -473,6 +473,7 @@ async function run(keepStore, recording) {
   const preamble = buildPreamble(recording ? {...j, secret: undefined, relay_url: undefined} : j);
   const code = vm.start(preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
   if (!recording && S.recording?.stopping) S.recording.stopping = false;
+  if (!recording) syncRecorderVoice();
   afterRun(code, '启动');
   const presented = vm.dirty();
   if (recording && presented) recording.submittedPixels = vm.pixels(false);
@@ -1622,6 +1623,18 @@ function currentRecording() {
   return S.view === 'app' && record?.workId === S.work?.id && record?.revision === S.work?.rev ? record : null;
 }
 
+function voiceSimulationBlocked() {
+  return !!(S.recording?.active || S.recording?.stopping);
+}
+
+function syncRecorderVoice() {
+  const disabled = voiceSimulationBlocked();
+  for (const selector of ['[data-act="toggleSimText"]', '#voiceSimInput', '#voiceSimForm button[type="submit"]']) {
+    const control = $(selector);
+    if (control) control.disabled = disabled;
+  }
+}
+
 function recordPreviewInput(step, execute) {
   const record = currentRecording();
   if (!record?.active) return execute();
@@ -1654,6 +1667,7 @@ function recorderHtml(record) {
 function drawRecorder() {
   const panel = $('#recorderMount');
   if (panel) panel.innerHTML = recorderHtml(currentRecording());
+  syncRecorderVoice();
 }
 
 async function stopRecording(record) {
@@ -1747,6 +1761,7 @@ function appHtml() {
   const suggestions = nextSuggestions();
   const playtests = playtestCaseIds(w), replay = currentPlaytest();
   const recording = currentRecording();
+  const disableVoice = voiceSimulationBlocked() ? ' disabled' : '';
   const dirtyStyle = playtestDirtyStyle(replay?.result?.steps[replay.selected]?.eink?.dirtyRect);
 
   return `<main class="shell">
@@ -1808,11 +1823,11 @@ function appHtml() {
               <span class="hw-voice-txt">${esc(simHwVoice.idleHint(j.voice.mode))}</span>
             </span>
             <button type="button" class="hw-voice-btn" data-act="hwVoiceCancel" hidden>取消</button>
-            <button type="button" class="hw-voice-btn" data-act="toggleSimText">${S.simTextOpen ? '收起打字' : '打字模拟'}</button>
+            <button type="button" class="hw-voice-btn" data-act="toggleSimText"${disableVoice}>${S.simTextOpen ? '收起打字' : '打字模拟'}</button>
           </div>
           ${S.simTextOpen ? `<form class="voice-sim-bar" id="voiceSimForm">
-            <input id="voiceSimInput" type="text" placeholder="没开麦时可在此打字模拟语音指令…" autocomplete="off">
-            <button type="submit" class="btn sm solid">发送</button>
+            <input id="voiceSimInput" type="text" placeholder="没开麦时可在此打字模拟语音指令…" autocomplete="off"${disableVoice}>
+            <button type="submit" class="btn sm solid"${disableVoice}>发送</button>
           </form>` : ''}` : ''}
         </div>
 
@@ -2025,7 +2040,8 @@ const ACTS = {
     const current = currentRecording();
     if (current?.stopping) return;
     if (current?.active) return stopRecording(current);
-    interruptSimulatorVoice();
+    if (S.work.spec.js.voice?.mode && S.work.spec.js.voice.mode !== 'off') simHwVoice.cancelVoice();
+    else interruptSimulatorVoice();
     clearTimeout(tickTimer);
     const record = S.recording = {workId: S.work.id, revision: S.work.rev, steps: [], active: true};
     drawRecorder();
@@ -2376,6 +2392,7 @@ const ACTS = {
   },
   hwVoiceCancel: () => simHwVoice.cancelVoice(),
   toggleSimText: () => {
+    if (voiceSimulationBlocked()) return;
     S.simTextOpen = !S.simTextOpen;
     render();
     paint();
@@ -2397,11 +2414,13 @@ const ACTS = {
     }
   }),
   voiceMic: () => {
+    if (voiceSimulationBlocked()) return;
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { $('#voiceSimInput')?.focus(); return tell('当前浏览器不支持原生听写，请直接在输入框打字模拟语音'); }
     const rec = new SR(); rec.lang = 'zh-CN'; rec.interimResults = false;
     setSimLed('ptt');
     rec.onresult = ev => {
+      if (voiceSimulationBlocked()) return setSimLed('off');
       const txt = ev.results?.[0]?.[0]?.transcript || '';
       if ($('#voiceSimInput')) $('#voiceSimInput').value = txt;
       if (txt) runSimulatorVoiceTurn({utterance: txt, vm, work: S.work, api, paint, tell, usb, onRevoked: () => { S.aiCred = null; render(); }});
@@ -2567,6 +2586,7 @@ document.addEventListener('submit', e => {
   }
 
   if (e.target.id === 'voiceSimForm') {
+    if (voiceSimulationBlocked()) return;
     const inp = $('#voiceSimInput'), txt = inp?.value.trim() || '';
     if (!txt) return;
     inp.value = '';
