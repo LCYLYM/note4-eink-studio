@@ -13,6 +13,7 @@ const suites = [
   'v26-bundle-selfheal',
   'v27-preflight-suite',
   'v31-app-quality',
+  'v33-studio-review',
 ];
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const results = suites.map(name => {
