@@ -528,6 +528,40 @@ try {
   assert.match(repairedWork.spec.js.files['ui.js'], /drawApproved\(\)/);
   console.log('ok Contract repair: isolated WASM, private recipe, explicit approve/reject, exact proposal and revision, expiry and restart');
 
+  repairPlatform.router.configured = () => true;
+  let resumedCalls = 0;
+  repairPlatform.router.complete = async () => {
+    resumedCalls++;
+    return {data: {choices: [{message: textTurn('修复已核验。')}]}, route: {known_tokens: 0, request_attempts: 1}};
+  };
+  const resumeRepair = () => repairPlatform.fetch(new Request('http://localhost/api/ai/tasks/repair-approve/resume',
+    {method: 'POST', headers: {'content-type': 'application/json'}, body: '{}'}));
+  const resumed = await resumeRepair();
+  assert.equal(resumed.status, 202);
+  const resumedId = (await resumed.json()).id;
+  await Promise.all(storage.pending);
+  const verifiedRepair = repairPlatform.get('task', resumedId);
+  assert.equal(resumedCalls, 1);
+  assert.equal(verifiedRepair.state, 'completed', verifiedRepair.error);
+  assert.equal(verifiedRepair.check.ok, true);
+  assert.equal(verifiedRepair.last_green_rev, repairedWork.rev);
+  assert.equal(repairPlatform.work(auth.id, repairedWork.id).rev, repairedWork.rev);
+  assert.equal(repairPlatform.work(auth.id, repairedWork.id).last_green_rev, repairedWork.rev);
+  assert.equal(verifiedRepair.agent_state.follow_up.status, 'pending');
+  assert.deepEqual(verifiedRepair.agent_state.follow_up.target,
+    {work_id: repairedWork.id, revision: repairedWork.rev, evidence: 'wasm', require_green: true});
+  assert.ok(repairPlatform.followUps.nextCheck() <= verifiedRepair.agent_state.follow_up.next_check_at);
+
+  const newerDraft = repairPlatform.save(auth.id, {...repairedWork.spec, title: 'Newer draft'}, repairedWork.id, repairedWork.rev);
+  const staleResume = await resumeRepair();
+  assert.equal(staleResume.status, 202);
+  const staleResumeId = (await staleResume.json()).id;
+  await Promise.all(storage.pending);
+  assert.equal(repairPlatform.get('task', staleResumeId).state, 'completed');
+  assert.equal(repairPlatform.get('task', staleResumeId).agent_state.follow_up, undefined);
+  assert.equal(repairPlatform.work(auth.id, newerDraft.id).last_green_rev, repairedWork.rev);
+  console.log('ok review: accepted repair resume finalizes the exact revision without another edit, not a newer draft');
+
   const lockedWork = platform.save(auth.id, coordinated.spec);
   const lockedSuite = JSON.stringify({cases: [{id: 'locked-key', regression: true, steps: [{type: 'key', key: 'ok'}]}]});
   const lockedRef = {work_id: lockedWork.id, base_rev: lockedWork.rev + 1};

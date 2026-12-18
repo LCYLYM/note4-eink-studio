@@ -110,6 +110,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let calls = task.model_calls ?? 0;
   let unknownUsage = task.usage_unknown ?? false;
   const initial = s.work(auth.id, task.work_id, auth.works);
+  const resumesApprovedRepair = task.finalize_repair_rev === initial.rev && initial.last_green_rev !== initial.rev;
   const serviceIds: string[] = task.service_ids ?? [];
   let promptKind = initial.spec.kind;
   let staticSystem = buildStaticSystemPrompt(promptKind);
@@ -388,9 +389,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           }
           if (task.plan?.some((step: any) => step.status !== 'done')) throw Error('Verify every step in the project plan before finishing');
           const latest = s.work(auth.id, task.work_id, auth.works);
+          const changedNow = latest.rev !== initial.rev || resumesApprovedRepair;
           // For pure Q&A (no edit made and no code block), don't fail the conversation if the user's pre-existing manual draft had an error
           let checked: any = null;
-          if (editedInThisTask || latest.rev !== initial.rev || task.plan?.length) {
+          if (editedInThisTask || changedNow || task.plan?.length) {
             checkingJsEdit = latest.spec.kind === 'js';
             checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works, undefined, task.layout_spec);
             if (checked?.js && checked.js.finish_gate_passed === false) {
@@ -416,7 +418,6 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             live();
             task.steps.push({tool: 'platform_final_service_check', result: toolReceipt(review), at: Date.now()});
           }
-          const changedNow = latest.rev !== initial.rev;
           const cleanReply = redactReply(msg.content);
           const fallbackReply = changedNow && checked?.ok !== false ? '已保存并通过真机引擎核验。' : changedNow ? '已保存更新。' : '';
           if (!cleanReply && !fallbackReply) {
