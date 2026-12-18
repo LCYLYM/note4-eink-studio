@@ -175,7 +175,8 @@ try {
   const fetchStock = createApiAdapter({fetcher: async url => Response.json(stockBody(new URL(url).searchParams.get('param').split(',')[0]))});
   const stockRequest = url => fetchStock({url, method: 'GET', headers: {}, registered: true});
   assert.deepEqual((await Promise.all(symbols.map(symbol => stockRequest(stockUrl(symbol))))).map(r => r.status), [200, 200, 200]);
-  assert.equal((await stockRequest(stockUrl(symbols[0]))).error, 'rate-limit');
+  assert.deepEqual(JSON.parse((await stockRequest(stockUrl(symbols[0]))).body), stockBody(symbols[0]));
+  assert.equal((await stockRequest(stockUrl('sh000001'))).error, 'rate-limit');
   assert.equal((await stockRequest('https://web.ifzq.gtimg.cn/other')).error, 'unregistered-api');
   const stockApp = defaults('js');
   Object.assign(stockApp.js, {source: stock.source, refresh: stock.refresh, conn_mode: stock.conn_mode});
@@ -339,6 +340,8 @@ try {
   assert.equal(autoRepair.task.state, 'completed', autoRepair.task.error);
   assert.equal(autoRepair.task.check.js.finish_gate_passed, true);
   assert.match(autoRepair.inputs[2].messages.at(-1).content, /deterministic-final-check.*on_start: out-of-bounds drawing near x=400, y=24/);
+  const [boundsHint] = JSON.parse(autoRepair.inputs[2].messages.at(-1).content).fix_hints;
+  assert.deepEqual([boundsHint.code, boundsHint.x, boundsHint.y], ['SCREEN_BOUNDS', 400, 24]);
   console.log('ok Agent repair: a legacy single-file draft cannot finish with off-screen artwork and receives actionable repair feedback');
 
   const restoredRev = current().rev;

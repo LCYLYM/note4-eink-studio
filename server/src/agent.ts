@@ -11,6 +11,7 @@ import {newFollowUp} from './agent-follow-up';
 import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
 import {lockedRegressionCases, parsePlaytestSuite} from './playtest';
 import {runPlaytest} from './vm-check';
+import {finishError} from './finish-diagnostic';
 import {deriveSmartSuggestions, type EinkSuggestionBudget} from './playtest-eink';
 import {STARTER_JS} from './compiler';
 import {APP_LAYOUT_TOOL, validateAppLayout} from './app-layout';
@@ -80,7 +81,8 @@ async function verifyPlanAtRevision(s: any, plan: VerifiedPlanStep[], work: any,
       if (!test) throw Error('Unknown plan verify_case: ' + step.verify_case);
       live();
       const outcome = await runPlaytest(work.spec, test.steps);
-      if (!outcome.ok) throw Error('Playtest verify_case ' + test.id + ' failed at step ' + outcome.failed_step + ': ' + outcome.error);
+      if (!outcome.ok) throw finishError('Playtest verify_case ' + test.id + ' failed at step ' + outcome.failed_step + ': ' + outcome.error,
+        ...(outcome.fix_hints ?? []));
       rememberBudget(work.rev, outcome.einkSummary);
       passed.add(test.id);
     }
@@ -390,8 +392,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             checkingJsEdit = latest.spec.kind === 'js';
             checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works, undefined, task.layout_spec);
             if (checked?.js && checked.js.finish_gate_passed === false) {
-              throw Error('Finish Gate layout check failed: ' + (checked.js.layout_errors ?? []).slice(0, 4).join(' | '));
+              throw finishError('Finish Gate layout check failed: ' + (checked.js.layout_errors ?? []).slice(0, 4).join(' | '), ...(checked.js.fix_hints ?? []));
             }
+            if (checked?.js?.fix_hints?.length) throw finishError('Replace deprecated SDK APIs before finishing.', ...checked.js.fix_hints);
             checkingJsEdit = false;
           } else {
             checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works, undefined, task.layout_spec).catch(() => null);
@@ -446,6 +449,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             content: JSON.stringify({
               source: 'deterministic-final-check',
               error: e.message,
+              ...(e.fix_hints?.length ? {fix_hints: e.fix_hints} : {}),
               next_action: projectFailure?.next_action ?? 'Repair the concrete error with edit_file, edit_source or patch_fields and check_work; do not claim completion.',
             }),
           });
@@ -513,7 +517,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   }
                 } else {
                   const report = await s.checkWorkCandidate(current, spec, undefined, task.layout_spec);
-                  if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
+                  if (!report.ok) throw finishError('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '), ...(report.js?.fix_hints ?? []));
                 }
                 live();
                 const manifest: NonNullable<AgentState['changeset']> = {...agentState.changeset!,
@@ -565,7 +569,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
               }
               if (call.function.name === 'check_work') {
                 if (result.ok === false && (task.plan || s.work(auth.id, task.work_id, auth.works).spec.js?.files)) {
-                  throw Error('Finish Gate failed: ' + (result.js?.layout_errors ?? []).slice(0, 4).join(' | '));
+                  throw finishError('Finish Gate failed: ' + (result.js?.layout_errors ?? []).slice(0, 4).join(' | '), ...(result.js?.fix_hints ?? []));
                 }
                 delete task.project_failure;
                 projectFailure = undefined;
@@ -613,6 +617,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 ok: false,
                 error: errStr,
                 code: e?.code ?? 'VALIDATION',
+                ...(e?.fix_hints?.length ? {fix_hints: e.fix_hints} : {}),
                 ...(latestRev !== undefined ? {current_rev: latestRev} : {}),
                 next_action:
                   projectFailure?.next_action ?? (sameSigCount >= 2

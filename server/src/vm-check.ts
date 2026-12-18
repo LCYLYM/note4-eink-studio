@@ -13,6 +13,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import sdk from '../../web/note4-sdk.json';
 import {sdkPreamble} from '../../web/sdk-compat.js';
 import {assertSdkSource} from './sdk-check';
+import {finishError, finishHints} from './finish-diagnostic';
 import {adapterResponseMatches, publicAdapter} from '../../web/public-adapters.js';
 const sdkScreen = sdk.screen;
 
@@ -51,7 +52,11 @@ export async function shareSnapshot(definition: unknown) {
 function checkPublicRequest(request: Note4Vm['netQueue'][number], spec: any) {
   if (spec.js.conn_mode !== 'public') return undefined;
   const adapter = publicAdapter(request);
-  if (!adapter) throw Error('Unregistered public API for request "' + request.key + '". Use lookup_public_api to select an allowed GET endpoint without credentials.');
+  if (!adapter) {
+    const fix = 'Use lookup_public_api to select an allowed GET endpoint without credentials.';
+    throw finishError('Unregistered public API for request "' + request.key + '". ' + fix,
+      {code: 'API_UNREGISTERED', subject: request.key, fix});
+  }
   return adapter;
 }
 
@@ -110,7 +115,9 @@ function mockNetPreamble(connMode: string | undefined) {
 function assertScreenFit(v: Note4Vm, where: string) {
   const off = v.oob();
   if (off.count) {
-    throw Error(`${where}: out-of-bounds drawing near x=${off.x}, y=${off.y} on the 400x300 screen. Keep shapes (including stroke/radius) within x=0..399, y=0..299; measure text with ui.measure() in its active font, then fit it to the available width and line count.`);
+    const fix = 'Keep shapes (including stroke/radius) within x=0..399, y=0..299; measure text with ui.measure() in its active font, then fit it to the available width and line count.';
+    throw finishError(`${where}: out-of-bounds drawing near x=${off.x}, y=${off.y} on the 400x300 screen. ${fix}`,
+      {code: 'SCREEN_BOUNDS', subject: where, x: off.x, y: off.y, fix});
   }
 }
 
@@ -220,8 +227,9 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     }
     return {ok: true as const, initial, steps: evidence, einkSummary: summary()};
   } catch (e) {
+    const fixHints = finishHints(e);
     return {ok: false as const, initial, steps: evidence, einkSummary: summary(),
-      failed_step: index + 1, error: (e as Error).message};
+      failed_step: index + 1, error: (e as Error).message, ...(fixHints.length ? {fix_hints: fixHints} : {})};
   } finally {
     v.setClock(undefined);
   }
@@ -279,7 +287,7 @@ function runInWorker(WorkerCtor: any, workerPath: string, spec: any, mockNet?: M
       settled = true;
       cleanup();
       if (m.ok) resolve(m.value);
-      else reject(Error(m.error || 'JS check failed'));
+      else reject(finishError(m.error || 'JS check failed', ...(m.fix_hints ?? [])));
     };
     const onErr = (err: Error) => {
       if (settled) return;
@@ -354,7 +362,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   let slowest = 0;
   const bundle = spec.js.files ? bundleProject(spec.js) : null;
   const source = bundle?.source ?? spec.js.source;
-  assertSdkSource(source, spec.js.sdk_abi);
+  const fixHints = assertSdkSource(source, spec.js.sdk_abi);
   const jsSrc = sdkPreamble(spec.js.sdk_abi) + buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
   let activeSrc = jsSrc;
   const timed = (fn: () => number, where: string, retryOnJitter = true, limitMs = DEVICE_LIMIT_MS, ctxSrc = activeSrc) => {
@@ -541,7 +549,8 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   let einkSummary: ReturnType<typeof summarizeEink> | undefined;
   for (const test of regressions) {
     const result = replay(v, spec, test.steps);
-    if (!result.ok) throw Error('Playtest regression ' + test.id + ' failed at step ' + result.failed_step + ': ' + result.error);
+    if (!result.ok) throw finishError('Playtest regression ' + test.id + ' failed at step ' + result.failed_step + ': ' + result.error,
+      ...(result.fix_hints ?? []));
     regressionCases.push(test.id);
     if (!einkSummary || result.einkSummary.einkScore < einkSummary.einkScore) einkSummary = result.einkSummary;
   }
@@ -555,6 +564,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     ...(agInfo.configured ? {agent_configured: true, agent_role: agentRole, agent_tools_probed: agentToolsProbed} : {}),
     oob_pixels: 0,
     finish_gate_passed: layoutErrors.length === 0,
+    ...(fixHints.length ? {fix_hints: fixHints} : {}),
     ...(regressionCases.length ? {regression_cases: regressionCases} : {}),
     ...(verifiedActions.length ? {verified_actions: verifiedActions} : {}),
     ...(einkSummary ? {einkSummary} : {}),

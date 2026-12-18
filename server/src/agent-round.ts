@@ -126,6 +126,8 @@ export function boundToolResult(result: any, maxBytes = 16384) {
   }
   const coaching = hints(result?.coachingHints);
   if (coaching) keep(safe, 'coachingHints', coaching);
+  if (Array.isArray(result?.fix_hints)) keep(safe, 'fix_hints', result.fix_hints);
+  else if (Array.isArray(result?.js?.fix_hints)) keep(safe, 'fix_hints', result.js.fix_hints);
   keep(safe, 'code', typeof result?.code === 'string' ? result.code.slice(0, 240) : 'RESULT_TRUNCATED');
   keep(safe, 'next_action', 'Use a smaller read or a more specific query for the remaining data.');
   const preview = typeof result?.text === 'string' ? result.text : JSON.stringify(result);

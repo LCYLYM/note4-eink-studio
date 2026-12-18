@@ -475,6 +475,8 @@ canvas.eink {
 }
 canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
 .playtest-surface { position: relative; }
+.origin-chain { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; font-size:.75rem; }
+.adapter-state:not([hidden]) { position:absolute; top:8px; right:8px; display:grid; place-items:center; width:28px; height:28px; border:1px solid #555; border-radius:50%; color:#222; background:#fff; pointer-events:none; }
 .playtest-dirty {
   position: absolute;
   pointer-events: none;

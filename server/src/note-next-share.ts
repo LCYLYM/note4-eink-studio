@@ -43,7 +43,8 @@ function shortCode() {
   return 'N4-' + chars.match(/.{4}/g)!.join('-');
 }
 
-type Share = {owner: string; source: string; definition: string; digest: string; expires: number; revoked: number; parent_digest: string | null};
+type Share = {owner: string; source: string; definition: string; digest: string; expires: number; revoked: number; parent_digest: string | null; ancestors: string | null};
+const isDigest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
 export class PrivateShares {
   constructor(private storage: DurableObjectStorage, private now = Date.now) {
@@ -54,6 +55,7 @@ export class PrivateShares {
       sql.exec('ALTER TABLE next_private_share ADD COLUMN code_hash TEXT');
     }
     if (!columns.includes('parent_digest')) sql.exec('ALTER TABLE next_private_share ADD COLUMN parent_digest TEXT');
+    if (!columns.includes('ancestors')) sql.exec('ALTER TABLE next_private_share ADD COLUMN ancestors TEXT');
     sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS next_private_share_code ON next_private_share(code_hash)');
   }
 
@@ -76,9 +78,11 @@ export class PrivateShares {
     if (action === 'create') {
       const ttl = Object.hasOwn(input, 'ttlSeconds') ? input.ttlSeconds : 3600;
       const parent = Object.hasOwn(input, 'parentDigest') ? input.parentDigest : null;
+      const ancestors = input.ancestors ?? [];
       if (input.kind !== 'declarative' || !Object.hasOwn(input, 'definition') ||
-          Object.keys(input).some(k => !['kind', 'definition', 'ttlSeconds', 'parentDigest'].includes(k)) ||
-          parent !== null && (typeof parent !== 'string' || !/^[a-f0-9]{64}$/.test(parent)) ||
+          Object.keys(input).some(k => !['kind', 'definition', 'ttlSeconds', 'parentDigest', 'ancestors'].includes(k)) ||
+          parent !== null && !isDigest(parent) ||
+          !Array.isArray(ancestors) || ancestors.length > 5 || !ancestors.every(isDigest) || ancestors.length > 0 && !parent ||
           typeof ttl !== 'number' || !Number.isSafeInteger(ttl) || ttl < 1 || ttl > MAX_TTL) {
         return nextResponse({error: 'Invalid share type or expiry'}, 400);
       }
@@ -98,8 +102,8 @@ export class PrivateShares {
         const count = sql.exec<{n: number}>('SELECT count(*) AS n FROM next_private_share').one().n;
         const owned = sql.exec<{n: number}>('SELECT count(*) AS n FROM next_private_share WHERE owner=?', owner!).one().n;
         if (count >= 512 || owned >= 32) return false;
-        return sql.exec('INSERT OR IGNORE INTO next_private_share (id,owner,source,definition,digest,expires,revoked,code_hash,parent_digest) VALUES (?,?,?,?,?,?,0,?,?) RETURNING id',
-          id, owner!, origin, definition, digest, expires, codeHash, parent).toArray().length === 1;
+        return sql.exec('INSERT OR IGNORE INTO next_private_share (id,owner,source,definition,digest,expires,revoked,code_hash,parent_digest,ancestors) VALUES (?,?,?,?,?,?,0,?,?,?) RETURNING id',
+          id, owner!, origin, definition, digest, expires, codeHash, parent, ancestors.length ? JSON.stringify(ancestors) : null).toArray().length === 1;
       });
       if (!created) return nextResponse({error: 'Private share capacity reached'}, 429);
       const link = origin + PREFIX + '/import#' + token;
@@ -113,8 +117,8 @@ export class PrivateShares {
     if (!token && !code) return nextResponse({error: 'Invalid or untrusted share reference'}, 400);
     const id = await sha(token ?? code!);
     const lookup = () => sql.exec<Share>(
-      token ? 'SELECT owner,source,definition,digest,expires,revoked,parent_digest FROM next_private_share WHERE id=?'
-        : 'SELECT owner,source,definition,digest,expires,revoked,parent_digest FROM next_private_share WHERE code_hash=?', id).toArray()[0];
+      token ? 'SELECT owner,source,definition,digest,expires,revoked,parent_digest,ancestors FROM next_private_share WHERE id=?'
+        : 'SELECT owner,source,definition,digest,expires,revoked,parent_digest,ancestors FROM next_private_share WHERE code_hash=?', id).toArray()[0];
     const share = lookup();
     if (!share || share.source !== origin || action === 'revoke' && share.owner !== owner) return nextResponse({error: 'Share not found'}, 404);
     if (action === 'revoke') {
@@ -129,14 +133,15 @@ export class PrivateShares {
     if (!current || current.revoked || current.expires <= this.now()) return nextResponse({error: 'Share expired or revoked'}, 410);
     try {
       const definition = declaration(share.definition);
+      const lineage = {...(share.parent_digest ? {parentDigest: share.parent_digest} : {}),
+        ...(share.ancestors ? {ancestors: JSON.parse(share.ancestors)} : {})};
       if (action === 'preview') {
         const image = await shareSnapshot(definition);
         const latest = lookup();
         if (!latest || latest.revoked || latest.expires <= this.now()) return nextResponse({error: 'Share expired or revoked'}, 410);
-        return nextResponse({image});
+        return nextResponse({image, digest: share.digest, ...lineage});
       }
-      return nextResponse({kind: 'declarative', definition, digest: share.digest, expiresAt: share.expires,
-        ...(share.parent_digest ? {parentDigest: share.parent_digest} : {})});
+      return nextResponse({kind: 'declarative', definition, digest: share.digest, expiresAt: share.expires, ...lineage});
     } catch {
       return nextResponse({error: 'Declaration denied'}, 400);
     }

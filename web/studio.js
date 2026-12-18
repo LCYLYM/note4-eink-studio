@@ -3,7 +3,8 @@ import {Note4Vm} from './vm.js?v=27';
 import {Note4USB} from './usb.js?v=23';
 import {showFlasher, flashApp, pickPort} from './flasher.js?v=23';
 import {CLIPBOARD_IMPORT, watchShareClipboard} from './share-reference.js';
-import {sdkPreamble} from './sdk-compat.js';
+import {adapterSdkStatus, sdkPreamble} from './sdk-compat.js';
+import {lineageHtml} from './lineage.js';
 import {createApiAdapter} from './api-adapter.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 
@@ -397,8 +398,11 @@ async function pump(q) {
     const index = line.indexOf(':');
     return [line.slice(0, index).trim(), line.slice(index + 1).trim()];
   }));
-  const {status: st, body, error} = await (previewRequest ??= createApiAdapter())({...q, headers,
-    registered: S.view === 'app' && S.work?.spec.js?.conn_mode === 'public'});
+  const registered = S.view === 'app' && S.work?.spec.js?.conn_mode === 'public';
+  const result = await (previewRequest ??= createApiAdapter())({...q, headers, registered});
+  const {status: st, body, error, stale} = result;
+  if (q.gen !== vm.gen) return;
+  if (registered) S.adapterState = stale ? 'stale' : error ? 'offline' : '';
   const note = ({'too-large': '响应超过 128KB 上限', 'timeout': '接口 15 秒内未响应',
     'invalid-url': '接口地址无效', 'unregistered-api': '未注册的公开接口', 'rate-limit': '接口调用过快',
     'response-shape': '接口响应格式不符', 'network': '浏览器跨域拦截或网络不通（真机联网不受跨域影响）'})[error] ?? '';
@@ -407,8 +411,7 @@ async function pump(q) {
     S.netLogs.unshift({at: Date.now(), key: q.key, method: q.method, url: q.url, status: st, bytes: bytes(body), ms, note});
     S.netLogs = S.netLogs.slice(0, 20);
   }
-  if (q.gen !== vm.gen) return;
-  afterRun(vm.net(q.key, st, body), '网络回调');
+  afterRun(vm.net(q.key, registered ? adapterSdkStatus(result) : st, body), '网络回调');
   vm.dirty();
   if (S.view === 'app' && S.work && q.method === 'POST' && q.url.includes('/api/relay/')) {
     loadRelay().then(() => {
@@ -472,7 +475,7 @@ async function run(keepStore, recording) {
   vm.setClock(recording ? Date.UTC(2026, 0, 1) : undefined);
   vm.onNet = recording || j.conn_mode === 'local' ? null : q => pump(q);
   const preamble = buildPreamble(recording ? {...j, secret: undefined, relay_url: undefined} : j);
-  const code = vm.start((j.sdk_abi == null ? '' : sdkPreamble(j.sdk_abi)) + preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
+  const code = vm.start(sdkPreamble(j.sdk_abi) + preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
   if (!recording && S.recording?.stopping) S.recording.stopping = false;
   if (!recording) syncRecorderVoice();
   afterRun(code, '启动');
@@ -565,6 +568,7 @@ async function openWork(id, known) {
   S.push = '';
   S.store = {};
   S.netLogs = [];
+  S.adapterState = '';
   S.error = '';
   S.revisions = [];
   S.tasks = [];
@@ -1017,7 +1021,7 @@ async function publish() {
 }
 
 async function push() {
-  if (!S.config.dev_mode) return publish();
+  if (!S.config.dev_mode || !usb.device && device()?.wifi) return publish();
   if (S.error) throw Error('当前预览有错误，请先修复再写入');
   if (!usb.device) await connect();
   const setPush = m => { S.push = m; renderLive(); };
@@ -1941,6 +1945,7 @@ function appHtml() {
           <input class="title-input" id="title" aria-label="应用名称" value="${esc(w.spec.title)}" maxlength="100">
           <button type="button" class="btn solid" id="pushBtn" data-act="push">发布到设备</button>
         </div>
+        ${w.lineage ? lineageHtml(w.lineage) : ''}
 
         <div id="connBar">${dataBarHtml()}</div>
 
@@ -1976,6 +1981,7 @@ function appHtml() {
           <div class="screen-well">
             <div class="playtest-surface">
               <canvas id="screen" class="eink preview-touch" width="400" height="300" aria-label="设备实时预览"></canvas>
+              <span id="adapterState" class="adapter-state" role="status" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 8a14 14 0 0 1 18 0M6 12a9 9 0 0 1 12 0M9 16a4 4 0 0 1 6 0m-3 4h.01M3 3l18 18"/></svg></span>
               <div id="playtestDirty" class="playtest-dirty" aria-hidden="true" ${dirtyStyle ? `style="${dirtyStyle}"` : 'hidden'}></div>
             </div>
           </div>
@@ -2091,11 +2097,17 @@ function renderLive() {
     log.textContent = S.error;
   }
   if (S.inspectorTab !== 'code') renderInspectorBody();
+  const adapterState = $('#adapterState');
+  if (adapterState) {
+    adapterState.hidden = !S.adapterState;
+    adapterState.title = S.adapterState === 'stale' ? '离线 · 显示上次数据' : '接口不可用';
+    adapterState.setAttribute('aria-label', adapterState.title);
+  }
 
   const on = recall('written')?.[S.work.id], dv = device(), pub = dv?.published?.work_id === S.work.id ? dv.published : null;
   const writtenEl = $('#written');
   if (writtenEl) {
-    writtenEl.textContent = S.config.dev_mode
+    writtenEl.textContent = S.config.dev_mode && (usb.device || !dv?.wifi)
       ? (on === S.work.rev ? `设备已装 v${on}` : on ? `设备是 v${on}` : '未写入设备')
       : !dv?.wifi
         ? '未绑定设备'
@@ -2109,7 +2121,8 @@ function renderLive() {
   }
   const b = $('#pushBtn');
   if (b) {
-    b.textContent = S.push || (aiBusy ? 'AI 制作中...' : S.config.dev_mode ? (usb.device ? '写入设备' : '连接并写入') : dv?.wifi ? '发布到设备' : '绑定并发布');
+    b.textContent = S.push || (aiBusy ? 'AI 制作中...' : S.config.dev_mode && usb.device ? '写入设备' :
+      dv?.wifi ? '发布到设备' : S.config.dev_mode ? '连接并写入' : '绑定并发布');
     b.disabled = !!S.push || !!S.error || aiBusy;
   }
 }

@@ -138,6 +138,12 @@ try {
   assert.equal(tamperedBackup.status, 400);
   assert.match((await tamperedBackup.json()).error, /Compiled artifact differs from definition/);
   backupSpec.js.sdk_abi = pasted.body.spec.js.sdk_abi;
+  const aliasManifest = Buffer.from(JSON.stringify({abi: 3, sdk_abi: 3, ...JSON.parse(backupManifest)}));
+  const aliasPayload = Buffer.concat([Buffer.from('ui.refresh=ui.present;\n'), backupPayload]);
+  const aliasHeader = Buffer.from(backupHeader);
+  aliasHeader.writeUInt32LE(aliasManifest.length, 4);
+  aliasHeader.writeUInt32LE(aliasPayload.length, 8);
+  assert.equal((await importBackup(Buffer.concat([aliasHeader, aliasManifest, aliasPayload]))).status, 201);
   assert.equal((await importBackup(compile(backupSpec, 'portable').bytes)).status, 201);
   assert.equal((await importBackup(legacyArtifact)).status, 400);
   console.log('ok review: legacy and current ZIP artifacts import only when bytes exactly match their definition');
@@ -292,6 +298,34 @@ try {
   const textTurn = text => ({role: 'assistant', content: text});
   const toolTurn = (id, name, args) => ({role: 'assistant', tool_calls: [{id, type: 'function',
     function: {name, arguments: JSON.stringify(args)}}]});
+  const repair = platform.save(auth.id, {...defaults('js'), js: {...defaults('js').js, source}});
+  const repairTask = {id: 'sdk-repair-task', owner: auth.id, work_id: repair.id, base_rev: repair.rev,
+    state: 'queued', message: '修好并验证绘图', steps: []};
+  platform.put('task', repairTask);
+  let repairRound = 0;
+  platform.router.complete = async (_key, payload) => {
+    let message;
+    if (++repairRound === 1) message = toolTurn('break-sdk', 'edit_source', {
+      work_id: repair.id, base_rev: repair.rev, edits: [{old_text: 'ui.refresh()', new_text: 'ui.refreshh()'}],
+    });
+    else if (repairRound === 2 || repairRound === 4) message = textTurn('已完成。');
+    else if (repairRound === 3 || repairRound === 5) {
+      const hint = payload.messages.map(item => {
+        try { return JSON.parse(item.content); } catch { return null; }
+      }).findLast(item => item?.source === 'deterministic-final-check')?.fix_hints?.[0];
+      assert.equal(hint?.code, repairRound === 3 ? 'SDK_UNKNOWN_API' : 'SDK_DEPRECATED_API');
+      assert.match(hint.fix, /present/);
+      message = toolTurn('repair-sdk-' + repairRound, 'edit_source', {
+        work_id: repair.id, base_rev: platform.work(auth.id, repair.id).rev,
+        edits: [{old_text: hint.subject + '()', new_text: repairRound === 3 ? 'ui.refresh()' : 'ui.present()'}],
+      });
+    } else message = textTurn('已修复并验证。');
+    return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
+  };
+  await runAgent(platform, repairTask, auth);
+  assert.equal(repairTask.state, 'completed', repairTask.error);
+  assert.equal(repairRound, 6);
+  assert.match(platform.work(auth.id, repair.id).spec.js.source, /ui\.present\(\)/);
   const wiki = await projectWiki(coordinated);
   const old = Array.from({length: 24}, (_, i) => [
     {role: 'user', content: 'Earlier constraint ' + i},
