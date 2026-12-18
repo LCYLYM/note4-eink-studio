@@ -171,10 +171,12 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
   function frameHtml(target, context) {
     const response = state.frames[target];
     const ready = validTargetPreview(response, context.work, target, origin);
+    const proof = targetEvidenceModel(state.records[target], context.work, target);
+    const failedReplay = proof && ['simulated', 'browser_wasm'].includes(proof.level) && !proof.passed;
     const capability = list(state.cap?.v40?.targets).find(c => c?.target === target);
     const reason = target === 'next-zxa' && !context.work.spec.unified_project ? 'WORK_TARGET_UNAVAILABLE' : !capability?.supported ? capability?.reason : state.records[target]?.preview?.reason || state.records[target]?.reason;
     return `<section class="target-frame"><div class="target-caption"><b>${STUDIO_TARGETS[target]}</b><span>${ready ? response.screen.width + ' × ' + response.screen.height + ' · 帧快照' : '暂无安装包预览'}</span></div>
-      ${ready ? `<div class="target-next-screen"><img src="${response.preview.image}" width="${response.screen.width}" height="${response.screen.height}" alt="${STUDIO_TARGETS[target]} 已保存版本的执行帧快照；非实时交互"></div>` : `<div class="target-empty">${icon('screen')}<p>${state.loading ? '正在读取目标状态…' : unavailableReason(reason || 'NO_BUILD')}</p>${state.selected !== target ? `<button type="button" class="btn sm" data-target-pick="${target}">查看 ${STUDIO_TARGETS[target]}</button>` : ''}</div>`}</section>`;
+      ${ready ? `<div class="target-next-screen"><img src="${response.preview.image}" width="${response.screen.width}" height="${response.screen.height}" alt="${STUDIO_TARGETS[target]} 已保存版本的执行帧快照；非实时交互"></div>` : `<div class="target-empty">${icon('screen')}<p>${state.loading ? '正在读取目标状态…' : failedReplay ? '回放检查未全部通过，未采用此帧' : unavailableReason(reason || 'NO_BUILD')}</p>${state.selected !== target ? `<button type="button" class="btn sm" data-target-pick="${target}">查看 ${STUDIO_TARGETS[target]}</button>` : ''}</div>`}</section>`;
   }
   function paint() {
     if (!current()) return;
