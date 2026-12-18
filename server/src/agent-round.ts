@@ -111,13 +111,13 @@ export function boundToolResult(result: any, maxBytes = 16384) {
   return safe;
 }
 
-export function buildAgentRound({system, work, wiki, transcript, summary, requirements, hints, plan, services, budget, tools, restart}:
+export function buildAgentRound({system, work, wiki, transcript, summary, requirements, originalRequest, hints, plan, services, budget, tools, restart}:
   {system: string; work: any; wiki?: AgentWiki; transcript: any[]; summary?: Summary; requirements: any[];
-    hints: Record<string, unknown>; plan?: unknown; services: string[]; budget: number; tools: any[]; restart?: boolean}) {
+    originalRequest?: string; hints: Record<string, unknown>; plan?: unknown; services: string[]; budget: number; tools: any[]; restart?: boolean}) {
   const blocks = groups(transcript);
   let memory = summary;
   if (restart) memory = summarize(blocks.splice(0), memory);
-  const request = String(requirements.at(-1)?.text ?? '');
+  const latestRequest = String(requirements.at(-1)?.text ?? '');
   const pinned = requirements.slice(-12, -1).map(item => String(item?.text ?? '').trim().replace(/\s+/g, ' ').slice(0, 320)).filter(Boolean);
   const current = modelWork(work);
   const frame = wiki && {purpose: wiki.purpose, files: wiki.files.map(({path, role, bytes, symbols}) => ({path, role, bytes, symbols})),
@@ -125,7 +125,9 @@ export function buildAgentRound({system, work, wiki, transcript, summary, requir
     contract: 'ES5 files share one global scope; preserve shared APIs and locked Playtest regressions.'};
   if (frame) delete current.spec.js.project;
   const prefix = {source: wiki ? 'project-checkpoint' : 'persistent-checkpoint',
-    work_id: work.id, rev: work.rev, request, pinned_requirements: pinned, current_work: current,
+    work_id: work.id, rev: work.rev, request: originalRequest ?? latestRequest,
+    ...(originalRequest === undefined ? {} : {resume_instruction: latestRequest}),
+    pinned_requirements: pinned, current_work: current,
     project: frame, service_ids: services, plan};
   const payload = (extra: Record<string, unknown>, snapshot: object) => [
     {role: 'system', content: system},

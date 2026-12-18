@@ -240,7 +240,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const remaining = Math.min(AGENT_LIMITS.total_tokens, task.token_budget ?? AGENT_LIMITS.total_tokens) - tokens;
       const budget = Math.min(threshold, remaining - 1);
       const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
-        requirements: canonical.requirements, hints: {...hints, reference_template: calls ? undefined : hints.reference_template},
+        requirements: canonical.requirements, originalRequest: task.original_request,
+        hints: {...hints, reference_template: calls ? undefined : hints.reference_template},
         plan: task.plan, services: serviceIds, budget, tools: toolPayload, restart});
       if (restart) {
         task.started_from_project_checkpoint = true;

@@ -299,10 +299,14 @@ try {
   console.log('ok Agent changesets: reject partial/stale edits, commit one revision, roll back, and expose bounded poll/SSE state');
 
   let requests = 0;
-  platform.put('task', {...atomicTask, state: 'running', agent_state: {...atomic.agent_state,
+  const originalRequest = '按顺序检查绘制。'.repeat(60) + '最后保留触控交互和离线存档。';
+  const resumedPrompts = [];
+  platform.put('task', {...atomicTask, message: originalRequest, requirements: [{id: 'original', text: originalRequest}],
+    state: 'running', agent_state: {...atomic.agent_state,
     changeset: {...atomic.agent_state.changeset, status: 'checking', revision: undefined}}});
   const restarted = new Platform(storage.ctx, {DEV_MODE: 'true', MODEL_NAME: 'test-model', MODEL_BASE_URL: 'https://example.test/v1',
-    MODEL_API_KEY: 'test-only-key', modelFetch: async () => {
+    MODEL_API_KEY: 'test-only-key', modelFetch: async (_url, request) => {
+      resumedPrompts.push(JSON.parse(JSON.parse(request.body).messages[1].content));
       if (++requests === 1) return new Response(null, {status: 503});
       return Response.json({choices: [{message: textTurn('已从检查点继续。')}], usage: {total_tokens: 90}});
     }});
@@ -320,9 +324,12 @@ try {
   const resumed = restarted.get('task', resumedId);
   assert.equal(resumed.state, 'completed', resumed.error);
   assert.equal(requests, 2);
+  assert.ok(resumedPrompts.every(prompt => prompt.request === originalRequest &&
+    prompt.resume_instruction === 'Continue the saved task; fix remaining errors.'));
   assert.deepEqual(resumed.agent_state.recovery.slice(-2).map(event => event.kind), ['resumed', 'model_retry']);
   assert.equal(restarted.work(auth.id, coordinated.id).rev, before + 2);
   console.log('ok Agent recovery: persisted interruption, explicit resume, and transient provider retry without replaying file writes');
+  console.log('ok review: resumed model rounds retain original instructions beyond 320 characters');
 
   let repeated = 0;
   restarted.router.complete = async () => ({data: {choices: [{message: toolTurn('repeat-' + ++repeated, 'read_file',
