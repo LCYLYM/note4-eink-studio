@@ -156,13 +156,14 @@ function autoGrowPrompt(el = $('#prompt')) {
 const API_TIMEOUT_MS = 90000;
 async function api(path, method = 'GET', body) {
   const extra = path.startsWith('/ai-cred') || path.startsWith('/ai/tasks') ? voiceCredHeaders() : {};
+  const timeout = /\/targets\/(?:note4-nd4a|next-zxa)\/build$/.test(path) ? 260000 : API_TIMEOUT_MS;
   let r;
   try {
     r = await fetch('/api' + path, {
       method,
       headers: body === undefined ? extra : {'Content-Type': 'application/json', ...extra},
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(API_TIMEOUT_MS) : undefined,
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeout) : undefined,
     });
   } catch (e) {
     const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError';
