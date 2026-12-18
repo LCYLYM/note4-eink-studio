@@ -198,7 +198,7 @@ try {
   assert.equal((await inspectTargetState(platform.work('dev-user', initial.id), next)).last_green_rev, undefined);
   console.log('ok dual target: canonical water starter, reserved profiles, target/revision tokens, digest-bound artifacts, bounded PNGs and isolated evidence');
 
-  const hello = await json(call('/device/hello', {boot_id: 'v40', simulated: true, capabilities: ['v34-atomic-publish']},
+  const hello = await json(call('/device/hello', {boot_id: 'v40', simulated: true, capabilities: ['v34-atomic-publish', 'motion4']},
     'POST', {Authorization: 'Bearer dev-device:fixture-v40'}));
   await json(call('/devices/claim', {code: hello.pair_code}));
   const publishPath = '/devices/fixture-v40/target-publish';
@@ -210,6 +210,9 @@ try {
   const rejected = await json(call(publishPath, {...target, publish_token: crypto.randomUUID(), request_id: crypto.randomUUID()}), 409);
   assert.equal(rejected.code, 'PREFLIGHT_BLOCKED');
   assert.equal(rejected.preflight.deliverable, false);
+  const legacyInstall = '/devices/fixture-v40/install';
+  const buildForUnified = await json(call(rootPath + '/build', {base_rev: updated.rev}), 201);
+  assert.equal((await json(call(legacyInstall, {build_id: buildForUnified.build_id}), 409)).code, 'PREFLIGHT_BLOCKED');
   assert.deepEqual(platform.all('operation'), []);
   console.log('ok native gate: browser replay and simulator capability cannot enqueue rollback');
 
@@ -231,6 +234,8 @@ try {
   assert.deepEqual(copy.spec.unified_project.definition, waterV2);
   assert.equal((await inspectTargetState(platform.work('dev-user', copy.id), next)).evidence, null);
   const standalone = await json(call('/works', {spec: defaults('js')}), 201);
+  const buildForStandalone = await json(call('/works/' + standalone.id + '/build', {base_rev: standalone.rev}), 201);
+  assert.equal((await json(call(legacyInstall, {build_id: buildForStandalone.build_id}), 201)).build_id, buildForStandalone.build_id);
   const oldZip = new Uint8Array(await (await call('/works/' + standalone.id + '/export')).arrayBuffer());
   assert.deepEqual((await json(call('/import/preview', oldZip))).targets, [legacy]);
   console.log('ok import: package-only confirmation binds target and bytes; unified ZIP round-trips without evidence; legacy ZIP remains NOTE4-only');
