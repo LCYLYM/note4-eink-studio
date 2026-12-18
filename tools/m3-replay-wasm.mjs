@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 async function replay(snapshot) {
   const {readZxa} = await import('/sdk/zxa.js');
   const {matchesCounterText} = await import('/counter-glyphs.mjs');
+  const {matchNumberLine, matchesCupGauge} = await import('/counter-presentation.mjs');
   const font = new Uint8Array(await (await fetch('/counter-font')).arrayBuffer());
   const abi = await import('/sdk/app-abi.js');
   const {ids, startTime, scenario, expected} = snapshot
@@ -27,11 +28,14 @@ async function replay(snapshot) {
   const pixel = (frame, x, y) => (frame[y * stride + (x >> 2)] >> (6 - (x & 3) * 2)) & 3;
   const expect = (frame, str, x, y, scale, fg = 0, bg = 3) => !!frame && matchesCounterText(font,
     (px, py) => pixel(frame, px, py), str, x, y, scale, fg, bg);
-  const countText = (frame, count) => expect(frame, String(count), 32, 178, 6);
+  const countText = (frame, count, target) => !!frame && matchNumberLine(
+    (x, y) => pixel(frame, x, y), count + ' / ' + target, 32, 178, 3);
+  const cups = (frame, count, target) => !!frame && matchesCupGauge(
+    (x, y) => pixel(frame, x, y), count, target, 32, 278, 416, 70, 3);
   const readable = (frame, labels, actions, count, target, focus) =>
     expect(frame, labels[0], 32, 40, 3) && expect(frame, labels[1], 32, 134, 2) &&
-    countText(frame, count) && expect(frame, '/ ' + target, 48 + String(count).length * 54, 236, 3) &&
-    expect(frame, labels[2], 32, 298, 2) && (!labels[3] || expect(frame, labels[3], 32, 348, 2)) &&
+    countText(frame, count, target) &&
+    expect(frame, labels[2], 32, 240, 2) && (!labels[3] || expect(frame, labels[3], 32, 355, 2)) &&
     actions.length > 0 &&
     actions.every((label, i) => expect(frame, label, 78, 438 + i * 68, 2, i === focus ? 3 : 0, i === focus ? 0 : 3));
 
@@ -218,7 +222,8 @@ async function replay(snapshot) {
         (increment === -1 || readable(incrementPixels, labels, actions, 1, target, increment)) &&
         (undo === -1 || increment === -1 || readable(undoPixels, labels, actions, 0, target, undo)));
       if (increment !== -1 && undo !== -1) record('daily-counter.visible-count-change', () =>
-        countText(pixels, 0) && countText(incrementPixels, 1) && countText(undoPixels, 0));
+        countText(pixels, 0, target) && countText(incrementPixels, 1, target) && countText(undoPixels, 0, target) &&
+        cups(pixels, 0, target) && cups(incrementPixels, 1, target) && cups(undoPixels, 0, target));
     }
     let binary = '';
     for (let i = 0; i < pixels.length; i += 8192) binary += String.fromCharCode(...pixels.subarray(i, i + 8192));
@@ -233,7 +238,8 @@ async function replay(snapshot) {
       const bytes = await (await fetch('/packages/' + name)).arrayBuffer();
       const pkg = await readZxa(new File([bytes], name + '.zxa'));
       check(pkg.info.id === id && pkg.info.version_code === version && pkg.info.heap_bytes === 262144, 'Wrong package ' + name);
-      equal(pkg.assets.map(asset => asset.path), variant === 'A' ? ['water-tracker.ink'] : [], 'Package assets');
+      equal(pkg.assets.map(asset => asset.path).sort(), variant === 'A' ?
+        ['INTER-OFL.txt', 'water-tracker.ink'] : ['INTER-OFL.txt'], 'Package assets');
       packages[version] = pkg;
       report.push('load ' + name + ': ' + pkg.sha256 + ' (' + bytes.byteLength + ' B)');
     }
@@ -259,10 +265,7 @@ async function replay(snapshot) {
         for (let action = 0; action < 5; action++) {
           equal(pixel(pixels, 240, 444 + action * 68), action === focus ? 0 : 3, 'Focus pixel');
         }
-        const progress = Math.floor(100 * Math.min(count, target) / target);
-        for (const y of [166, 190, 230, 260, 265]) {
-          equal(pixel(pixels, 406, y), y >= 266 - progress ? 1 : 3, 'Cup fill pixel');
-        }
+        check(cups(pixels, count, target), 'Wrong cup outlines or fill');
         const digest = await hash(pixels);
         if (variant === 'A') frames[index] = digest;
         else equal(digest, frames[index], variant + ' ' + name + ' packed frame');
@@ -292,6 +295,9 @@ for (const variant of ['A', 'B', 'C']) for (const version of [1, 2]) {
 }
 if (snapshot) paths.set('/packages/snapshot', [snapshot, 'application/octet-stream']);
 paths.set('/counter-glyphs.mjs', [fileURLToPath(new URL('./m3-counter-glyphs.mjs', import.meta.url)), 'text/javascript']);
+for (const name of ['counter-presentation.mjs', 'counter-display.mjs']) {
+  paths.set('/' + name, [fileURLToPath(new URL('../shared/unified-app/' + name, import.meta.url)), 'text/javascript']);
+}
 paths.set('/counter-font', [fileURLToPath(new URL('../firmware/main/js_font16.bin', import.meta.url)), 'application/octet-stream']);
 const server = createServer(async (request, response) => {
   if (request.url === '/') return response.writeHead(200, {'Content-Type': 'text/html'}).end('<meta charset="utf-8">');

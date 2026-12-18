@@ -21,7 +21,7 @@ type TargetCapability = {
   reason?: 'TOOLCHAIN_UNAVAILABLE' | 'TOOLCHAIN_MISMATCH' | 'TARGET_DISABLED'
   toolchain?: Record<string, string>
   sdk_version: string
-  generator_revision?: string   // required on supported Next capability
+  generator_revision?: string   // present on supported Next and unified NOTE4 inspection
 }
 type Screen = {
   width: number; height: number; grays: number
@@ -108,7 +108,7 @@ type BuildRecord = TargetKey & {
   sdk_version: string
   toolchain: Record<string, string>
   source_digest: string
-  generator_revision?: string   // required on new Next builds
+  generator_revision?: string   // present on new Next and unified NOTE4 builds
   artifact: {
     format: 'nd4a' | 'zxa'; digest: string; byte_length: number
     artifact_url: string
@@ -136,7 +136,9 @@ Each build binds the exact source digest, toolchain, SDK and immutable package.
 Only one current build record exists per key; immutable build IDs remain
 separate. Next cache reuse additionally requires the live generator revision
 (a SHA-256 fingerprint of generator, renderer, and fonts); preflight binds
-it and the builder echoes it on output. An older or unversioned build is
+it and the builder echoes it on output. Unified NOTE4 builds bind a digest of the
+currently generated ES5 and rebuild from the saved model, not the old generated
+source. An older or unversioned build for either generated target is
 stale and does not provide active evidence. Re-running build on the same
 saved revision produces a new build ID with fresh evidence. A different
 artifact digest never inherits evidence. Use lowercase
@@ -235,12 +237,22 @@ pass: `daily-counter.cold-start`, `daily-counter.increment`,
 `daily-counter.undo`, `daily-counter.readable-content` (definition title,
 metric and progress labels, count/target, optional hint, and the ordered
 action labels with the correct focus match rendered glyphs), and
-`daily-counter.visible-count-change` (rendered value is 0, then 1, then 0).
+`daily-counter.visible-count-change` (the entire number line and filled cup
+cells show 0, then 1, then 0). The water starter shows eight outlined cells at
+target 8; the grid reflows to one cell per target unit and fills up to the goal.
 Both runtimes compare actual frame pixels to expected text, not merely
 frame coverage or a pixel delta. A failed, absent, or `not_checked` case
 blocks replay acceptance even when an image is available. Older evidence
 without the two visual IDs does not pass. Rebuild older bars-only packages
 without editing the saved revision. These checks never replace native-device evidence.
+
+The count and target use one 48 px Inter 4.1 SemiBold line on both targets
+(34×48 glyph cells, 4-bit coverage, SIL OFL 1.1). Regenerate the subset with
+`python3 tools/build-counter-display.py > shared/unified-app/counter-display.mjs`
+using Pillow 12.0.0. The script pins the upstream font and notice hashes. Next
+quantizes the line to its four framebuffer grays; other labels still use the
+coarse 16×16 bitmap. The app-quality branch's face 4 is not embedded because
+the source and redistribution terms for that checked-in face aren't verified.
 
 For a private local run, activate ESP-IDF 5.5.6 (ESP32-S3) and Emscripten
 4.0.15, then configure `NOTE_SDK_ROOT` to the unpacked **read-only C/C++

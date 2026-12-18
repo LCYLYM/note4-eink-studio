@@ -42,7 +42,8 @@ export type TargetInspection = TargetKey & Observation & {
 type Work = {id: string; rev: number; spec: any};
 export const targets = ['note4-nd4a', 'next-zxa'] as const;
 export function matchesBuildGenerator(build: BuildRecord, capability: TargetCapability) {
-  return build.target !== 'next-zxa' || (!!capability.generator_revision && build.generator_revision === capability.generator_revision);
+  return (build.target !== 'next-zxa' || !!capability.generator_revision) &&
+    build.generator_revision === capability.generator_revision;
 }
 export const isTarget = (value: unknown): value is Target => targets.some(target => target === value);
 export const nextPins = {
