@@ -3,7 +3,8 @@ import {buildStaticSystemPrompt} from './skills';
 import {JS_TEMPLATES, pickTemplate} from './js-templates';
 import {suggestPublicApiHint} from './public-apis';
 import {toolReceipt, sanitizeMessages, redactReply, projectReceipts} from './context';
-import {boundToolResult, buildAgentRound, normalizeModelMessage} from './agent-round';
+import {boundToolResult, buildAgentRound} from './agent-round';
+import {normalizeModelMessage} from './agent-message';
 import {prepareChangeset} from './agent-changeset';
 import {appendAgentRecovery, type AgentState} from './agent-state';
 import {newFollowUp} from './agent-follow-up';
@@ -72,15 +73,6 @@ async function verifyPlanAtRevision(s: any, plan: VerifiedPlanStep[], work: any,
     verified.push({...step, verified_rev: work.rev});
   }
   return verified;
-}
-
-function parseToolArgs(raw: unknown): Record<string, any> {
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, any>;
-  const text = String(raw ?? '').trim();
-  if (!text) return {};
-  const args = JSON.parse(text);
-  if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('Tool arguments must be a JSON object');
-  return args;
 }
 
 const isPureQuestion = (m: string) => {
@@ -220,7 +212,6 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
     checkpoint();
 
-    // Fixed, deterministic tool list across all turns for 100% stable prefix cache
     const toolPayload = s
       .toolDefs()
       .filter((v: any) => v.name !== 'create_work')
@@ -244,9 +235,16 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       live();
       const remaining = Math.min(AGENT_LIMITS.total_tokens, task.token_budget ?? AGENT_LIMITS.total_tokens) - tokens;
       const budget = Math.min(threshold, remaining - 1);
+      const focused = malformedRetries + truncatedRetries >= 2;
+      const focusTools = work.spec.js?.files ? ['read_file', 'apply_changeset', 'check_work']
+        : ['get_work', 'check_work', work.spec.kind === 'js' ? 'edit_source' : 'patch_fields'];
+      const offered = focused ? toolPayload.filter((tool: any) => focusTools.includes(tool.function.name)) : toolPayload;
+      const correctionHint = focused
+        ? 'Use one tool per response. Read a small slice or make short exact replacements; keep all dependent virtual-file edits in one changeset.'
+        : undefined;
       const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
         requirements: canonical.requirements, hints: {...hints, reference_template: calls ? undefined : hints.reference_template},
-        plan: task.plan, services: serviceIds, budget, tools: toolPayload, restart});
+        plan: task.plan, services: serviceIds, budget, tools: offered, restart, correctionHint});
       if (restart) {
         task.started_from_project_checkpoint = true;
         restart = false;
@@ -258,7 +256,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         recovery('context_compacted');
       }
       agentState.context = {used_tokens: round.used, budget_tokens: Math.max(0, budget),
-        compactions: task.compactions ?? 0, pinned: !!wiki};
+        compactions: task.compactions ?? 0, pinned: !!wiki, deduped_tokens: round.deduped || undefined};
       if (round.used > budget) throw Object.assign(Error(budget < threshold ? 'TOKEN_BUDGET' : 'CONTEXT_REQUIRES_SLICES'), {pauseInsteadOfFail: true});
       calls++;
       task.live_reply = '';
@@ -273,7 +271,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           auth.id + ':' + task.work_id,
           {
             messages: round.messages,
-            tools: toolPayload,
+            tools: offered,
             max_tokens: Math.min(output, remaining - round.used),
             temperature: 0.2,
           },
@@ -297,7 +295,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             content: JSON.stringify({
               source: 'output-truncated-guard',
               error: 'Previous response hit max_tokens and was truncated before finishing.',
-              next_action: 'Use edit_source for targeted small edits instead of rewriting the whole file in one turn, or split into smaller steps.',
+              next_action: work.spec.js?.files ? 'Use apply_changeset with short exact replacements, including any dependent edits.'
+                : 'Use targeted small edits instead of rewriting the whole work in one turn.',
             }),
           });
           task.steps.push({tool: 'output_truncated', result: {ok: false, error: '输出超长截断，正在改用增量修改重试'}, at: Date.now()});
@@ -317,17 +316,20 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       task.live_reply = '';
       task.live_tool = '';
       task.live_bytes = 0;
-      const msg = normalizeModelMessage(data?.choices?.[0]?.message);
-      if (!msg) {
+      let msg: ReturnType<typeof normalizeModelMessage>;
+      try {
+        msg = normalizeModelMessage(data?.choices?.[0]?.message, offered, focused ? 1 : AGENT_LIMITS.tools_per_reply);
+      } catch (error: any) {
         recovery('model_retry', 'MALFORMED_RESPONSE');
         if (++malformedRetries >= 3) {
           throw Object.assign(Error('Model repeatedly returned an invalid response'), {code: 'MALFORMED_RESPONSE', pauseInsteadOfFail: true});
         }
-        messages.push({role: 'user', content: 'The last response was malformed. Reply with plain text or valid tool calls with unique IDs and JSON object arguments.'});
+        messages.push({role: 'user', content: 'No calls from your last response ran. ' + error.message + ' Correct the response and try again.'});
         checkpoint();
         continue;
       }
       malformedRetries = 0;
+      truncatedRetries = 0;
 
       if (!msg.tool_calls?.length) {
         messages.push(msg);
@@ -452,7 +454,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           try {
             if (++inReply > AGENT_LIMITS.tools_per_reply || tools >= AGENT_LIMITS.max_tools) throw Error('TOOL_BUDGET');
             tools++;
-            const args = parseToolArgs(call.function.arguments);
+            const args = JSON.parse(call.function.arguments);
             callSig = call.function.name + ':' + JSON.stringify(args);
             if (args.work_id && args.work_id !== task.work_id) throw Error('TASK_SCOPE');
             if (args.service_id && !serviceIds.includes(args.service_id)) {
