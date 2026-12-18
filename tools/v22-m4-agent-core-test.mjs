@@ -468,6 +468,7 @@ try {
   assert.equal(splitWrite.task.http_requests, 5);
   assert.ok(splitWrite.inputs[2].tools.some(t => t.function.name === 'edit_source'));
   assert.ok(!splitWrite.inputs[2].tools.some(t => t.function.name === 'patch_fields'));
+  assert.ok(!splitWrite.inputs[2].tools.some(t => t.function.name === 'lookup_public_api'));
   assert.match(JSON.stringify(splitWrite.inputs[2].messages), /short replacement of the starter on_start/);
   console.log('ok Agent recovery: a truncated starter write is replaced by two small edits and passes WASM replay');
 
@@ -500,6 +501,22 @@ try {
   assert.deepEqual(relayWrite.task.check.js.verified_actions, ['main ok → main']);
   assert.deepEqual(relayWrite.task.check.js.regression_cases, ['network']);
   console.log('ok Agent recovery: relay runtime and locked replay can be written separately after truncation');
+
+  const publicStarter = platform.save(auth.id, defaults('js'));
+  const publicLookup = await runRound('recover-public-api-lookup', [
+    tool('layout_spec', relayLayout),
+    Object.assign(Error('MODEL_TRUNCATED'), {code: 'MODEL_TRUNCATED'}),
+    tool('lookup_public_api', {query: 'open_meteo_weather'}),
+    '已查到天气接口。',
+  ], undefined, undefined, publicStarter, '做一个成都天气看板');
+  const focusedLookup = publicLookup.inputs[2];
+  assert.match(JSON.stringify(focusedLookup.messages), /Call lookup_public_api once/);
+  assert.ok(focusedLookup.tools.some(t => t.function.name === 'lookup_public_api'));
+  assert.ok(!focusedLookup.tools.some(t => t.function.name === 'get_template'));
+  const lookupReceipt = publicLookup.inputs[3].messages.find(message =>
+    message.role === 'tool' && message.tool_call_id === 'recover-public-api-lookup-3');
+  assert.match(lookupReceipt?.content ?? '', /api\.open-meteo\.com/);
+  console.log('ok Agent recovery: focused public adapter lookup returns the requested contract after truncation');
 
   for (const [adapter, request, conn_mode] of [
     ['github_repo', '做一个 GitHub 仓库卡', 'public'],

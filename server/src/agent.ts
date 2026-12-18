@@ -295,6 +295,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         : undefined;
       const focusTools = work.spec.js?.files ? ['read_file', 'apply_changeset', 'check_work']
          : ['get_work', 'check_work', work.spec.kind === 'js' ? 'edit_source' : 'patch_fields',
+            ...(buildingAdapter && publicApis ? ['lookup_public_api'] : []),
             ...(buildingAdapter && wantsReplay ? ['patch_fields'] : []),
             ...(useAdapterStarter ? [ADAPTER_STARTER_TOOL.name] : []),
             ...(!task.layout_spec && work.spec.js?.source === STARTER_JS ? [APP_LAYOUT_TOOL.name] : [])];
