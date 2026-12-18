@@ -1584,11 +1584,17 @@ function playtestResultsHtml(replay) {
   if (replay.error) return `<p role="alert">${esc(replay.error)}</p>`;
   const {steps, einkSummary: ink, failed_step, ok, error} = replay.result;
   const classes = {idle: '无变化', partial: '局刷候选', full: '全刷候选'};
+  const state = steps[replay.selected]?.state;
+  const stateText = state && typeof state === 'object' && !Array.isArray(state)
+    ? Object.entries(state).slice(0, 12).map(([key, value]) => key.slice(0, 40) + '=' +
+      (typeof value === 'string' ? value : JSON.stringify(value) ?? '').slice(0, 65)).join(' · ')
+    : typeof state === 'string' ? state.slice(0, 300) : '';
   return `<p>${ok ? '回放通过' : `第 ${failed_step} 步失败：${esc(error)}`}</p>
     <p>局刷 ${ink.partialCount} · 全刷 ${ink.fullCount} · 残影风险：${ink.ghostingRisk ? '偏高' : '低'} · 墨水屏评分 ${ink.einkScore}/100</p>
     <p class="small">基于帧差估算；标框为回放坐标，不是当前预览帧的实机刷新区域。</p>
     ${ink.coachingHints.length ? `<p>优化提示：${ink.coachingHints.map(esc).join(' ')}</p>` : ''}
-    <ol class="playtest-steps">${steps.map((step, index) => `<li><button type="button" class="btn sm" data-act="playtestStep" data-index="${index}" aria-pressed="${replay.selected === index}">${esc(classes[step.eink?.refreshClass] ?? '通过')} · ${Number((100 * (step.eink?.changedPixelRatio ?? 0)).toFixed(1))}%</button></li>`).join('')}</ol>`;
+    <ol class="playtest-steps">${steps.map((step, index) => `<li><button type="button" class="btn sm" data-act="playtestStep" data-index="${index}" aria-pressed="${replay.selected === index}">${esc(classes[step.eink?.refreshClass] ?? '通过')} · ${Number((100 * (step.eink?.changedPixelRatio ?? 0)).toFixed(1))}%</button></li>`).join('')}</ol>
+    ${stateText ? `<p class="small">第 ${replay.selected + 1} 步状态：${esc(stateText)}</p>` : ''}`;
 }
 
 function drawPlaytest() {

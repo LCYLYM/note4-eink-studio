@@ -131,6 +131,11 @@ try {
   assert.equal(ui.playtestResultsHtml(null), '');
   assert.match(ui.playtestResultsHtml({result: mixed, selected: 0}), /墨水屏评分/);
   assert.match(ui.playtestResultsHtml({result: mixed, selected: 0}), /aria-pressed="true"/);
+  const withState = state => ui.playtestResultsHtml({result: {...mixed, steps: [mixed.steps[0], {...mixed.steps[1], state}]}, selected: 1});
+  assert.match(withState({hp: 8, keys: 0, '<name>': '<img>', alive: false}), /第 2 步状态：hp=8 · keys=0 · &lt;name&gt;=&lt;img&gt; · alive=false/);
+  assert.match(withState('血量 < 3'), /血量 &lt; 3/);
+  assert.doesNotMatch(withState({}), /步状态/);
+  assert.doesNotMatch(withState(undefined), /步状态/);
   assert.match(ui.playtestResultsHtml({error: '<invalid>'}), /&lt;invalid&gt;/);
   ui.S.work = work;
   ui.S.playtest = {workId: work.id, revision: work.rev - 1, result: mixed};
