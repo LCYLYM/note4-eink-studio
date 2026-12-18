@@ -217,6 +217,21 @@ try {
   status = 0;
   assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'network'});
   console.log('ok review: rejected adapter resources are not served from cache on rate-limited or offline retries');
+  for (const transient of [408, 429]) {
+    status = 200;
+    now += 60000;
+    const fresh = await removedRequest();
+    status = transient;
+    now += 60000;
+    const stale = {status: 200, body: fresh.body, stale: true, error: 'http'};
+    assert.deepEqual(JSON.parse(fresh.body), stockBody(symbols[0]));
+    assert.deepEqual(await removedRequest(), stale);
+    assert.deepEqual(await removedRequest(), stale);
+    status = 0;
+    now += 60000;
+    assert.deepEqual(await removedRequest(), {...stale, error: 'network'});
+  }
+  console.log('ok review: HTTP 408/429 preserve valid cached data and serve it as stale');
   const auth = {id: 'dev-user', works: null};
   const relayHint = '// RELAY_JSON: {"boxes":3,"label":"仓库"}';
   const relayFiles = {...files, 'state.js': '// padding\n'.repeat(9) + files['state.js'],

@@ -64,7 +64,12 @@ export function createApiAdapter({fetcher = fetch, timeoutMs = 15000, maxBytes =
         void response.body?.cancel().catch(() => {});
         response = await fetcher(parsed.href, init);
       }
-      if (adapter && response.status >= 400 && response.status < 500) {
+      const temporaryRejection = response.status === 408 || response.status === 429;
+      if (adapter && cached && temporaryRejection) {
+        void response.body?.cancel().catch(() => {});
+        return fail(response.status, 'http');
+      }
+      if (adapter && !temporaryRejection && response.status >= 400 && response.status < 500) {
         cache.get(adapter.id)?.delete(cacheKey);
         cached = undefined;
       }
