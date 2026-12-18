@@ -26,7 +26,7 @@ try {
   const {compile, defaults, APP_UI_SOURCE} = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
   const iconSource = APP_UI_SOURCE.slice(0, APP_UI_SOURCE.indexOf('\nfunction n4Label'));
   const iconPaths = {
-    ids: ['up','down','check','back','next','play','plus','clock','drop','gauge'],
+    ids: ['up','down','check','back','next','play','plus','clock','drop','gauge','chest','restart'],
     paths: [
       [[8,4,3,11],[8,4,13,11]], [[8,12,3,5],[8,12,13,5]],
       [[3,8,7,12],[7,12,13,4]], [[4,8,11,3],[4,8,11,13]], [[12,8,5,3],[12,8,5,13]],
@@ -34,6 +34,8 @@ try {
       [[5,2,11,2],[11,2,14,5],[14,5,14,11],[14,11,11,14],[11,14,5,14],[5,14,2,11],[2,11,2,5],[2,5,5,2],[8,5,8,8],[8,8,11,9]],
       [[8,2,3,9],[3,9,5,13],[5,13,11,13],[11,13,13,9],[13,9,8,2]],
       [[2,12,2,8],[2,8,5,4],[5,4,11,4],[11,4,14,8],[14,8,14,12],[14,12,2,12],[8,11,11,7]],
+      [[2,5,14,5],[14,5,14,12],[14,12,2,12],[2,12,2,5],[2,8,14,8],[8,7,8,11]],
+      [[4,6,7,3],[7,3,11,3],[11,3,14,6],[14,6,14,10],[14,10,11,13],[11,13,6,13],[3,3,3,8],[3,8,8,8]],
     ],
   };
   const font = await read('firmware/main/js_font16.bin');
@@ -48,22 +50,45 @@ try {
     assert.equal(vm.start(source, {}, 'fast'), 0, vm.log());
     assert.ok(vm.dirty(), 'NOTE4: no initial frame');
   };
+  const gameIcons = ['', 'up', 'down', 'chest', 'restart'];
+  const legacyIcons = new Map(gameIcons.map(icon => {
+    start(iconSource + `\nfunction on_start(){ui.clear(15);n4Icon("${icon}",24,24,0,2);ui.present();}`);
+    return [icon, regionMask(vm.pixels(false), 400, 24, 24, 32, 32)];
+  }));
   const frame = (target, pixels, previous, changed) => {
     assert.ok(pixels.some(pixel => pixel !== pixels[0]), target + ': blank frame');
     if (previous) assert.equal(Buffer.compare(Buffer.from(previous), Buffer.from(pixels)) !== 0, changed,
       target + ': a state transition must redraw, and a no-op must keep the frame. Give each reachable state a distinct title or value.');
     return pixels.slice();
   };
+  function pixel(pixels, width, x, y) {
+    const i = y * width + x;
+    return width === 400 ? pixels[i] : (pixels[i >> 2] >> ((3 - (i & 3)) * 2) & 3);
+  }
+  function regionMask(pixels, width, x, y, w, h) {
+    return Uint8Array.from({length: w*h}, (_, i) => pixel(pixels, width, x+i%w, y+Math.floor(i/w)));
+  }
   function regionInk(pixels, width, x, y, w, h) {
     let ink = 0;
     for (let row = y; row < y + h; row++) for (let col = x; col < x + w; col++) {
-      const i = row * width + col;
-      ink += width === 400 ? pixels[i] < 8 : (pixels[i >> 2] >> ((3 - (i & 3)) * 2) & 3) < 2;
+      ink += pixel(pixels, width, col, row) < (width === 400 ? 8 : 2);
     }
     return ink;
   }
   function inkRegion(pixels, width, x, y, w, h, target, region) {
     assert.ok(regionInk(pixels, width, x, y, w, h) >= 12, target + ': missing visible ' + region);
+  }
+  function nextIconMask(icon, scale) {
+    const size = 16*scale, mask = new Uint8Array(size*size).fill(3);
+    for (const [a,b,c,d] of iconPaths.paths[iconPaths.ids.indexOf(icon)] ?? []) {
+      const steps = Math.max(Math.abs(c-a), Math.abs(d-b))*scale;
+      for (let i = 0; i <= steps; i++) {
+        const x = a*scale + Math.trunc((c-a)*scale*i/steps);
+        const y = b*scale + Math.trunc((d-b)*scale*i/steps);
+        for (let row = y; row < y+scale; row++) mask.fill(0, row*size+x, row*size+x+scale);
+      }
+    }
+    return mask;
   }
   async function verify(id, input, expected, grid) {
     const rows = qualityProject(input);
@@ -119,6 +144,10 @@ try {
           inkRegion(legacyBefore, 400, ...a, 'NOTE4', name);
           inkRegion(nextBefore, 480, ...b, 'NOTE Next', name);
         }
+        if (!grid && presentation[from][3]) {
+          const numeral = regionMask(nextBefore, 480, 56, 257, 340, 96);
+          assert.ok(numeral.some(gray => gray === 1 || gray === 2), 'NOTE Next: missing antialiased numeral edge tones');
+        }
       }
       const actionX = [24,81,344][key];
       const footer = Array.from({length: 32}, (_, x) => regionInk(legacyBefore, 400, actionX+x, 262, 1, 32));
@@ -131,6 +160,19 @@ try {
       frame('NOTE4', legacyPixels(), legacyBefore, from !== to);
       frame('NOTE Next', nextPixels(), nextBefore, from !== to);
       if (grid) {
+        const expectedIcon = from === to ? '' : key < 2 ? keys[key] : from === rows.length - 1 ? 'restart' : 'chest';
+        assert.deepEqual(regionMask(legacyBefore, 400, actionX, 262, 32, 32), legacyIcons.get(expectedIcon),
+          'NOTE4: game footer must match the replayed action');
+        const [nx, ny, scale] = [[42,701,3],[118,701,3],[381,696,4]][key];
+        assert.deepEqual(regionMask(nextBefore, 480, nx, ny, 16*scale, 16*scale), nextIconMask(expectedIcon, scale),
+          'NOTE Next: game footer must match the replayed action');
+        if (key < 2 && from !== to) {
+          for (const [side, width, before, after, region] of [
+            ['NOTE4', 400, legacyBefore, legacyPixels(), [66,17,310,23]],
+            ['NOTE Next', 480, nextBefore, nextPixels(), [96,44,352,40]],
+          ]) assert.deepEqual(regionMask(after, width, ...region), regionMask(before, width, ...region),
+            side + ': in-room movement must keep the place title');
+        }
         for (const [side, width, pixels] of [['NOTE4', 400, legacyPixels()], ['NOTE Next', 480, nextPixels()]]) {
           for (const [, , cell] of presentation) {
             const x = cell % 4, y = Math.floor(cell / 4);

@@ -6,8 +6,8 @@ const water = [
   ['Water', '6/8', 5, 6, 7], ['Water', '7/8', 6, 7, 8], ['Water', '8/8', 7, 8, 8],
 ];
 const game = [
-  ['Room A', '1', 0, 1, 0], ['Room B', '2', 0, 2, 3], ['Room C', '3', 1, 2, 2],
-  ['Treasure', '3', 3, 3, 0],
+  ['Vault', '1', 0, 1, 0], ['Vault', '2', 0, 2, 3], ['Vault', '3', 1, 2, 2],
+  ['Vault', '3', 3, 3, 0],
 ];
 const rooms = ['A', 'B', 'C', 'T'];
 const grid = ['#A##', '#BT#', '#C##'];
@@ -17,7 +17,7 @@ const cockpit = [
 ];
 export const fixtures = {
   water: {rows: water, ids: water.map((_, i) => 'cup' + i), brief: 'Title every row Water. Counter 0 through 8 (include /8 in each value). OK adds one, Up undoes one, Down does nothing. Cap the count at both ends.'},
-  game: {rows: game, ids: ['a', 'b', 'c', 'treasure'], rooms, grid, brief: 'Titles in order: Room A, Room B, Room C, Treasure. Values: 1, 2, 3, 3. Up/Down move among A/B/C only, without wrap. OK on B opens Treasure; on Treasure it returns to A; on A or C it does nothing. Up/Down do nothing on Treasure.'},
+  game: {rows: game, ids: ['a', 'b', 'c', 'treasure'], rooms, grid, brief: 'This is one room called Vault: use Vault as the title of every state. In order the states are cells A, B, C and opened treasure; values are 1, 2, 3, 3. Up/Down move among A/B/C only, without wrap. OK on B opens the adjacent chest; on opened treasure it restarts at A; on A or C it does nothing. Up/Down do nothing after opening treasure.'},
   cockpit: {rows: cockpit, ids: ['overview', 'power', 'network', 'storage'], brief: 'Pages Overview, Power, Network, Storage in that order with values 84, 84, 1, 32. Up/Down go to prior/next with wrap. OK on Overview opens Power; OK elsewhere returns to Overview.'},
 };
 

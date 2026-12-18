@@ -1,4 +1,4 @@
-export const APP_ICONS = ['check', 'back', 'next', 'up', 'down', 'play', 'pause', 'plus', 'close', 'clock', 'drop', 'gauge'] as const;
+export const APP_ICONS = ['check', 'back', 'next', 'up', 'down', 'play', 'pause', 'plus', 'close', 'clock', 'drop', 'gauge', 'chest', 'restart'] as const;
 export const APP_COMPONENTS = ['header', 'list', 'tabs', 'stat_card', 'dialog', 'key_hints'] as const;
 
 export const APP_UI_SOURCE = `function n4Icon(id,x,y,g,s){
@@ -15,6 +15,8 @@ export const APP_UI_SOURCE = `function n4Icon(id,x,y,g,s){
   else if(id==='clock'){ui.rbox(x+s,y+s,14*s,14*s,7*s,g,2*s);l(8,5,8,8);l(8,8,11,9);}
   else if(id==='drop'){l(8,2,3,9);l(3,9,5,13);l(5,13,11,13);l(11,13,13,9);l(13,9,8,2);}
   else if(id==='gauge'){l(2,12,2,8);l(2,8,5,4);l(5,4,11,4);l(11,4,14,8);l(14,8,14,12);l(14,12,2,12);l(8,11,11,7);}
+  else if(id==='chest'){l(2,5,14,5);l(14,5,14,12);l(14,12,2,12);l(2,12,2,5);l(2,8,14,8);l(8,7,8,11);}
+  else if(id==='restart'){l(4,6,7,3);l(7,3,11,3);l(11,3,14,6);l(14,6,14,10);l(14,10,11,13);l(11,13,6,13);l(3,3,3,8);l(3,8,8,8);}
 }
 function n4Label(x,y,w,text,g,center){
   text=String(text).replace(/\\s+/g,' ');

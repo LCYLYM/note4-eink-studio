@@ -47,17 +47,29 @@ export function resolveRoomGrid(input, rows, rooms) {
     && [...cells].every(cell => cell === '#' || rooms.includes(cell)),
     'Room grid: include each room letter exactly once and fill unused cells with #.');
   const positions = rooms.map(room => cells.indexOf(room));
+  const treasure = positions.at(-1);
+  const distance = (a, b) => Math.abs((a >> 2) - (b >> 2)) + Math.abs((a & 3) - (b & 3));
+  check(rows.every(([title]) => title === rows[0][0]), 'Room grid: keep the same place title for every state on this map.');
   for (const [from, row] of rows.entries()) for (const [key, to] of row.slice(2).entries()) {
     if (to === from || from === rooms.length - 1) continue;
     const a = positions[from], b = positions[to];
-    check(Math.abs((a >> 2) - (b >> 2)) + Math.abs((a & 3) - (b & 3)) === 1,
+    check(distance(a, b) === 1,
       'Room grid: ' + rooms[from] + ' and ' + rooms[to] + ' must share an edge.');
     if (key < 2) check(b - a === (key === 0 ? -4 : 4),
       'Room grid: ' + keys[key] + ' from ' + rooms[from] + ' must move one cell ' + keys[key] + '.');
   }
+  for (const [i, player] of positions.entries()) {
+    if (player === treasure) {
+      check(rows[i][4] === 0 && rows[i][2] === i && rows[i][3] === i, 'Room grid: only OK restarts after finding treasure.');
+    } else {
+      check(rows[i][4] === (distance(player, treasure) === 1 ? rooms.length - 1 : i),
+        'Room grid: OK must open adjacent treasure, and do nothing otherwise.');
+      check(rows[i].slice(2, 4).every(to => positions[to] !== treasure), 'Room grid: use OK, not a movement key, to open treasure.');
+    }
+  }
   return positions.map((player, i) => ['grid', cells, player, positions.at(-1), i === rooms.length - 1,
     i === rooms.length - 1 ? 'Treasure found' : 'Find the treasure',
-    rows[i][4] === i ? '' : i === rooms.length - 1 ? 'back' : 'next']);
+    rows[i][4] === i ? '' : i === rooms.length - 1 ? 'restart' : 'chest']);
 }
 
 export function checkQualityViews(rows, views) {
@@ -71,7 +83,7 @@ export function checkQualityViews(rows, views) {
         && [player, treasure].every(cell => Number.isInteger(cell) && cell >= 0 && cell < 12 && cells[cell] !== '#')
         && typeof won === 'boolean' && won === (player === treasure)
         && typeof note === 'string' && /^[A-Za-z0-9 ]{1,20}$/.test(note)
-        && (action === '' || icons.includes(action)) && (rows[i][4] !== i) === Boolean(action),
+        && action === (rows[i][4] === i ? '' : won ? 'restart' : 'chest'),
       'state ' + i + ': invalid room view.');
       return;
     }
@@ -100,9 +112,7 @@ function on_start(){
    var x=97+(i%4)*52,y=64+Math.floor(i/4)*52;
    ui.rbox(x,y,50,50,0,0,1);
    if(v[1].charAt(i)==='#')ui.rect(x+3,y+3,44,44,4);
-   if(i===v[3]&&!v[4]){
-    ui.rbox(x+10,y+16,30,21,3,0,2);ui.rect(x+12,y+23,26,2,0);ui.rect(x+22,y+21,6,8,0);
-   }
+   if(i===v[3]&&!v[4])n4Icon('chest',x+9,y+9,0,2);
    if(i===v[2]){ui.circle(x+25,y+15,6,0);ui.rbox(x+15,y+23,20,15,5,0,5);}
   }
   ui.text(24,230,v[5],1,0);
@@ -134,11 +144,25 @@ export function nextQualityData(rows, views, font, iconPaths) {
   checkQualityViews(rows, views);
   const glyphs = new DataView(font.buffer, font.byteOffset, font.byteLength);
   check(new TextDecoder().decode(font.subarray(0, 4)) === 'N4AF', 'Expected the NOTE4 AA font pack.');
-  const face = Array.from({length: glyphs.getUint16(6, true)}, (_, i) => 16 + 24*i).find(i => font[i] === 1);
-  check(face !== undefined && font[face+1] === 2 && font[face+2] === 20 && font[face+3] === 20, 'Expected the 20px AA sans face.');
-  const count = glyphs.getUint32(face+8,true), codes = glyphs.getUint32(face+12,true);
-  const adv = glyphs.getUint32(face+16,true), bitmap = glyphs.getUint32(face+20,true);
-  const ascii = new Map(Array.from({length: count}, (_, i) => [glyphs.getUint16(codes+2*i,true),i]));
+  function readFace(id, bits, w, h, characters, name) {
+    const face = Array.from({length: glyphs.getUint16(6, true)}, (_, i) => 16 + 24*i).find(i => font[i] === id);
+    check(face !== undefined && font[face+1] === bits && font[face+2] === w && font[face+3] === h,
+      'Expected the ' + h + 'px AA font face.');
+    const count = glyphs.getUint32(face+8,true), codes = glyphs.getUint32(face+12,true);
+    const adv = glyphs.getUint32(face+16,true), bitmap = glyphs.getUint32(face+20,true);
+    const ascii = new Map(Array.from({length: count}, (_, i) => [glyphs.getUint16(codes+2*i,true),i]));
+    const stride = w*h*bits/8;
+    const indices = Array.from({length: 95}, (_, i) => {
+      const ch = String.fromCharCode(i + 32);
+      return characters.has(ch) ? ascii.get(i + 32) : undefined;
+    });
+    for (const ch of characters) check(indices[ch.charCodeAt(0)-32] !== undefined
+      && font[adv+indices[ch.charCodeAt(0)-32]] > 0, 'Missing proportional glyph: ' + ch);
+    return 'static const unsigned char ' + name + '_advance[] = {' +
+      indices.map(i => i === undefined ? 0 : font[adv+i]).join(',') + '};\n' +
+      'static const unsigned char ' + name + '_font[][' + stride + '] = {' +
+      indices.map(i => '{' + (i === undefined ? '0' : [...font.subarray(bitmap+i*stride,bitmap+(i+1)*stride)]) + '}').join(',\n') + '};\n';
+  }
   const data = rows.map(([title, value, up, down, ok], i) => {
     const destinations = '{' + [up, down, ok].join(',') + '}';
     if (views[i][0] === 'grid' && typeof views[i][4] === 'boolean') {
@@ -151,14 +175,11 @@ export function nextQualityData(rows, views, font, iconPaths) {
     return '{' + [title, value, label, unit, note, ''].map(JSON.stringify).concat(
       [amount, max, iconPaths.ids.indexOf(icon), iconPaths.ids.indexOf(action), 0, 0, destinations]).join(',') + '}';
   }).join(',\n');
-  const chars = Array.from({length: 95}, (_, i) => ascii.get(i + 32));
-  for (const ch of new Set(rows.flatMap((row,i) => [...row[0]+row[1]+views[i][5]+
-    (views[i][0] === 'grid' && typeof views[i][4] === 'boolean' ? '' : views[i][0]+views[i][1])]))) {
-    check(ascii.has(ch.charCodeAt(0)) && font[adv+ascii.get(ch.charCodeAt(0))] > 0, 'Missing proportional glyph: ' + ch);
-  }
+  const sans = new Set(rows.flatMap((row,i) => [...row[0]+views[i][5]+
+    (views[i][0] === 'grid' && typeof views[i][4] === 'boolean' ? '' : views[i][0]+views[i][1])]));
+  const numerals = new Set(rows.flatMap((row,i) => typeof views[i][4] !== 'boolean' && views[i][3] ? [...row[1]] : []));
   return 'static const Row rows[] = {\n' + data + '\n};\n' +
-    'static const unsigned char advance[] = {' + chars.map(i => i === undefined ? 0 : font[adv+i]).join(',') + '};\n' +
-    'static const unsigned char font[][100] = {' + chars.map(i => '{' + (i === undefined ? '0' : [...font.subarray(bitmap+i*100,bitmap+(i+1)*100)]) + '}').join(',\n') + '};\n' +
+    readFace(1, 2, 20, 20, sans, 'sans') + readFace(4, 4, 34, 48, numerals, 'display') +
     'static const Segment icons[][' + (1 + Math.max(...iconPaths.paths.map(lines => lines.length))) + '] = {' +
       iconPaths.paths.map(lines => '{' + lines.map(line => '{' + line.join(',') + '}').join(',') + ',{-1,0,0,0}}').join(',') + '};\n';
 }

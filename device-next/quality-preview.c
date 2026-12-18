@@ -28,10 +28,33 @@ static int text(int x, int y, int scale, const char *str) {
         for (int j = 0; j < 20; ++j) {
             for (int i = 0; i < 20; ++i) {
                 int p = j * 20 + i;
-                if ((font[c][p / 4] >> ((3 - p % 4) * 2) & 3) >= 2) rect(x + i * scale, y + j * scale, scale, scale);
+                if ((sans_font[c][p / 4] >> ((3 - p % 4) * 2) & 3) >= 2) rect(x + i * scale, y + j * scale, scale, scale);
             }
         }
-        x += advance[c] * scale;
+        x += sans_advance[c] * scale;
+    }
+    return x;
+}
+
+static int coverage(const unsigned char *glyph, int x, int y) {
+    if (x >= 34 || y >= 48) return 0;
+    int p = y * 34 + x;
+    return (glyph[p / 2] >> ((1 - p % 2) * 4)) & 15;
+}
+
+static int number(int x, int y, const char *str) {
+    for (; *str; ++str) {
+        int c = *str - 32;
+        if (x < 0 || y < 0 || x + 68 > WIDTH || y + 96 > HEIGHT) { fault = 1; return x; }
+        const unsigned char *glyph = display_font[c];
+        for (int j = 0; j < 96; ++j) for (int i = 0; i < 68; ++i) {
+            int a = i / 2, b = j / 2, u = i % 2, v = j % 2;
+            int alpha = coverage(glyph,a,b)*(2-u)*(2-v) + coverage(glyph,a+1,b)*u*(2-v)
+                      + coverage(glyph,a,b+1)*(2-u)*v + coverage(glyph,a+1,b+1)*u*v;
+            int px = x + i, shift = (3 - px % 4) * 2;
+            frame[(y+j)*STRIDE + px/4] &= ~(unsigned)(((alpha+10)/20) << shift);
+        }
+        x += display_advance[c] * 2;
     }
     return x;
 }
@@ -59,11 +82,7 @@ static void room(const Row *r) {
         if (r->map[i] == '#') {
             for (int j = 8; j < 114; j += 5) rect(x+8,y+j,82,2);
         }
-        if (i == r->treasure && i != r->player) {
-            outline(x+21,y+43,56,38);
-            rect(x+21,y+55,56,3);
-            rect(x+44,y+51,10,16);
-        }
+        if (i == r->treasure && i != r->player) icon(10,x+17,y+26,4);
         if (i == r->player) {
             rect(x+41,y+36,16,16);
             rect(x+28,y+56,42,25);
@@ -87,7 +106,7 @@ int quality_event(int key) {
     } else {
         outline(32,151,416,r->max && *r->note ? 374 : 459);
         text(56,188,2,r->label);
-        int end = text(56,257,r->max ? 5 : 3,r->max ? r->value : r->note);
+        int end = r->max ? number(56,257,r->value) : text(56,257,3,r->note);
         text(end+16,306,2,r->unit);
         if (r->max) {
             int total = r->max <= 8 ? r->max : 10;

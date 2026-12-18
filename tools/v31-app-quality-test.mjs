@@ -79,8 +79,15 @@ try {
     assert.throws(() => resolveRoomGrid(['#A##', '#B#T', '#C##'], roomRows, rooms), /share an edge/);
     assert.throws(() => resolveRoomGrid(['####', 'ABC#', '#T##'], roomRows, rooms), /one cell down/);
     assert.throws(() => resolveRoomGrid(['#A##', '#BT#', '#A##'], roomRows, rooms), /exactly once/);
+    const changedPlace = roomRows.map((row, i) => i === 1 ? ['Room B', ...row.slice(1)] : row);
+    assert.throws(() => resolveRoomGrid(grid, changedPlace, rooms), /same place title/);
+    const noOpen = roomRows.map((row, i) => i === 1 ? [...row.slice(0, 4), i] : row);
+    assert.throws(() => resolveRoomGrid(grid, noOpen, rooms), /open adjacent treasure/);
+    const wrongIcon = structuredClone(views.game);
+    wrongIcon[1][6] = 'next';
+    assert.throws(() => checkQualityViews(roomRows, wrongIcon), /invalid room view/);
     const titleStems = title => {
-      const rows = roomRows.map((row, i) => i === 0 ? [title, ...row.slice(1)] : row);
+      const rows = roomRows.map(row => [title, ...row.slice(1)]);
       assert.equal(vm.start(legacyQualitySource(rows, views.game, api.APP_UI_SOURCE), {}, 'clear'), 0, vm.log());
       const pixels = vm.pixels(false);
       return Math.max(...Array.from({length: 20}, (_, y) => {
@@ -226,8 +233,8 @@ try {
 
   if (interactions && !live) {
     const sdk = await platform.callTool('get_ui_kit', {}, auth);
-    assert.equal(sdk.icons.length, repo === resolve(here) ? 12 : 11);
-    if (repo === resolve(here)) assert.ok(sdk.icons.includes('gauge'));
+    assert.equal(sdk.icons.length, repo === resolve(here) ? 14 : 11);
+    if (repo === resolve(here)) for (const icon of ['gauge', 'chest', 'restart']) assert.ok(sdk.icons.includes(icon));
     assert.equal(sdk.components.length, 6);
     const layoutSpec = layout('计时', 'display_lg');
     const second = {...structuredClone(layoutSpec.screens[0]), id: 'detail'};
