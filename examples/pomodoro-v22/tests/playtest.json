@@ -17,6 +17,20 @@
         {"type":"touch","gesture":"tap","x":60,"y":76,"expect":{"state":{"tasks":1,"done":1}}},
         {"type":"touch","gesture":"tap","x":325,"y":24,"expect":{"state":{"scene":2,"rounds":1,"focus":5}}}
       ]
+    },
+    {
+      "id": "three-buttons-pages",
+      "title": "传统三键切换全部页面",
+      "regression": true,
+      "steps": [
+        {"type":"key","key":"down","expect":{"state":{"scene":0,"minutes":15}}},
+        {"type":"key","key":"down","expect":{"state":{"scene":0,"minutes":5}}},
+        {"type":"key","key":"down","expect":{"state":{"scene":1}}},
+        {"type":"key","key":"ok","expect":{"state":{"scene":1,"tasks":1}}},
+        {"type":"key","key":"down","expect":{"state":{"scene":1}}},
+        {"type":"key","key":"down","expect":{"state":{"scene":2}}},
+        {"type":"key","key":"ok","expect":{"state":{"scene":0,"minutes":5}}}
+      ]
     }
   ]
 }

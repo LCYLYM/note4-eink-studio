@@ -50,7 +50,7 @@ try {
   const manifest = JSON.parse(files['manifest.json']);
   const work = platform.save('dev-user', {...manifest, js: {...manifest.js, files}});
   const endpoint = '/works/' + work.id;
-  const test = JSON.parse(files['tests/playtest.json']).cases[0];
+  const [test, threeKeys] = JSON.parse(files['tests/playtest.json']).cases;
   const replay = await (await request(endpoint + '/playtest', {base_rev: work.rev, case_id: test.id})).json();
   assert.equal(replay.ok, true, JSON.stringify({step: replay.failed_step, error: replay.error}));
   assert.equal(replay.steps[2].eink.refreshClass, 'partial');
@@ -59,8 +59,13 @@ try {
   assert.equal(budget.partialCount + budget.fullCount + budget.idleCount, test.steps.length);
   const gate = await platform.checkWork('dev-user', work.id, work.rev);
   assert.equal(gate.ok, true, JSON.stringify(gate.js?.layout_errors ?? gate.js));
-  assert.deepEqual(gate.js.regression_cases, [test.id]);
+  assert.deepEqual(gate.js.regression_cases, [test.id, threeKeys.id]);
   console.log(`ok pomodoro: ${test.steps.length} locked steps pass Finish Gate; ${budget.partialCount} partial / ${budget.fullCount} full / ${budget.idleCount} idle, score ${budget.einkScore}`);
+  assert.ok(threeKeys.steps.every(step => step.type === 'key' && ['up', 'down', 'ok'].includes(step.key)));
+  const legacy = await (await request(endpoint + '/playtest', {base_rev: work.rev, case_id: threeKeys.id})).json();
+  assert.equal(legacy.ok, true, legacy.error);
+  assert.deepEqual(legacy.steps.map(step => step.state.scene), [0, 0, 1, 1, 1, 2, 0]);
+  console.log('ok review: real WASM reaches Timer, Checklist and Daily Stats using only firmware up/down/ok');
 
   const realVm = await Note4Vm.create(await readFile(join(root, 'wasm/note4_vm.wasm')),
     await readFile(join(root, 'firmware/main/js_font16.bin')), 300);

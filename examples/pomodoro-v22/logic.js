@@ -67,17 +67,22 @@ function on_key(key) {
   if (key === 'long_ok') return selectScene((scene + 1) % 3);
   if (scene === 0) {
     if (key === 'up') resetTimer((preset + 2) % 3);
-    if (key === 'down') resetTimer((preset + 1) % 3);
+    if (key === 'down') {
+      if (preset === data.presets.length - 1) return selectScene(1);
+      resetTimer(preset + 1);
+    }
     if (key === 'ok') toggleTimer();
     if (key === 'back') resetTimer(preset);
   } else if (scene === 1) {
     var rows = Math.min(tasks.length + 1, data.tasks.length);
     if (key === 'ok') return useTask();
+    if (key === 'down' && cursor === rows - 1) return selectScene(2);
     if (key === 'up' || key === 'down') {
       var next = (cursor + rows + (key === 'up' ? -1 : 1)) % rows;
       if (next !== cursor) { cursor = next; drawTasks(); }
     }
   }
+  if (scene === 2 && key === 'ok') return selectScene(0);
   if (scene !== 0 && key === 'back') selectScene(0);
 }
 
