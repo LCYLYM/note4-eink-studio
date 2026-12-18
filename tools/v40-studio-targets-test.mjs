@@ -1,6 +1,53 @@
 import assert from 'node:assert/strict';
-import {matchingTargetRecord, targetEvidenceModel, targetAgentState, targetAgentHtml, targetToolbarHtml, targetPanelHtml, validTargetPreview, targetArtifactUrl, createStudioTargets} from '../web/studio-targets.js';
+import {readFile} from 'node:fs/promises';
+import {runInNewContext} from 'node:vm';
+import {build} from '../server/node_modules/esbuild/lib/main.js';
+import {createStorage} from '../server/scripts/storage.mjs';
+import {matchingTargetRecord, targetEvidenceModel, targetAgentState, targetAgentHtml, targetToolbarHtml, targetPanelHtml, validTargetPreview, targetArtifactUrl, createStudioTargets, unifiedStarterSpec} from '../web/studio-targets.js';
 import {packageImportReady, createTargetPackageImporter} from '../web/studio-target-import.js';
+import {stateExampleHtml} from '../web/studio-quality-examples.js';
+
+{
+  const catalog = JSON.parse(await readFile(new URL('../web/assets/v40-state-examples/catalog.json', import.meta.url), 'utf8'));
+  for (const item of catalog.examples) {
+    const html = stateExampleHtml(catalog, item.id);
+    assert.equal((html.match(/<img /g) || []).length, 2);
+    assert.match(html, /状态表 · 本地回放/); assert.match(html, /无 NOTE Next 安装包/);
+    assert.doesNotMatch(html, /data-target-action|data-act="loadUnifiedProject"|\.zxa["<]/, 'offline specimen evidence cannot become editable SDK work or a Next package');
+    for (const [target, width, height] of [['note4', 400, 300], ['note-next', 480, 800]]) {
+      const png = await readFile(new URL(`../web/assets/v40-state-examples/${item.id}-${target}-a138508.png`, import.meta.url));
+      assert.equal(png.readUInt32BE(16), width); assert.equal(png.readUInt32BE(20), height);
+    }
+  }
+  assert.doesNotMatch(stateExampleHtml({...catalog, scope: 'native_device'}), /<img /, 'unknown evidence scope is unavailable');
+}
+
+// Exercise the actual Studio action against the server schema, not a hand-built successful payload.
+{
+  const bundled = await build({stdin: {contents: "export {Platform} from './server/src/index.ts';", resolveDir: new URL('../', import.meta.url).pathname}, bundle: true, write: false, platform: 'node', format: 'esm', loader: {'.wasm': 'binary'}});
+  const {Platform} = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64'));
+  const storage = createStorage(':memory:'), platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
+  try {
+    const source = await readFile(new URL('../web/studio.js', import.meta.url), 'utf8');
+    const opened = [], calls = [], S = {view: 'home', work: null, user: {id: 'owner'}};
+    const actions = runInNewContext('({' + source.slice(source.indexOf('  loadUnifiedProject: async'), source.indexOf('  importShared:', source.indexOf('  loadUnifiedProject: async'))) + '})', {
+      S, unifiedStarterSpec, sourceDirty: () => false, tell() {}, $: () => ({close() {}}), loadWorks: async () => {},
+      openWork: async (id, value) => opened.push({id, value}),
+      api: async (path, method = 'GET', body) => {
+        calls.push([path, method, body]);
+        const response = await platform.fetch(new Request('http://localhost/api' + path, {method, ...(body === undefined ? {} : {body: JSON.stringify(body)})}));
+        const data = await response.json(); assert.equal(response.ok, true, JSON.stringify(data)); return data;
+      },
+    });
+    await actions.loadUnifiedProject({dataset: {id: 'water-tracker-dual'}});
+    assert.equal(opened.length, 1, 'the entry action creates exactly one real unified work');
+    const submitted = calls.find(c => c[0] === '/works' && c[1] === 'POST')[2].spec;
+    assert.equal(submitted.schema_version, 1); assert.equal(submitted.template.id, 'js'); assert.match(submitted.js.app_id, /^[a-z0-9]{8}$/);
+    assert.equal(opened[0].value.spec.unified_project.profile, 'daily-counter/v1');
+    assert.ok(opened[0].value.spec.js.source.length > 100, 'the backend generates the legacy projection');
+    assert.equal(unifiedStarterSpec({unified_project: {version: 1}}, {}), null, 'missing compatible defaults cannot create a malformed work');
+  } finally { storage.close(); }
+}
 
 const work = {id: 'project', rev: 4, last_green_rev: 4, spec: {unified_project: {version: 1}}};
 const context = {work, userId: 'owner', view: 'app'};

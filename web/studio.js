@@ -8,8 +8,9 @@ import {lineageHtml} from './lineage.js?v=2';
 import {createApiAdapter} from './api-adapter.js';
 import {createDevicePublisher} from './device-publish.js?v=2';
 import {createStudioEcosystem} from './studio-ecosystem.js?v=2';
-import {createStudioTargets} from './studio-targets.js?v=1';
+import {createStudioTargets, unifiedStarterSpec} from './studio-targets.js?v=2';
 import {createTargetPackageImporter} from './studio-target-import.js?v=1';
+import {createQualityExamples} from './studio-quality-examples.js?v=1';
 import {verifyPublishArtifact} from './device-transfer.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 
@@ -133,7 +134,7 @@ const S = {
 };
 
 const usb = new Note4USB();
-let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false, projectTargets, targetPackageImporter;
+let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false, projectTargets, targetPackageImporter, qualityExamples;
 let followUpTimer, followUpDeadlineTimer, repairExpiryTimer, followUpGeneration = 0, workOpenGeneration = 0;
 let devicePublisher;
 let heroStarting = false;
@@ -1486,8 +1487,8 @@ function homeHtml() {
         <span class="small num">${(S.templates ?? []).length} 款模板，点开即可改装</span>
       </div>
       <div class="filter-row">
-        <button type="button" class="btn sm" data-act="benchmarks">复杂应用示例</button>
-        <button type="button" class="btn sm" data-act="chooseProjectBundle">导入工程</button><button type="button" class="btn sm" data-act="unifiedProject">双代作品</button>
+        <button type="button" class="btn sm" data-act="benchmarks">示例</button>
+        <button type="button" class="btn sm" data-act="chooseProjectBundle">导入工程</button><button type="button" class="btn sm" data-act="loadUnifiedProject" data-id="water-tracker-dual">双代喝水记录器</button>
         <div class="clip-tabs" id="catTabs" role="tablist">
           ${cats.map(c => `<button type="button" class="clip-tab" role="tab" data-act="catFilter" data-cat="${esc(c)}" aria-selected="${S.catFilter === c}">${esc(c)}</button>`).join('')}
         </div>
@@ -2572,22 +2573,16 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
-  unifiedProject: async () => {
-    if (sourceDirty()) return tell('请先保存源码草稿，再创建双代作品');
-    const from = {view: S.view, work: S.work?.id, user: S.user?.id};
-    const {dual_target_starters = []} = await api('/benchmarks');
-    if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty()) return;
-    const templates = dual_target_starters.filter(item => item.unified_project?.version === 1);
-    openModal('新建双代作品', templates.length ? templates.map(item => `<button type="button" class="btn" data-act="loadUnifiedProject" data-id="${esc(item.id)}">${esc(item.title)}</button>`).join('') + '<p class="small">一个工程，分别生成两个目标；未支持的生成器不会自动转换。</p>' : '<p>当前服务没有提供可用的统一工程起点。</p>');
-  },
   loadUnifiedProject: async b => {
     if (sourceDirty()) return;
     const from = {view: S.view, work: S.work?.id, user: S.user?.id};
-    const {dual_target_starters = []} = await api('/benchmarks');
+    const [{dual_target_starters = []}, capabilities] = await Promise.all([api('/benchmarks'), api('/capabilities')]);
     const data = dual_target_starters.find(item => item.id === b.dataset.id);
     if (!data) return;
     if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty() || !data.unified_project) return;
-    const work = await api('/works', 'POST', {spec: {kind: 'js', title: data.title, js: {source: '', refresh: 'fast'}, unified_project: data.unified_project}});
+    const spec = unifiedStarterSpec(data, capabilities);
+    if (!spec) throw Error('当前服务未提供兼容的工程模板');
+    const work = await api('/works', 'POST', {spec});
     if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty()) return tell('双代作品已创建，当前草稿保留');
     $('#dialog').close(); await openWork(work.id, work); await loadWorks();
   },
@@ -2670,16 +2665,16 @@ const ACTS = {
     render();
     tell('已保存回归用例 ' + response.case_id);
   },
-  benchmarks: async () => {
-    const {benchmarks} = await api('/benchmarks');
-    openModal('复杂应用示例', benchmarks.map(item =>
-      `<button type="button" class="btn" data-act="loadBenchmark" data-id="${esc(item.id)}">试玩${esc(item.title)}</button>`).join(' '));
-  },
+  benchmarks: () => qualityExamples?.open(),
   loadBenchmark: async button => {
+    if (sourceDirty()) return tell('请先保存当前草稿');
+    const from = {view: S.view, work: S.work?.id, user: S.user?.id};
     const {files, title} = await api('/benchmarks/' + encodeURIComponent(button.dataset.id));
+    if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty()) return;
     const {runtime, ...manifest} = JSON.parse(files['manifest.json']);
     const work = await api('/works', 'POST', {spec: {...manifest, title,
       js: {...manifest.js, app_id: crypto.randomUUID().slice(0, 8), files}}});
+    if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty()) return tell('示例已创建，当前草稿保留');
     $('#dialog')?.close();
     await openWork(work.id, work);
   },
@@ -3477,6 +3472,8 @@ async function boot() {
   targetPackageImporter = createTargetPackageImporter({api: (...args) => api(...args), openModal,
     getContext: () => ({view: S.view, userId: S.user?.id, work: S.work, dirty: sourceDirty(), busy: !!S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)}),
     download: (url, name) => { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }});
+  qualityExamples = createQualityExamples({api: (...args) => api(...args), openModal,
+    getContext: () => ({view: S.view, userId: S.user?.id, work: S.work})});
   // Independent reads go out together: first paint no longer waits for four sequential round-trips.
   const [, , taskList] = await Promise.all([loadWorks(), loadDevices().catch(() => {}), api('/ai/tasks')]);
   const active = taskList.tasks.find(t => ACTIVE.includes(t.state));

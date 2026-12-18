@@ -4,6 +4,12 @@ export const STUDIO_TARGETS = Object.freeze({'note4-nd4a': 'NOTE4', 'next-zxa': 
 const LEVELS = Object.freeze({static: '静态检查', simulated: '模拟执行', browser_wasm: '浏览器 Wasm', native_device: '实体设备'});
 const own = (object, key) => object && Object.hasOwn(object, key);
 
+export function unifiedStarterSpec(starter, capabilities, appId = crypto.randomUUID().replaceAll('-', '').slice(0, 8)) {
+  const base = list(capabilities?.templates).find(item => item?.id === 'js')?.configuration;
+  if (base?.schema_version !== 1 || base.kind !== 'js' || base.template?.id !== 'js' || !base.js || starter?.unified_project?.version !== 1 || !/^[a-z0-9]{8}$/.test(appId)) return null;
+  return {...structuredClone(base), title: starter.title, js: {...structuredClone(base.js), app_id: appId, source: ''}, unified_project: structuredClone(starter.unified_project)};
+}
+
 export function matchingTargetRecord(record, work, target) {
   return !!record && own(STUDIO_TARGETS, target) && record.work_id === work?.id &&
     Number.isSafeInteger(record.rev) && record.rev === work?.rev && record.target === target;
