@@ -127,6 +127,18 @@ try {
     assert.deepEqual(checked.verified_actions, ['main ok → detail', 'detail ok → main', 'detail up → main', 'detail tap(25,271) → main']);
     const broken = await verify(source.replace('on_key("up");', 'return;'));
     assert.match(broken.layout_errors[0], /Interaction detail tap.*Frozen Playtest frame/);
+    const asyncSource = source.replace('screen=screen==="detail"?"main":"detail";on_start();',
+      'net.request({key:"action",url:"https://example.test/action"});')
+      + 'function on_net(k,st,b){if(st===200){screen=screen==="detail"?"main":"detail";on_start();}}';
+    const asyncSpec = {js: {source: asyncSource.replace('if(k==="up"&&screen==="detail")',
+      'if(k==="down"){screen="detail";on_start();}if(k==="up"&&screen==="detail")'), refresh: 'fast'}};
+    const verifyAsync = mockNet => api.runCheckDirect(asyncSpec, mockNet, {appLayout});
+    assert.deepEqual((await verifyAsync({action: {body: {}}})).verified_actions, checked.verified_actions);
+    assert.deepEqual((await verifyAsync({'*': {body: {}}})).verified_actions, checked.verified_actions);
+    for (const mockNet of [undefined, {action: {status: 404}}]) {
+      assert.match((await verifyAsync(mockNet)).layout_errors[0], /Interaction main ok.*Frozen Playtest frame/);
+    }
+    console.log('ok review: action replay delivers keyed and wildcard mock responses without treating failed requests as navigation');
     console.log('ok SDK and navigation: six components render; unreachable return and dead tap rejected; device paths replayed');
   }
 

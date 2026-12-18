@@ -121,11 +121,12 @@ function assertScreenFit(v: Note4Vm, where: string) {
   }
 }
 
-function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
+function replay(v: Note4Vm, spec: any, steps: PlaytestStep[], mockNet?: MockNetMap) {
   const bundle = spec.js.files ? bundleProject(spec.js) : undefined;
   const source = bundle?.source ?? spec.js.source;
   assertSdkSource(source, spec.js.sdk_abi);
-  const src = (steps.some(step => step.type === 'net_mock') ? mockNetPreamble(spec.js.conn_mode) : '') +
+  const fixtures = mockNet && Object.keys(mockNet).length ? mockNet : undefined;
+  const src = (fixtures || steps.some(step => step.type === 'net_mock') ? mockNetPreamble(spec.js.conn_mode) : '') +
     sdkPreamble(spec.js.sdk_abi) + buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
   const prefixLines = src.slice(0, src.length - source.length).split('\n').length - 1;
   const locate = bundle ? (line: number) => {
@@ -148,6 +149,29 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     if (result !== 0) fail(where, v.log(), src, locate);
     for (const request of v.netQueue) checkPublicRequest(request, spec);
     assertScreenFit(v, where);
+  };
+  const drainNetwork = () => {
+    if (!network && !fixtures) {
+      if (v.netQueue.length > 8) throw Error('Playtest network queue exceeds eight pending requests');
+      return;
+    }
+    let delivered = 0;
+    while (v.netQueue.length) {
+      if (delivered++ >= 8) throw Error('Playtest network queue exceeds eight callbacks per step');
+      const request = v.netQueue.shift()!;
+      const {key} = request;
+      const responses = network ? network.responses : fixtures;
+      const response = responses && (Object.hasOwn(responses, key) ? responses[key] :
+        !network && Object.hasOwn(responses, '*') ? responses['*'] : undefined);
+      if (network?.online && !response) throw Error('Missing online Playtest fixture for request: ' + key);
+      if (!network && !response) continue;
+      const body = response?.body;
+      const status = network ? response?.status ?? 0 : Number.isInteger(response?.status) ? Number(response?.status) : 200;
+      const payload = typeof body === 'string' ? body :
+        network ? body === undefined ? '' : JSON.stringify(body) : JSON.stringify(body ?? {});
+      checkPublicResponse(checkPublicRequest(request, spec), status, payload);
+      invoke('on_net', () => v.net(key, status, network ? payload : payload.slice(0, 65536)));
+    }
   };
   const frame = (step?: PlaytestStep) => {
     const presented = v.dirty();
@@ -183,6 +207,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   try {
     v.setClock(PLAYTEST_EPOCH_MS);
     invoke('on_start', () => v.start(src, {}, mode, spec.js.asset ? 64 : (spec.js.photos?.length ?? 0)));
+    if (fixtures) drainNetwork();
     initial = frame();
     if (!initial.non_blank) throw Error('Blank Playtest frame');
     for (const step of steps) {
@@ -198,20 +223,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
           break;
         case 'net_mock': network = step; break;
       }
-      if (network) {
-        let delivered = 0;
-        while (v.netQueue.length) {
-          if (delivered++ >= 8) throw Error('Playtest network queue exceeds eight callbacks per step');
-          const request = v.netQueue.shift()!;
-          const {key} = request;
-          const response = network.responses && Object.hasOwn(network.responses, key) ? network.responses[key] : undefined;
-          if (network.online && !response) throw Error('Missing online Playtest fixture for request: ' + key);
-          const body = response?.body;
-          const text = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
-          checkPublicResponse(checkPublicRequest(request, spec), response?.status ?? 0, text);
-          invoke('on_net', () => v.net(key, response?.status ?? 0, text));
-        }
-      } else if (v.netQueue.length > 8) throw Error('Playtest network queue exceeds eight pending requests');
+      drainNetwork();
       const measured = frame(step);
       evidence.push({index: index + 1, type: step.type, ...measured});
       if (!measured.non_blank) throw Error('Blank Playtest frame');
@@ -532,7 +544,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   if (layout?.screens.some(screen => screen.actions)) {
     const root = layout.screens[0].id;
     for (const action of interactionCases(layout)) {
-      const result = replay(v, spec, action.steps);
+      const result = replay(v, spec, action.steps, mockNet);
       if (result.initial && result.initial.state?.screen !== root) {
         layoutErrors.push(`Interaction: on_start must render screen "${root}" and on_playtest_state() must return its actual ID as screen.`);
         break;
