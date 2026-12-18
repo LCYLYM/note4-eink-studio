@@ -26,12 +26,14 @@ function finishGateSummary(report: any) {
     : 'WASM Finish Gate passed; no Playtest regressions declared';
 }
 
-async function verifyPlanAtRevision(plan: PlanStep[], work: any, report: any, live: () => void) {
+type VerifiedPlanStep = PlanStep & {legacy_finish_gate?: true};
+
+async function verifyPlanAtRevision(s: any, plan: VerifiedPlanStep[], work: any, report: any, live: () => void) {
   const files = work.spec.js?.files;
   const suite = parsePlaytestSuite(files?.['tests/playtest.json']);
   const passed = new Set<string>(report.js?.regression_cases ?? []);
   for (const step of plan) {
-    if (step.status === 'done' && step.verified_rev === work.rev) passed.add(step.verify_case);
+    if (step.status === 'done' && step.verified_rev === work.rev && !step.legacy_finish_gate) passed.add(step.verify_case);
   }
   const verified = [];
   for (const step of plan) {
@@ -39,7 +41,15 @@ async function verifyPlanAtRevision(plan: PlanStep[], work: any, report: any, li
       verified.push(step);
       continue;
     }
-    if (!passed.has(step.verify_case) && (files || step.verify_case !== 'finish_gate')) {
+    if (step.verify_case === 'finish_gate') {
+      const previousJs = files && !step.legacy_finish_gate && step.verified_rev !== undefined && step.verified_rev !== work.rev
+        ? s.get('revision', work.id + ':' + step.verified_rev)?.spec.js : undefined;
+      if (!files || step.legacy_finish_gate || (previousJs && !previousJs.files)) {
+        verified.push({...step, verified_rev: work.rev, legacy_finish_gate: true as const});
+        continue;
+      }
+    }
+    if (!passed.has(step.verify_case)) {
       const test = suite.find(test => test.id === step.verify_case);
       if (!test) throw Error('Unknown plan verify_case: ' + step.verify_case);
       live();
@@ -313,7 +323,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           }
           if (task.plan?.length) {
             if (!checked?.ok) throw Error('Finish Gate failed for the project plan');
-            task.plan = await verifyPlanAtRevision(task.plan, latest, checked, live);
+            task.plan = await verifyPlanAtRevision(s, task.plan, latest, checked, live);
             live();
           }
           for (const serviceId of touched) {
@@ -404,7 +414,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   const step = plan.find(step => step.id === args.id)!;
                   const report = await s.checkWork(auth.id, current.id, current.rev, auth.works);
                   if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
-                  plan = await verifyPlanAtRevision(plan, current, report, live);
+                  plan = await verifyPlanAtRevision(s, plan, current, report, live);
                   live();
                   const named = current.spec.js?.files ? 'Playtest verify_case passed: ' + step.verify_case + '; ' : '';
                   const green = await s.recordProjectGate(auth.id, current.id, current.rev, auth.works, 'green',

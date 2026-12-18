@@ -248,6 +248,38 @@ try {
     }
   }
   console.log('ok plan revisions: next-step and final gates recheck earlier non-regression cases after edits; safe edits advance verification');
+
+  for (const scenario of ['convert', 'missing-case', 'named-finish-gate']) {
+    const baseline = {id: 'baseline', title: '验证旧版', verify_case: 'finish_gate'};
+    const namedFinishGate = scenario === 'named-finish-gate';
+    const missingCase = scenario === 'missing-case';
+    const {files: _files, ...legacyJs} = sample.js;
+    const legacy = platform.save(auth.id, {...sample, js: {...legacyJs, source}});
+    const stage = (id, action, base_rev) => ({name: 'plan_step', args: {id, action, base_rev}});
+    const convertedRev = legacy.rev + 1;
+    const next = {...nextStep, verify_case: missingCase || namedFinishGate ? 'finish_gate' : nextStep.verify_case};
+    const convertedSuite = namedFinishGate ? JSON.stringify({cases: [...JSON.parse(suite).cases,
+      {id: 'finish_gate', regression: false, steps: [{type: 'key', key: 'ok', expect: {state: {score: 99}}}]},
+    ]}) : suite;
+    const converted = await round('conversion-' + scenario, [
+      {name: 'plan', args: {steps: [baseline, next]}},
+      stage('baseline', 'start', legacy.rev), stage('baseline', 'verify', legacy.rev),
+      {name: 'patch_fields', args: {work_id: legacy.id, base_rev: legacy.rev,
+        changes: {'js.files': {'ui.js': source, 'tests/playtest.json': convertedSuite}}}},
+      stage('next', 'start', convertedRev), stage('next', 'verify', convertedRev),
+      ...(scenario === 'convert' ? ['完成。'] : ['完成。', '完成。', '完成。']),
+    ], legacy.id);
+    const latest = platform.work(auth.id, legacy.id);
+    assert.equal(latest.rev, convertedRev);
+    assert.equal(converted.plan[0].status, 'done');
+    assert.equal(converted.state, scenario === 'convert' ? 'completed' : 'paused', converted.error);
+    assert.equal(latest.last_green_rev, scenario === 'convert' ? convertedRev : legacy.rev);
+    if (scenario !== 'convert') {
+      const failure = converted.steps.find(s => s.tool === 'plan_step' && s.result.ok === false);
+      assert.match(failure.result.error, missingCase ? /Unknown plan verify_case: finish_gate/ : /Playtest verify_case finish_gate failed/);
+    }
+  }
+  console.log('ok plan conversion: verified legacy Finish Gate milestones survive conversion without bypassing new named Playtests');
   console.log('V2.2 M5 PASS: multi-step Playtest and locked regressions on the real NOTE4 WASM worker.');
 } finally {
   storage.close();
