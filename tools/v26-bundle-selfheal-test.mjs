@@ -253,6 +253,19 @@ try {
   const largeResult = boundToolResult({ok: true, path: 'ui.js', text: '\\'.repeat(24000)});
   assert.equal(largeResult.path, 'ui.js');
   assert.ok(largeResult.truncated && largeResult.preview.length > 0 && Buffer.byteLength(JSON.stringify(largeResult)) <= 16384);
+  assert.deepEqual(boundToolResult({}), {});
+  const diagnostics = {ok: false, failed_step: 12, error: 'Playtest state mismatch: score', revision: 9,
+    einkSummary: {fullCount: 3, ghostingRisk: false, coachingHints: ['改成局部刷新']}, coachingHints: ['检查分数']};
+  const playtestResult = {steps: [{frame: '墨'.repeat(12000)}], ...diagnostics};
+  const trimmed = boundToolResult(playtestResult);
+  assert.equal(trimmed.truncated, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(trimmed)) <= 16384);
+  for (const [key, value] of Object.entries(diagnostics)) assert.deepEqual(trimmed[key], value);
+  const tight = boundToolResult(playtestResult, 64);
+  assert.equal(tight.ok, false);
+  assert.equal(tight.failed_step, 12);
+  assert.ok(Buffer.byteLength(JSON.stringify(tight)) <= 64);
+  console.log('ok review: long Playtest results keep failure and e-ink diagnostics within the byte budget');
   console.log('ok Agent round: deterministic budget, pinned wiki and constraints, compacted history and paired tool results');
 
   const helperBefore = {'logic.js': 'function paint() {}\nfunction redraw() { paint(); }'};

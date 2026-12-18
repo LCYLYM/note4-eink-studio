@@ -59,7 +59,7 @@ export function toolReceipt(value: any) {
     'ok', 'id', 'rev', 'state', 'revision', 'error', 'code', 'next_action',
     'checks', 'results', 'byte_length', 'source_bytes', 'edits_applied',
     'changed_fields', 'build_id', 'service_id', 'fingerprint', 'network', 'hardware',
-    'path', 'start', 'end', 'total_lines', 'finish_gate_passed', 'engine_check', 'plan', 'last_green_rev', 'next_suggestions', 'failed_step', 'einkSummary', 'changeset',
+    'path', 'start', 'end', 'total_lines', 'finish_gate_passed', 'engine_check', 'plan', 'last_green_rev', 'next_suggestions', 'failed_step', 'einkSummary', 'coachingHints', 'changeset',
   ];
   const out: Record<string, any> = Object.fromEntries(
     keep.filter(k => value[k] !== undefined).map(k => [k, value[k]])

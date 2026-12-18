@@ -93,19 +93,40 @@ function summarize(blocks: any[][], previous: Summary = []): Summary {
 
 export function boundToolResult(result: any, maxBytes = 16384) {
   if (textBytes(result) <= maxBytes) return result;
-  const safe: Record<string, unknown> = {
-    ok: result?.ok !== false, truncated: true, code: result?.code ?? 'RESULT_TRUNCATED',
-    next_action: 'Use a smaller read or a more specific query for the remaining data.',
+  const safe: Record<string, unknown> = {};
+  const keep = (target: Record<string, unknown>, key: string, value: unknown) => {
+    target[key] = value;
+    if (textBytes(safe) > maxBytes) delete target[key];
   };
-  for (const key of ['error', 'id', 'rev', 'path', 'start', 'end', 'total_lines', 'current_rev']) {
+  const hints = (value: unknown) => Array.isArray(value)
+    ? value.filter((hint): hint is string => typeof hint === 'string').slice(0, 8).map(hint => hint.slice(0, 240))
+    : undefined;
+  keep(safe, 'ok', result?.ok !== false);
+  keep(safe, 'truncated', true);
+  for (const key of ['failed_step', 'revision', 'error', 'id', 'rev', 'path', 'start', 'end', 'total_lines', 'current_rev']) {
     const value = result?.[key];
-    if (typeof value === 'number' || typeof value === 'string') safe[key] = typeof value === 'string' ? value.slice(0, 240) : value;
+    if (typeof value === 'number' || typeof value === 'string') keep(safe, key, typeof value === 'string' ? value.slice(0, 240) : value);
   }
+  if (result?.einkSummary && typeof result.einkSummary === 'object') {
+    const summary: Record<string, unknown> = {};
+    keep(safe, 'einkSummary', summary);
+    if (safe.einkSummary) {
+      const coaching = hints(result.einkSummary.coachingHints);
+      if (coaching) keep(summary, 'coachingHints', coaching);
+      for (const [key, value] of Object.entries(result.einkSummary)) {
+        if ((typeof value === 'number' || typeof value === 'boolean') && key !== '__proto__') keep(summary, key, value);
+      }
+    }
+  }
+  const coaching = hints(result?.coachingHints);
+  if (coaching) keep(safe, 'coachingHints', coaching);
+  keep(safe, 'code', typeof result?.code === 'string' ? result.code.slice(0, 240) : 'RESULT_TRUNCATED');
+  keep(safe, 'next_action', 'Use a smaller read or a more specific query for the remaining data.');
   const preview = typeof result?.text === 'string' ? result.text : JSON.stringify(result);
   let size = Math.min(preview.length, maxBytes);
   while (size > 0) {
-    safe.preview = preview.slice(0, size);
-    if (textBytes(safe) <= maxBytes) break;
+    keep(safe, 'preview', preview.slice(0, size));
+    if (safe.preview !== undefined) break;
     size = Math.floor(size / 2);
   }
   return safe;
