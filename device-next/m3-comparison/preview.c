@@ -95,6 +95,7 @@ static void cups(const Band *band, unsigned count, unsigned target) {
     if (dy > 40) dy = 40;
     unsigned w = dx - (dx >= 8 ? dx / 4 : dx >= 4 ? 1 : 0);
     unsigned h = dy - (dy >= 5 ? 2 : 0);
+    unsigned fill_top = h > 3 ? 2 : 1;
     unsigned inset = w >= 8 ? 1 : 0;
     unsigned i = 0;
     for (unsigned r = 0; r < rows; r++) {
@@ -107,7 +108,7 @@ static void cups(const Band *band, unsigned count, unsigned target) {
             rect(band, x + w - inset - 1, y + 1, 1, h - 1, 0);
             rect(band, x + inset, y + h - 1, w - 2 * inset, 1, 0);
             if (i < count && h > 2 && w - 2 * inset > 2)
-                rect(band, x + inset + 1, y + 2, w - 2 * inset - 2, h - 2, 0);
+                rect(band, x + inset + 1, y + fill_top, w - 2 * inset - 2, h - 1 - fill_top, 0);
         }
     }
 }

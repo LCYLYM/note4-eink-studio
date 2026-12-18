@@ -12,6 +12,7 @@ export function cupLayout(target, width, height) {
 export function matchesCupGauge(pixel, count, target, x, y, width, height, white) {
   const [columns, dx, dy, w, h, rows] = cupLayout(target, width, height);
   const base = Math.floor(target / rows), extra = target % rows;
+  const fillTop = h > 3 ? 2 : 1;
   for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) {
     const r = Math.floor(row / dy), length = base + (r < extra ? 1 : 0);
     const offset = col - (rows > 1 ? Math.floor((columns - length) * dx / 2) : 0);
@@ -20,7 +21,7 @@ export function matchesCupGauge(pixel, count, target, x, y, width, height, white
     const rim = cy === 0 && cx < w;
     const body = cy > 0 && cy < h && cx >= inset && cx < w - inset;
     const ink = r < rows && column >= 0 && column < length && (rim || (body &&
-      (cx === inset || cx === w - inset - 1 || cy === h - 1 || (index < count && cy >= 2))));
+      (cx === inset || cx === w - inset - 1 || cy === h - 1 || (index < count && cy >= fillTop))));
     if (pixel(x + col, y + row) !== (ink ? 0 : white)) return false;
   }
   return true;

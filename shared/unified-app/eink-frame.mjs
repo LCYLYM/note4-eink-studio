@@ -25,6 +25,7 @@ function drawNumber(x, y, value) {
 function drawCups(count, target) {
   var grid = cupLayout(target, 380, 24);
   var w = grid[3], h = grid[4], inset = w >= 8 ? 1 : 0;
+  var fillTop = h > 3 ? 2 : 1;
   var rows = grid[5], j = 0;
   for (var r = 0; r < rows; r++) {
     var length = Math.floor(target / rows) + (r < target % rows ? 1 : 0);
@@ -35,7 +36,7 @@ function drawCups(count, target) {
       ui.rect(x + inset, y + 1, 1, h - 1, 0);
       ui.rect(x + w - inset - 1, y + 1, 1, h - 1, 0);
       ui.rect(x + inset, y + h - 1, w - 2 * inset, 1, 0);
-      if (j < count && h > 2 && w - 2 * inset > 2) ui.rect(x + inset + 1, y + 2, w - 2 * inset - 2, h - 2, 0);
+      if (j < count && h > 2 && w - 2 * inset > 2) ui.rect(x + inset + 1, y + fillTop, w - 2 * inset - 2, h - 1 - fillTop, 0);
     }
   }
 }

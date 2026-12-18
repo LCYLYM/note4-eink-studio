@@ -122,6 +122,17 @@ try {
     source: unified.spec.js.source.replace('drawCups(screen.count, screen.target)', 'drawCups(0, screen.target)')}};
   const noFill = await note4TargetFrame(compile(emptyCups, 'blocking-cup-test').bytes.buffer, starter.unified_project.definition);
   assert.deepEqual(noFill.checks, checkIds.map((id, i) => ({id, status: i < 4 ? 'pass' : 'fail'})));
+  for (const goal of [49, 999]) {
+    const definition = structuredClone(waterV1);
+    Object.assign(definition.params.dailyTarget, {default: goal, max: goal});
+    const large = await json(call('/works', {spec: {...spec, unified_project: {...starter.unified_project, definition}}}), 201);
+    const result = await note4TargetFrame(compile(large.spec, 'large-cup-test').bytes.buffer, definition);
+    assert.deepEqual(result.checks, checkIds.map(id => ({id, status: 'pass'})));
+    const unchanged = {...large.spec, js: {...large.spec.js,
+      source: large.spec.js.source.replace('drawCups(screen.count, screen.target)', 'drawCups(0, screen.target)')}};
+    const empty = await note4TargetFrame(compile(unchanged, 'empty-large-cup-test').bytes.buffer, definition);
+    assert.equal(empty.checks.at(-1).status, 'fail', 'a still-empty cup must fail at goal ' + goal);
+  }
   const touching = {...unified.spec, js: {...unified.spec.js,
     source: unified.spec.js.source.replace('drawCups(screen.count, screen.target);',
       'drawCups(screen.count, screen.target); ui.rect(10, 126, 1, 4, 0);')}};
