@@ -26,7 +26,7 @@ function drawCups(count, target) {
   var grid = cupLayout(target, 380, 24);
   var w = grid[3], h = grid[4], inset = w >= 8 ? 1 : 0;
   for (var j = 0; j < target; j++) {
-    var x = 10 + j % grid[0] * grid[1], y = 114 + Math.floor(j / grid[0]) * grid[2];
+    var x = 10 + j % grid[0] * grid[1], y = 130 + Math.floor(j / grid[0]) * grid[2];
     ui.rect(x, y, w, 1, 0);
     ui.rect(x + inset, y + 1, 1, h - 1, 0);
     ui.rect(x + w - inset - 1, y + 1, 1, h - 1, 0);
@@ -45,22 +45,22 @@ function drawLegacy(screen) {
         ui.rect(10, 31, 380, 1, 0);
         break;
       case 'metric':
-        ui.text(10, 34, block.text, 1, 0, 380);
-        drawNumber(10, 50, screen.count + ' / ' + screen.target);
+        ui.text(10, 38, block.text, 1, 0, 380);
+        drawNumber(10, 58, screen.count + ' / ' + screen.target);
         break;
       case 'progress':
-        ui.text(10, 98, block.text, 1, 0, 380);
+        ui.text(10, 110, block.text, 1, 0, 380);
         drawCups(screen.count, screen.target);
         break;
       case 'text':
-        ui.text(10, 138, block.text, 1, 0, 380);
+        ui.text(10, 158, block.text, 1, 0, 380);
         break;
       case 'actionList':
         for (var j = 0; j < block.items.length; j++) {
-          var y = 154 + j * 28;
+          var y = 179 + j * 24;
           var selected = j === screen.focus;
-          if (selected) ui.rect(10, y, 380, 26, 0);
-          ui.text(18, y + 4, block.items[j].label, 1, selected ? 15 : 0, 364);
+          if (selected) ui.rect(10, y, 380, 22, 0);
+          ui.text(18, y + 3, block.items[j].label, 1, selected ? 15 : 0, 364);
         }
         break;
     }

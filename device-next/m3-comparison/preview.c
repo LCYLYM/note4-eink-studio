@@ -59,7 +59,7 @@ static unsigned decimal(char *out, unsigned value) {
 }
 
 static void number_line(const Band *band, unsigned x, unsigned y, const char *line) {
-    if ((y + 48) * band->height / 800 <= band->y ||
+    if ((y + 64) * band->height / 800 <= band->y ||
         y * band->height / 800 >= band->y + band->rows) return;
     for (; *line; line++) {
         unsigned index = *line == ' ' ? 11 : *line == '/' ? 10 : *line - '0';
@@ -67,9 +67,12 @@ static void number_line(const Band *band, unsigned x, unsigned y, const char *li
             unsigned i = row * 34 + col;
             unsigned alpha = (display[index].pixels[i / 2] >> (i % 2 ? 0 : 4)) & 15;
             unsigned gray = (17 - alpha) / 5;
-            if (gray < 3) rect(band, x + col, y + row, 1, 1, gray);
+            if (gray < 3) {
+                unsigned left = col * 4 / 3, top = row * 4 / 3;
+                rect(band, x + left, y + top, (col + 1) * 4 / 3 - left, (row + 1) * 4 / 3 - top, gray);
+            }
         }
-        x += display[index].advance;
+        x += display[index].advance * 4 / 3;
     }
 }
 
@@ -78,13 +81,13 @@ static void cups(const Band *band, unsigned count, unsigned target) {
     unsigned columns = (target + 7) / 8;
     if (columns < 8) columns = 8;
     unsigned rows = (target + columns - 1) / columns;
-    unsigned dx = 416 / columns, dy = 70 / rows;
-    if (dy > 46) dy = 46;
+    unsigned dx = 416 / columns, dy = 60 / rows;
+    if (dy > 40) dy = 40;
     unsigned w = dx - (dx >= 8 ? dx / 4 : dx >= 4 ? 1 : 0);
     unsigned h = dy - (dy >= 5 ? 2 : 0);
     unsigned inset = w >= 8 ? 1 : 0;
     for (unsigned i = 0; i < target; i++) {
-        unsigned x = 32 + i % columns * dx, y = 278 + i / columns * dy;
+        unsigned x = 32 + i % columns * dx, y = 290 + i / columns * dy;
         rect(band, x, y, w, 1, 0);
         rect(band, x + inset, y + 1, 1, h - 1, 0);
         rect(band, x + w - inset - 1, y + 1, 1, h - 1, 0);
@@ -104,9 +107,9 @@ static void draw(const Band *band, const WaterView *view) {
     rect(band, 32, 106, 416, 2, 0);
     text(band, 32, 134, 2, 0, labels->metric);
     number_line(band, 32, 178, line);
-    text(band, 32, 240, 2, 0, labels->progress);
+    text(band, 32, 250, 2, 0, labels->progress);
     cups(band, view->count, view->target);
-    text(band, 32, 355, 2, 0, labels->hint);
+    text(band, 32, 359, 2, 0, labels->hint);
     rect(band, 32, 404, 416, 2, 0);
 
     for (unsigned i = 0; i < labels->length; i++) {

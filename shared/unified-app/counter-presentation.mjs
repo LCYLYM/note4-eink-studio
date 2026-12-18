@@ -23,14 +23,29 @@ export function matchesCupGauge(pixel, count, target, x, y, width, height, white
   return true;
 }
 
-export function matchNumberLine(pixel, value, x, y, white) {
+export function matchNumberLine(pixel, value, x, y, white, enlarge = false) {
+  const scale = coordinate => enlarge ? Math.floor(coordinate * 4 / 3) : coordinate;
   return Array.from(value).every(char => {
     const [advance, bitmap] = displayGlyphs[char];
     for (let row = 0; row < 48; row++) for (let col = 0; col < advance; col++) {
       const gray = 15 - parseInt(bitmap[row * 34 + col], 16);
-      if (pixel(x + col, y + row) !== (white === 3 ? Math.floor((gray + 2) / 5) : gray)) return false;
+      const expected = white === 3 ? Math.floor((gray + 2) / 5) : gray;
+      for (let dy = scale(row); dy < scale(row + 1); dy++) {
+        for (let dx = scale(col); dx < scale(col + 1); dx++) {
+          if (pixel(x + dx, y + dy) !== expected) return false;
+        }
+      }
     }
-    x += advance;
+    x += scale(advance);
     return true;
   });
+}
+
+export function hasWhiteGaps(pixel, x, width, white, gaps) {
+  for (const [top, bottom] of gaps) {
+    for (let y = top; y < bottom; y++) {
+      for (let col = x; col < x + width; col++) if (pixel(col, y) !== white) return false;
+    }
+  }
+  return true;
 }

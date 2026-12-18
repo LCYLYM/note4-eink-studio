@@ -240,6 +240,8 @@ action labels with the correct focus match rendered glyphs), and
 `daily-counter.visible-count-change` (the entire number line and filled cup
 cells show 0, then 1, then 0). The water starter shows eight outlined cells at
 target 8; the grid reflows to one cell per target unit and fills up to the goal.
+The readable-content case also checks that blank rows separate the header,
+metric, number line, progress label, cups, and hint.
 Both runtimes compare actual frame pixels to expected text, not merely
 frame coverage or a pixel delta. A failed, absent, or `not_checked` case
 blocks replay acceptance even when an image is available. Older evidence
@@ -250,9 +252,10 @@ The count and target use one 48 px Inter 4.1 SemiBold line on both targets
 (34×48 glyph cells, 4-bit coverage, SIL OFL 1.1). Regenerate the subset with
 `python3 tools/build-counter-display.py > shared/unified-app/counter-display.mjs`
 using Pillow 12.0.0. The script pins the upstream font and notice hashes. Next
-quantizes the line to its four framebuffer grays; other labels still use the
+renders the full 48 px source cell at 4:3 scale to give digits about 48 px of
+visible height, and quantizes it to four framebuffer grays. Other labels still use the
 coarse 16×16 bitmap. The app-quality branch's face 4 is not embedded because
-the source and redistribution terms for that checked-in face aren't verified.
+its Avenir Next Demi Bold bitmaps have no redistribution notice in the repo.
 
 For a private local run, activate ESP-IDF 5.5.6 (ESP32-S3) and Emscripten
 4.0.15, then configure `NOTE_SDK_ROOT` to the unpacked **read-only C/C++

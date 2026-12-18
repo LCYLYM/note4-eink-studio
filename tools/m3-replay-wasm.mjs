@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 async function replay(snapshot) {
   const {readZxa} = await import('/sdk/zxa.js');
   const {matchesCounterText} = await import('/counter-glyphs.mjs');
-  const {matchNumberLine, matchesCupGauge} = await import('/counter-presentation.mjs');
+  const {hasWhiteGaps, matchNumberLine, matchesCupGauge} = await import('/counter-presentation.mjs');
   const font = new Uint8Array(await (await fetch('/counter-font')).arrayBuffer());
   const abi = await import('/sdk/app-abi.js');
   const {ids, startTime, scenario, expected} = snapshot
@@ -29,13 +29,15 @@ async function replay(snapshot) {
   const expect = (frame, str, x, y, scale, fg = 0, bg = 3) => !!frame && matchesCounterText(font,
     (px, py) => pixel(frame, px, py), str, x, y, scale, fg, bg);
   const countText = (frame, count, target) => !!frame && matchNumberLine(
-    (x, y) => pixel(frame, x, y), count + ' / ' + target, 32, 178, 3);
+    (x, y) => pixel(frame, x, y), count + ' / ' + target, 32, 178, 3, true);
   const cups = (frame, count, target) => !!frame && matchesCupGauge(
-    (x, y) => pixel(frame, x, y), count, target, 32, 278, 416, 70, 3);
+    (x, y) => pixel(frame, x, y), count, target, 32, 290, 416, 60, 3);
   const readable = (frame, labels, actions, count, target, focus) =>
+    !!frame && hasWhiteGaps((x, y) => pixel(frame, x, y), 32, 416, 3,
+      [[88, 106], [108, 134], [166, 178], [242, 250], [282, 290], [350, 359], [391, 404]]) &&
     expect(frame, labels[0], 32, 40, 3) && expect(frame, labels[1], 32, 134, 2) &&
     countText(frame, count, target) &&
-    expect(frame, labels[2], 32, 240, 2) && (!labels[3] || expect(frame, labels[3], 32, 355, 2)) &&
+    expect(frame, labels[2], 32, 250, 2) && (!labels[3] || expect(frame, labels[3], 32, 359, 2)) &&
     actions.length > 0 &&
     actions.every((label, i) => expect(frame, label, 78, 438 + i * 68, 2, i === focus ? 3 : 0, i === focus ? 0 : 3));
 

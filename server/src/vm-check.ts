@@ -1,7 +1,7 @@
 import wasm from '../../wasm/note4_vm.wasm';
 import {encode as encodePng} from 'fast-png';
 import {declarationFrameSource} from '../../shared/unified-app/eink-frame.mjs';
-import {matchNumberLine, matchesCupGauge} from '../../shared/unified-app/counter-presentation.mjs';
+import {hasWhiteGaps, matchNumberLine, matchesCupGauge} from '../../shared/unified-app/counter-presentation.mjs';
 import {Note4Vm} from '../../web/vm.js';
 import {fontData} from './font';
 import {ensureVoiceComponentSource, buildFontPreamble} from './compiler';
@@ -91,16 +91,18 @@ export async function note4TargetFrame(bytes: ArrayBuffer, definition?: any) {
       const goal = definition.params[definition.stateSchema.targetParam].default;
       const pixels = (frame: Uint8Array) => (x: number, y: number) => frame[y * sdkScreen.width + x];
       const count = (frame: Uint8Array | undefined, n: number) =>
-        !!frame && matchNumberLine(pixels(frame), n + ' / ' + goal, 10, 50, 15);
+        !!frame && matchNumberLine(pixels(frame), n + ' / ' + goal, 10, 58, 15);
       const cups = (frame: Uint8Array | undefined, n: number) =>
-        !!frame && matchesCupGauge(pixels(frame), n, goal, 10, 114, 380, 24, 15);
+        !!frame && matchesCupGauge(pixels(frame), n, goal, 10, 130, 380, 24, 15);
       const hint = block('text')?.text;
       const readable = (frame: Uint8Array | undefined, n: number, focus: number) =>
+        !!frame && hasWhiteGaps(pixels(frame), 10, 380, 15,
+          [[24, 31], [32, 38], [54, 58], [106, 110], [126, 130], [154, 158], [174, 179]]) &&
         matches(frame, block('header').text, 10, 8, 1, 380) &&
-        matches(frame, block('metric').label, 10, 34, 1, 380) && count(frame, n) &&
-        matches(frame, block('progress').label, 10, 98, 1, 380) &&
-        (!hint || matches(frame, hint, 10, 138, 1, 380)) &&
-        actions.every(({label}, i) => matches(frame, label, 18, 158 + i * 28, 1, 364, i === focus));
+        matches(frame, block('metric').label, 10, 38, 1, 380) && count(frame, n) &&
+        matches(frame, block('progress').label, 10, 110, 1, 380) &&
+        (!hint || matches(frame, hint, 10, 158, 1, 380)) &&
+        actions.every(({label}, i) => matches(frame, label, 18, 182 + i * 24, 1, 364, i === focus));
       record(dailyCounterChecks[3], () => readable(initial, 0, 0) &&
         (increment === -1 || readable(incrementFrame, 1, increment)) &&
         (undo === -1 || increment === -1 || readable(undoFrame, 0, undo)));

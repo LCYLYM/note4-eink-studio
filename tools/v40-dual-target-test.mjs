@@ -90,13 +90,18 @@ try {
   assert.equal(unified.spec.js.app_id, initial.spec.js.app_id);
   const withoutText = {...unified.spec, js: {...unified.spec.js,
     source: 'function omitText(){}\n' + unified.spec.js.source.replaceAll('ui.text(', 'omitText(')
-      .replace('drawNumber(10, 50,', 'omitText(10, 50,')}};
+      .replace('drawNumber(10, 58,', 'omitText(10, 58,')}};
   const noGlyphs = await note4TargetFrame(compile(withoutText, 'blocking-visual-test').bytes.buffer, starter.unified_project.definition);
   assert.deepEqual(noGlyphs.checks, checkIds.map((id, i) => ({id, status: i < 3 ? 'pass' : 'fail'})));
   const emptyCups = {...unified.spec, js: {...unified.spec.js,
     source: unified.spec.js.source.replace('drawCups(screen.count, screen.target)', 'drawCups(0, screen.target)')}};
   const noFill = await note4TargetFrame(compile(emptyCups, 'blocking-cup-test').bytes.buffer, starter.unified_project.definition);
   assert.deepEqual(noFill.checks, checkIds.map((id, i) => ({id, status: i < 4 ? 'pass' : 'fail'})));
+  const touching = {...unified.spec, js: {...unified.spec.js,
+    source: unified.spec.js.source.replace('drawCups(screen.count, screen.target);',
+      'drawCups(screen.count, screen.target); ui.rect(10, 126, 1, 4, 0);')}};
+  const noGap = await note4TargetFrame(compile(touching, 'blocking-gap-test').bytes.buffer, starter.unified_project.definition);
+  assert.deepEqual(noGap.checks, checkIds.map((id, i) => ({id, status: i === 3 ? 'fail' : 'pass'})));
   assert.deepEqual((await json(call(rootPath))).spec.unified_project, starter.unified_project);
   assert.equal((await json(patch(initial.spec, rev), 400)).code, 'INVALID_REQUEST');
   assert.equal((await json(patch({...unified.spec, js: {...unified.spec.js, source: 'not generated'}}, rev), 400)).code, 'INVALID_REQUEST');
