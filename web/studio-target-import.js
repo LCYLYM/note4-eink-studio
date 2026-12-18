@@ -1,4 +1,4 @@
-import {targetChecksHtml} from './studio-targets.js?v=5';
+import {targetChecksHtml} from './studio-targets.js?v=6';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const key = context => JSON.stringify([context.userId, context.view, context.work?.id, context.work?.rev]);
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
