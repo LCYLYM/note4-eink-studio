@@ -9,7 +9,6 @@ const button = (action, text, disabled = false, solid = false) => `<button type=
 const feature = (cap, key) => cap?.v35?.version === 1 && cap.v35[key] === true;
 const title = mode => ({sdk: 'SDK 兼容', adapters: '联网接口', project: '导入工程'})[mode];
 const duration = ms => Number.isFinite(ms) && ms > 0 ? ms >= 60000 ? Math.round(ms / 60000) + ' 分钟' : Math.round(ms / 1000) + ' 秒' : '未声明';
-const location = file => clipped(file?.path) + (Number.isSafeInteger(file?.line) && file.line > 0 ? ':' + file.line : '');
 const errorLabel = error => ({MIGRATION_STALE: '作品或 SDK 已变化，请重新预检', MIGRATION_EXPIRED: '迁移预检已过期，请重新预检',
   IMPORT_STALE: '导入预览已失效，请重新预览', IMPORT_EXPIRED: '导入预览已过期，请重新预览',
   SDK_UNSUPPORTED_ABI: '当前 SDK ABI 不支持此迁移，请查看兼容诊断', UNSUPPORTED: '当前服务不支持此操作',
@@ -29,8 +28,43 @@ export function migrationCanApply(proposal, target, cap, now = Date.now()) {
     Number.isFinite(proposal.expires_at) && proposal.expires_at > now;
 }
 
-function hintsHtml(hints) {
-  return array(hints).map(hint => `<li><b>${clipped(hint.subject || hint.api || hint.code)}</b>${hint.path ? `<code>${location(hint)}</code>` : ''}<span>${clipped(hint.fix || hint.replacement)}</span></li>`).join('');
+function sdkFindings({files, compatibility, fix_hints} = {}) {
+  const rows = [];
+  const add = item => {
+    if (!item || typeof item !== 'object') return;
+    const api = typeof (item.api || item.subject) === 'string' ? item.api || item.subject : '';
+    const path = typeof item.path === 'string' ? item.path : '';
+    const line = Number.isSafeInteger(item.line) && item.line > 0 ? item.line : null;
+    const same = rows.find(row => row.path === path && row.line === line && row.api === api);
+    if (same) {
+      if (typeof item.code === 'string') same.code = item.code;
+      if (!same.replacement && typeof item.replacement === 'string') same.replacement = item.replacement;
+    } else rows.push({path, line, api, code: item.code, replacement: typeof item.replacement === 'string' ? item.replacement : ''});
+  };
+  for (const item of array(compatibility)) add(item);
+  for (const item of array(fix_hints)) add(item);
+  for (const file of array(files)) {
+    if (!file?.path || rows.some(row => row.path === file.path && (!file.line || row.line === file.line))) continue;
+    add(file);
+  }
+  return rows;
+}
+
+function sdkFindingsHtml(proposal) {
+  const rows = sdkFindings(proposal);
+  if (!rows.length) return proposal.status === 'verified' ? '<p class="small">只更新 SDK 版本，源码不变。</p>' : '';
+  const labels = {SDK_DEPRECATED_API: '弃用接口', SDK_REMOVED_API: '已移除接口', SDK_UNKNOWN_API: '未知接口', SDK_UNSUPPORTED_ABI: '不支持的版本'};
+  const instructions = {SDK_DEPRECATED_API: '改用当前 SDK 中的接口。', SDK_REMOVED_API: '先替换已移除的接口。',
+    SDK_UNKNOWN_API: '检查名称，使用已声明的 SDK 接口。', SDK_UNSUPPORTED_ABI: '请使用兼容范围内的 ABI；不会自动换版。'};
+  return `<ul class="ecosystem-diagnostics sdk-findings" aria-label="SDK 改动与诊断">${rows.map(row => {
+    const label = Object.hasOwn(labels, row.code) ? labels[row.code] : row.api ? '接口替换' : '涉及文件';
+    const path = row.path === 'source' ? '源码' : row.path || '当前工程';
+    const where = clipped(path) + (row.line ? ' · 第 ' + row.line + ' 行' : '');
+    const instruction = Object.hasOwn(instructions, row.code) ? instructions[row.code] : row.api ? '请检查 SDK 兼容说明。' : '请核对该文件。';
+    return `<li data-sdk-finding><div class="sdk-finding-location"><span>位置 · ${where}</span><small>${label}</small></div>
+      ${row.api ? `<div class="sdk-finding-change"><code>${clipped(row.api)}</code>${row.replacement ? `<span>改为</span><code>${clipped(row.replacement)}</code>` : ''}</div>` : ''}
+      ${row.replacement ? '' : `<span class="small">${instruction}</span>`}</li>`;
+  }).join('')}</ul>`;
 }
 
 export function ecosystemHtml(state, context, now = Date.now()) {
@@ -76,10 +110,10 @@ export function ecosystemHtml(state, context, now = Date.now()) {
     ${!feature(state.cap, 'sdk_migration') ? '<p>当前服务未支持迁移预检；不会自动修改 ABI。</p>' : `${button('previewMigration', p ? '重新预检' : '预检迁移至 ABI ' + sdk?.abi, blocked || state.consumed || from === sdk?.abi || !Number.isSafeInteger(sdk?.abi))}
     ${p ? `<section aria-label="迁移预案"><div class="ecosystem-heading"><b>ABI ${p.from_abi} → ${p.to_abi}</b><span>${evidence[p.evidence] || '尚未验证'}</span></div>
       <p class="small">${p.status === 'verified' ? '只在确认后保存为新修订；不发布到设备。' : '只提供诊断，不会应用未验证的修改。'}</p>
-      <ul class="ecosystem-diagnostics">${array(p.files).map(file => `<li><code>${location(file)}</code></li>`).join('')}${array(p.compatibility).map(item => `<li><code>${location(item)}</code><span>${clipped(item.api)}${item.replacement ? ' → ' + clipped(item.replacement) : ''}</span></li>`).join('')}${hintsHtml(p.fix_hints)}</ul>
+      ${sdkFindingsHtml(p)}
       ${p.status === 'verified' ? button('applyMigration', '确认迁移并保存新修订', blocked || state.consumed || !migrationCanApply(p, state.target, state.cap, now), true) : ''}
       ${p.expires_at <= now && !state.consumed ? '<p class="small">预案已过期，请重新预检。</p>' : ''}</section>` : ''}`}
-    ${state.hints?.length ? `<ul class="ecosystem-diagnostics">${hintsHtml(state.hints)}</ul>` : ''}`;
+    ${state.hints?.length ? sdkFindingsHtml({fix_hints: state.hints}) : ''}`;
 }
 
 function targetOf(context) { return {view: context.view, userId: context.userId, work_id: context.work?.id, rev: context.work?.rev, sdk_abi: context.work?.spec?.js?.sdk_abi}; }

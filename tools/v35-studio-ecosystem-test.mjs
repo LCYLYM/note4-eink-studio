@@ -128,6 +128,26 @@ function ecosystemHarness() {
     setApi: fn => { handler = fn; }, get defaultApi() { return handler; }, setTime: value => { clock = value; }};
 }
 assert.equal(migrationCanApply(proposal(), {rev: 3, sdk_abi: 3}, cap, 0), true);
+{
+  const context = {view: 'app', userId: 'owner', work: {id: 'one', rev: 3}};
+  const p = {...proposal(), files: [{path: 'source', line: 1}],
+    compatibility: [{path: 'source', line: 1, api: 'ui.refresh', replacement: 'ui.present'}],
+    fix_hints: [{path: 'source', line: 1, subject: 'ui.refresh', code: 'SDK_DEPRECATED_API', replacement: 'ui.present', fix: 'Use ui.present instead.'}]};
+  const state = {mode: 'sdk', target: {view: 'app', userId: 'owner', work_id: 'one', rev: 3}, cap, proposal: p};
+  let html = ecosystemHtml(state, context, 0);
+  assert.equal((html.match(/data-sdk-finding/g) || []).length, 1, 'files, compatibility and hint for one call render as one finding');
+  assert.match(html, /位置 · 源码 · 第 1 行/);
+  assert.match(html, /弃用接口/);
+  assert.match(html, /ui.refresh<\/code><span>改为<\/span><code>ui.present/);
+  assert.doesNotMatch(html, /source:1|Use ui.present instead/);
+  p.fix_hints.push({...p.fix_hints[0], line: 4});
+  html = ecosystemHtml(state, context, 0);
+  assert.equal((html.match(/data-sdk-finding/g) || []).length, 2, 'different call sites retain separate findings');
+  p.fix_hints.push({subject: 'ui.other', code: 'SDK_UNKNOWN_API', fix: 'English internal advice'});
+  html = ecosystemHtml(state, context, 0);
+  assert.match(html, /未知接口/); assert.match(html, /使用已声明的 SDK 接口/);
+  assert.doesNotMatch(html, /English internal advice/);
+}
 for (const mutate of [p => { p.evidence = 'not_checked'; }, p => { p.source_rev++; }, p => { p.from_abi = 2; }, p => { p.to_abi = 9; },
   p => { p.migration_token = ''; }, p => { p.expires_at = 0; }, p => { p.requires_approval = false; }]) {
   const p = proposal(); mutate(p); assert.equal(migrationCanApply(p, {rev: 3, sdk_abi: 3}, cap, 0), false);

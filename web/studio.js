@@ -7,7 +7,7 @@ import {adapterSdkStatus, sdkPreamble} from './sdk-compat.js';
 import {lineageHtml} from './lineage.js?v=2';
 import {createApiAdapter} from './api-adapter.js';
 import {createDevicePublisher} from './device-publish.js?v=2';
-import {createStudioEcosystem} from './studio-ecosystem.js';
+import {createStudioEcosystem} from './studio-ecosystem.js?v=2';
 import {verifyPublishArtifact} from './device-transfer.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 

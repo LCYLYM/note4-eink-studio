@@ -498,6 +498,12 @@ canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
 .ecosystem-diagnostics { list-style:none; padding:0; font-size:13px; }
 .ecosystem-diagnostics li { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 12px; padding-block:6px; }
 .ecosystem-diagnostics li>span { flex-basis:100%; color:var(--muted); }
+.sdk-findings li { display:block; padding-block:12px; border-block-start:1px solid var(--line); }
+.sdk-finding-location,.sdk-finding-change { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 10px; }
+.sdk-finding-location { margin-bottom:8px; color:var(--muted); font-size:12px; }
+.sdk-finding-location small { margin-left:auto; }
+.sdk-finding-change { font-size:13px; }
+.sdk-finding-change>span { color:var(--muted); }
 .ecosystem-adapters dl { display:grid; grid-template-columns:64px minmax(0,1fr); gap:8px; font-size:12px; line-height:1.7; }
 .ecosystem-adapters dt { color:var(--muted); }
 .ecosystem-adapters dd { margin:0; overflow-wrap:anywhere; }
