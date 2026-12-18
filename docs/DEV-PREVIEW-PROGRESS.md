@@ -94,3 +94,40 @@
 ### 下一步：M4
 
 实现服务端串行录音上传，按 64 ms 分片和请求总体 4,096 B 的约束重组与去重，覆盖超时、重传、乱序和丢片。用可替换 ASR 契约与离线测试；私密链接和二维码共用导入校验，真实服务与录音效果另验。
+
+## M4：录音上传网关与私密导入
+
+- 基线：`9b7f26e`（M3）；离线环境 Node.js `v24.21.0`。新增端点仅在 `/api/note-next/`，不改旧 NOTE4 固件协议。
+- [录音网关](../server/src/note-next-voice.ts)：设备认证后以 `POST /api/note-next/voice/chunk` 串行上传。`X-Recording-Id`、`X-Request-Id`、`X-Seq`（从 0 起）放在请求头；最后一片带 `X-Eof: 1` 和 `X-Total-Chunks`。`application/octet-stream` 请求体为 16 kHz、16-bit LE 单声道 PCM，每片 64 ms / 2,048 B，末片可更短但必须为偶数字节。每段最多 250 片；同设备只允许一个前台流。末片到达后 ACK 带 `missing` 以便补齐；凑齐才打包 WAV 并交给 ASR。
+- 4,096 B 限额按 Worker 可见的完整 URL、HTTP 请求行及头部（含换行）、实际流式读取正文合计；为缺失的 Host / Content-Length 预留额度。Worker 无法观察代理归一化前的头或底层帧，发送端仍须约束其实际 HTTP 请求。`POST /api/note-next/voice/cancel` 使用相同设备凭据和录音 ID，请求体为空。
+- 上传空闲 60 秒、ASR 最多 20 秒；完成、取消或过期清理内存 PCM。相同录音及请求 ID 重传返回同一 ACK；终态 ACK 在进程内保留 60 秒，不持久化录音或文字。SQLite 只记 ASR 尝试的设备 ID、录音 ID 和 120 秒过期时间，避免进程重启后同录音再次提交；进程重启不会恢复尚未完成的 PCM 或文字。客户端不得复用录音 ID。
+- [私密链接和 QR 导入](../server/src/note-next-share.ts)：同源 `POST /api/note-next/shares/create` 接收 `{kind:"declarative",definition,ttlSeconds}`，须持有者认证。返回 `link` 与完全相同的 `qrPayload`；客户端把此文本编码成二维码，粘贴或扫码均调用同一个 `POST /api/note-next/shares/import`（`{link}`）。`POST /api/note-next/shares/revoke` 只允许持有者。随机凭证放 URL 片段，不进入 HTTP URL，SQLite 只存凭证哈希。只接收配置来源且通过 M2 验证的最多 16 KiB 声明；能力限显示、按键、触控、应用本地 KV 和时钟，拒绝联网、麦克风、私有文件及原生载荷。不生成公开目录；本阶段不提供二维码图像或浏览器导入页面。
+
+### 已实跑看到
+
+| 命令 | 预期 | 实测与证据 |
+| --- | --- | --- |
+| `node tools/m4-gateway-share-test.mjs` | 同一 Worker 路由离线测试串行、预算、重传、乱序、丢片、清理、WAV 合约及私密导入策略。 | `M4 PASS: NOTE next Worker routes, offline ASR adapter/mock and private import policy; no live ASR.` [断言与输入](../tools/m4-gateway-share-test.mjs)；使用内存 SQLite、固定时钟、虚构凭据及模拟传输。 |
+| `npm run check` | TypeScript 检查通过。 | `tsc --noEmit` 退出码 0。 |
+| `node tools/m3-run-host.mjs` | 三条主机路线通过 M3。 | `M3 PASS: 8/8 scenarios, 18 state/display checkpoints per variant; Host C only.` |
+| `node tools/m2-water-replay.mjs` | 统一声明 / 旧机 ES5 和 WASM 回放不变。 | `M2 PASS: 8/8 scenarios; unified reference runtime + ES5 sandbox + legacy NOTE4 WASM`。 |
+| `node tools/scan-templates.mjs --check` | 旧库清单符合源码。 | 网站模板 48，README 一致，缺失与重复均为空。 |
+
+### 测出失败
+
+- 预期负例：4,097 B 和违规长度返回 413；并发 POST 返回 409；丢片报告缺失序号，过期或取消的录音不触发 ASR。越权来源、过期/撤销链接、组件/能力越权、原生、超长、篡改及畸形声明均被拒绝。
+- 首次类型检查发现 Workers 类型要求显式 `ignoreBOM`，且空定时器不能传给 `clearTimeout`；已修正并复跑。
+
+### 未真跑过
+
+- 实机待验：两代兼容、48 款作品、安装更新回退、断电持久化、墨水刷新与触控、录音质量、弱网重传、内存峰值、功耗和长时稳定性。
+- 未连接真实 DeepSeek ASR，未部署 Worker，未用摄像头扫描实体二维码。离线仅验证 multipart WAV 合约和扫码文本与粘贴链接走同一校验。
+
+### 外部卡住
+
+- 真实 ASR 需在可信服务端配置 `NOTE_NEXT_ASR_ENDPOINT`（HTTPS DeepSeek ASR 接口）及 `NOTE_NEXT_ASR_TOKEN`（部署密钥），真实服务可用性及凭据授权未验；未配置时上传返回 503。生产私密导入需要固定的 HTTPS `NOTE_NEXT_SHARE_ORIGIN`，仅允许该来源；本地开发允许本机来源。
+- 新机交叉编译工具链及实机验收仍见 [M3 工具链审计](m3-abc-comparison.md)，不阻塞 M5 离线实现。
+
+### 下一步：M5
+
+只留「说」「写」两个许愿入口；用确定性本地 Agent 状态机管理草稿、组件选择及隔离前后预览，确认才写入、取消不改原作、保存可撤销，并覆盖离线手动流程及异常恢复。
