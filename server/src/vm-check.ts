@@ -64,10 +64,16 @@ export type VmCheckOptions = {steps?: PlaytestStep[]; lockedPlaytest?: string};
 const PLAYTEST_DEVICE_LIMIT_MS = 750;
 const PLAYTEST_EPOCH_MS = Date.UTC(2026, 0, 1);
 
+function mockNetPreamble(connMode: string | undefined) {
+  return 'var N4_RELAY="https://sandbox.note4.invalid/api/relay/mock";\n' +
+    (connMode === 'apikey' ? 'var SECRET="sandbox-mock-key";\n' : 'var SECRET=N4_RELAY;\n');
+}
+
 function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   const bundle = spec.js.files ? bundleProject(spec.js) : undefined;
   const source = bundle?.source ?? spec.js.source;
-  const src = buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
+  const src = (steps.some(step => step.type === 'net_mock') ? mockNetPreamble(spec.js.conn_mode) : '') +
+    buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
   const prefixLines = src.slice(0, src.length - source.length).split('\n').length - 1;
   const locate = bundle ? (line: number) => {
     const location = resolveBundleLine(bundle, line - prefixLines);
@@ -375,12 +381,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   let mockTested = 0;
   let mockSketch: string | undefined;
   if (mockNet && typeof mockNet === 'object' && Object.keys(mockNet).length > 0) {
-    const mockPreamble =
-      'var N4_RELAY="https://sandbox.note4.invalid/api/relay/mock";\n' +
-      (spec.js.conn_mode === 'apikey'
-        ? 'var SECRET="sandbox-mock-key";\n'
-        : 'var SECRET="https://sandbox.note4.invalid/api/relay/mock";\n');
-    activeSrc = mockPreamble + jsSrc;
+    activeSrc = mockNetPreamble(spec.js.conn_mode) + jsSrc;
     timed(() => v.start(activeSrc, {}, mode, frames), 'on_start(mock_net)', true);
     v.dirty();
     const queued = v.netQueue.splice(0);

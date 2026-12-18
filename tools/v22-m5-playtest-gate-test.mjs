@@ -25,6 +25,27 @@ try {
   const {Platform, defaults, runAgent, runPlaytest} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
   const auth = {id: 'dev-user', works: null};
+  const relaySource = [
+    'var relay=typeof N4_RELAY==="string"?N4_RELAY:"", status=-1, value=1;',
+    'function draw(){ui.clear(15);ui.rect(20,20,20+value,30,0);ui.present();}',
+    'function request(){if(relay)net.request({key:"relay",url:relay});}',
+    'function on_start(){request();draw();}',
+    'function on_key(){request();}',
+    'function on_net(key,s,body){status=s;value=s===200?JSON.parse(body).value:2;draw();}',
+    'function on_playtest_state(){return JSON.stringify({status:status,value:value,relay:relay});}',
+  ].join('\n');
+  const relaySpec = {js: {source: relaySource, conn_mode: 'relay', relay_url: 'https://example.invalid/private'}};
+  const relayed = await runPlaytest(relaySpec, [
+    {type: 'net_mock', online: true, responses: {relay: {status: 200, body: {value: 6}}},
+      expect: {changed: true, state: {status: 200, value: 6}}},
+    {type: 'net_mock', online: false},
+    {type: 'key', key: 'ok', expect: {state: {status: 0, value: 2}}},
+  ]);
+  assert.equal(relayed.ok, true, relayed.error);
+  assert.match(relayed.initial.state.relay, /^https:\/\/sandbox\.note4\.invalid\//);
+  const noMock = await runPlaytest(relaySpec, [{type: 'key', key: 'ok', expect: {changed: false, state: {relay: '', status: -1}}}]);
+  assert.equal(noMock.ok, true, noMock.error);
+  console.log('ok relay replay: sandbox URL queues startup request; fixtures deliver online payload and offline status');
   const source = [
     'var score = 1, now = 0, epoch = Date.now(), touch = "", status = -1;',
     'function draw(){ui.clear(15);ui.rect(20,20,20+score,30,0);ui.present();}',
