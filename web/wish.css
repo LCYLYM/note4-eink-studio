@@ -1,0 +1,32 @@
+:root{color-scheme:light;background:#f8f7f3;color:#19251f;font:16px/1.5 system-ui,-apple-system,"PingFang SC",sans-serif}
+*{box-sizing:border-box}
+body{margin:0}
+main{min-height:100svh;display:grid;place-items:center;padding:24px}
+section{width:min(100%,480px)}
+.entries{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;width:min(100%,350px);margin-inline:auto}
+button,input,select{font:inherit;color:inherit}
+button,input,select{border:1px solid #a9b2a8;border-radius:10px;background:#fff}
+button{padding:8px 14px;min-height:44px;cursor:pointer}
+button:hover:not(:disabled){background:#eef3ed;border-color:#5b7364}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #37644c;outline-offset:3px}
+button:disabled{opacity:.4;cursor:default}
+.entries button{display:grid;place-content:center;justify-items:center;gap:10px;aspect-ratio:1.16;font-size:1.25rem;border-radius:20px}
+svg{width:1.6em;height:1.6em;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.icon{display:grid;place-items:center;padding:7px 10px}
+.icon svg{width:20px;height:20px}
+h1{font-size:1.4rem;margin:0 0 14px}
+p{margin:8px 0}
+form,.bar,.choice{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+form{margin:10px 0}
+label{display:grid;gap:4px;flex:1;min-width:8rem}
+input,select{width:100%;min-height:44px;padding:6px 8px}
+.bar{margin-top:16px}
+[aria-pressed="true"],.primary{background:#273e32;color:#fff;border-color:#273e32}
+button[aria-pressed="true"]:hover,button.primary:hover{background:#384f42;color:#fff}
+.error{color:#8b3027}
+.device{margin:12px 0;border:1px solid #9fac9f;border-radius:12px;padding:16px;background:#eeefe7;color:#1e3026;min-height:12rem}
+.device time{display:block;color:#49564b;font-size:.85rem;text-align:right}
+.device strong{font-size:1.6rem}
+.device progress{display:block;width:100%;accent-color:#3c614c}
+.device ol{padding-left:24px;margin:6px 0}
+.device li[aria-current="true"]{font-weight:700}

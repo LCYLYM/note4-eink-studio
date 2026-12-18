@@ -1,0 +1,275 @@
+import {createLocalAgent, waterTracker} from './wish-agent.js';
+
+const root = document.querySelector('#wish');
+const storageKey = 'note-next-wish-official-v1';
+const agent = createLocalAgent({
+  seed: waterTracker,
+  now: Date.now,
+  store: {
+    read: () => JSON.parse(localStorage.getItem(storageKey)),
+    write: value => localStorage.setItem(storageKey, JSON.stringify(value))
+  }
+});
+
+const paths = {
+  say: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11v1a7 7 0 0 0 14 0v-1 M12 19v3 M9 22h6',
+  write: 'M4 20l4-1L20 7a2.1 2.1 0 0 0-3-3L5 16z M15 6l3 3',
+  up: 'M6 15l6-6 6 6',
+  down: 'M6 9l6 6 6-6'
+};
+const messages = {
+  read: '无法读取原作，请重试。', voice: '没能识别语音。', wish: '请输入 1 至 18 个字。',
+  edit: '修改无效，草稿未变。', proposal: '提案无效，草稿未变。', preview: '无法预览，原作未变。',
+  write: '保存失败，原作未变。', undo: '撤销失败，原作未变。', conflict: '原作已在别处修改，请重新打开。'
+};
+const componentNames = {header: '标题', metric: '杯数', progress: '进度', text: '说明', actionList: '按键'};
+let recognition = null, manual = false;
+
+function node(tag, text) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', paths[name]);
+  svg.append(path);
+  return svg;
+}
+
+function button(label, click, options = {}) {
+  const el = node('button');
+  el.type = 'button';
+  if (options.icon) el.append(icon(options.icon));
+  if (options.iconOnly) el.setAttribute('aria-label', label);
+  else el.append(label);
+  if (options.pressed !== undefined) el.setAttribute('aria-pressed', options.pressed);
+  if (options.className) el.className = options.className;
+  el.disabled = !!options.disabled;
+  el.addEventListener('click', click);
+  return el;
+}
+
+function send(type, fields = {}) {
+  const state = agent.dispatch({type, ...fields});
+  if (state.phase !== 'voice') stopVoice();
+  render(state);
+  return state;
+}
+
+function stopVoice() {
+  const previous = recognition;
+  recognition = null;
+  previous?.abort();
+}
+
+function speak(type) {
+  stopVoice();
+  const state = send(type);
+  if (state.phase !== 'voice' || state.error) return;
+  const SpeechRecognition = globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition;
+  const id = state.voiceId;
+  if (!SpeechRecognition || !navigator.onLine) {
+    send('VOICE_ERROR', {id});
+    return;
+  }
+  try {
+    const current = recognition = new SpeechRecognition();
+    current.lang = 'zh-CN';
+    current.onresult = event => {
+      if (recognition !== current) return;
+      recognition = null;
+      send('VOICE_RESULT', {id, text: event.results[0][0].transcript});
+    };
+    current.onerror = current.onend = () => {
+      if (recognition !== current) return;
+      recognition = null;
+      send('VOICE_ERROR', {id});
+    };
+    current.start();
+  } catch {
+    recognition = null;
+    send('VOICE_ERROR', {id});
+  }
+}
+
+function actions(...buttons) {
+  const bar = node('div');
+  bar.className = 'bar';
+  bar.append(...buttons);
+  return bar;
+}
+
+function command(label, type, options, fields) {
+  return button(label, () => send(type, fields), options);
+}
+
+function field(label, control) {
+  const element = node('label', label);
+  element.append(control);
+  return element;
+}
+
+function input(value, type = 'text') {
+  const element = node('input');
+  element.type = type;
+  element.value = value;
+  element.required = true;
+  if (type === 'text') element.maxLength = 18;
+  return element;
+}
+
+function form(fields, caption, submit) {
+  const element = node('form');
+  const save = node('button', caption);
+  element.append(...fields, save);
+  element.addEventListener('submit', event => {
+    event.preventDefault();
+    submit();
+  });
+  return element;
+}
+
+function renderManual(panel, {draft, selection}) {
+  const list = node('div');
+  list.className = 'choice';
+  draft.components.forEach((component, index) => {
+    list.append(command(componentNames[component.type], 'SELECT', {pressed: selection === index}, {index}));
+  });
+  panel.append(list);
+  const component = draft.components[selection];
+  if (component) {
+    panel.append(actions(
+      command('上移组件', 'MOVE', {icon: 'up', iconOnly: true, className: 'icon', disabled: selection === 0}, {delta: -1}),
+      command('下移组件', 'MOVE', {icon: 'down', iconOnly: true, className: 'icon', disabled: selection === draft.components.length - 1}, {delta: 1})
+    ));
+    if (component.type === 'actionList') {
+      const labels = {increment: '加一', undo: '撤销', setParam: '调整', save: '保存'};
+      component.items.forEach((item, index) => {
+        const title = input(item.label), action = node('select');
+        for (const [key, value] of Object.entries(draft.actions)) {
+          if (value.op === 'crossDayRollover') continue;
+          const text = value.op === 'setParam' ? '调整 ' + (value.delta > 0 ? '+' : '') + value.delta : labels[value.op];
+          const option = node('option', text);
+          option.value = key;
+          action.append(option);
+        }
+        action.value = item.action;
+        panel.append(form([field('按键 ' + (index + 1), title), field('动作', action)], '应用',
+          () => send('ACTION', {index, label: title.value, action: action.value})));
+      });
+    } else {
+      const title = input(component.text ?? component.label);
+      panel.append(form([field(componentNames[component.type], title)], '应用', () => send('LABEL', {text: title.value})));
+      if (component.type === 'text') panel.append(command('移除说明', 'REMOVE_TEXT'));
+    }
+    if (component.type === 'metric' || component.type === 'progress') {
+      const key = draft.stateSchema.targetParam, param = draft.params[key], target = input(param.default, 'number');
+      target.min = param.min;
+      target.max = param.max;
+      target.step = 1;
+      panel.append(form([field('默认目标', target)], '应用', () => send('PARAM', {key, value: target.valueAsNumber})));
+    }
+  }
+  if (!draft.components.some(c => c.type === 'text')) panel.append(actions(command('添加说明', 'ADD_TEXT')));
+}
+
+function renderPreview(panel, state) {
+  panel.append(actions(
+    command('改前', 'SIDE', {pressed: state.side === 'before'}, {side: 'before'}),
+    command('改后', 'SIDE', {pressed: state.side === 'after'}, {side: 'after'})
+  ));
+  const screen = node('div');
+  screen.className = 'device';
+  screen.setAttribute('aria-live', 'polite');
+  if (state.day !== null) screen.append(node('time', new Date(state.day * 86400000).toISOString().slice(0, 10)));
+  for (const block of state.screen.blocks) {
+    switch (block.type) {
+      case 'header': screen.append(node('h2', block.text)); break;
+      case 'metric': {
+        const row = node('p', block.text + ' ');
+        row.append(node('strong', state.screen.count + ' / ' + state.screen.target));
+        screen.append(row);
+        break;
+      }
+      case 'progress': {
+        const progress = node('progress');
+        progress.max = state.screen.target;
+        progress.value = state.screen.count;
+        screen.append(field(block.text, progress));
+        break;
+      }
+      case 'text': screen.append(node('p', block.text)); break;
+      case 'actionList': {
+        const list = node('ol');
+        block.items.forEach((item, index) => {
+          const li = node('li', item.label);
+          if (state.screen.focus === index) li.setAttribute('aria-current', 'true');
+          list.append(li);
+        });
+        screen.append(list);
+        break;
+      }
+    }
+  }
+  panel.append(screen, actions(
+    command('预览上一项', 'TRY', {icon: 'up', iconOnly: true, className: 'icon'}, {key: 'up'}),
+    command('预览下一项', 'TRY', {icon: 'down', iconOnly: true, className: 'icon'}, {key: 'down'}),
+    command('试按', 'TRY', {}, {key: 'ok'})
+  ), actions(command('返回编辑', 'BACK'), command('取消', 'CANCEL'), command('确认保存', 'CONFIRM', {className: 'primary'})));
+}
+
+function render(state) {
+  const panel = node('section');
+  root.replaceChildren(panel);
+  if (state.phase === 'blank') {
+    const entries = node('div');
+    entries.className = 'entries';
+    entries.append(button('说', () => { manual = false; speak('SAY'); }, {icon: 'say'}),
+      button('写', () => { manual = false; send('WRITE'); }, {icon: 'write'}));
+    panel.className = 'entries-panel';
+    panel.append(entries);
+  } else {
+    const title = {voice: '说', draft: manual ? '编辑' : '写', preview: '试试看', saved: '已保存', restored: '已撤销'};
+    panel.append(node('h1', title[state.phase]));
+  }
+  if (state.error) {
+    const error = node('p', messages[state.error]);
+    error.className = 'error';
+    error.setAttribute('role', 'alert');
+    panel.append(error);
+  }
+  if (state.phase === 'voice') {
+    if (!state.error) {
+      const status = node('p', '正在听…');
+      status.setAttribute('role', 'status');
+      panel.append(status);
+    }
+    panel.append(actions(...(state.error ? [button('重试', () => speak('RETRY_VOICE'))] : []),
+      command('改用写', 'SWITCH_TO_WRITE'), command('取消', 'CANCEL')));
+  } else if (state.phase === 'draft') {
+    let applyWish = () => true;
+    if (manual) renderManual(panel, state);
+    else {
+      const wish = input(state.draft.components.find(c => c.type === 'header').text);
+      applyWish = () => wish.value === state.draft.components.find(c => c.type === 'header').text ||
+        !send('WISH', {text: wish.value}).error;
+      panel.append(form([field('想写什么', wish)], '采用', applyWish));
+    }
+    panel.append(actions(button(manual ? '写' : '手动编辑', () => {
+      if (applyWish()) { manual = !manual; render(agent.view()); }
+    }), command('取消', 'CANCEL'), button('预览', () => {
+      if (applyWish()) send('PREVIEW');
+    }, {className: 'primary'})));
+  } else if (state.phase === 'preview') {
+    renderPreview(panel, state);
+  } else if (state.phase === 'saved' || state.phase === 'restored') {
+    panel.append(actions(...(state.phase === 'saved' ? [command('撤销保存', 'UNDO')] : []), command('完成', 'CLOSE')));
+  }
+}
+
+render(agent.view());

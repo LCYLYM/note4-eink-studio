@@ -23,6 +23,7 @@ const {copyFile}=await import('node:fs/promises');for(const f of ['sandbox-pool.
 const {Platform}=await import(pathToFileURL(path.join(stateDir,'platform.mjs')).href+'?v='+Date.now());
 const storage=createStorage(path.join(stateDir,'platform.sqlite'));const {db,ctx,pending}=storage;let platform;
 const env={safeFetch,modelFetch,hostMetrics:async()=>{const {poolStats}=await import(pathToFileURL(path.join(stateDir,'sandbox-pool.mjs')).href);return {memory:process.memoryUsage(),cpu:process.cpuUsage(),uptime_s:process.uptime(),sandbox:poolStats()};},DEV_MODE:process.env.NOTE4_LEGACY_DEV==='true'?'true':'false'};for(const key of ['API_TOKEN','DEVICE_TOKENS','MODEL_API_KEY','MODEL_BASE_URL','MODEL_NAME','MODEL_CANDIDATES','MODEL_BACKENDS_JSON','MODEL_THINKING','MODEL_MAX_CONCURRENT','MODEL_ROUTING','MAX_ACCOUNTS','MCP_GRANTS','BOOTSTRAP_TOKEN','APP_SEAL_KEY','SSO_ISSUER','SSO_CLIENT_ID','SSO_KEY_ID','SSO_REDIRECT_URI','SSO_CLIENT_HMAC_SECRET'])if(process.env[key])env[key]=process.env[key];
+for(const key of ['NOTE_NEXT_ASR_ENDPOINT','NOTE_NEXT_ASR_TOKEN','NOTE_NEXT_SHARE_ORIGIN'])if(process.env[key])env[key]=process.env[key];
 if(env.APP_SEAL_KEY)env.APP_SEAL_KEY=String(env.APP_SEAL_KEY).trim();
 if(!env.APP_SEAL_KEY){const keyFile=path.join(stateDir,'seal.key');try{env.APP_SEAL_KEY=(await readFile(keyFile,'utf8')).trim();}catch{env.APP_SEAL_KEY=randomBytes(32).toString('hex');await writeFile(keyFile,env.APP_SEAL_KEY,{mode:0o600});}}
 if(!/^[0-9a-f]{64}$/i.test(env.APP_SEAL_KEY))throw Error('APP_SEAL_KEY must be 64 hex chars');
@@ -52,7 +53,7 @@ const server=createServer(async(req,res)=>{
       return res.end(bytes);
     }
     let received=0;
-    const limit=(url.pathname==='/api/releases'||url.pathname==='/api/ai-cred/asr')?4*1024*1024:1500000;
+    const limit=url.pathname.startsWith('/api/note-next/voice/')?4096:(url.pathname==='/api/releases'||url.pathname==='/api/ai-cred/asr')?4*1024*1024:1500000;
     let body;
     if(!['GET','HEAD'].includes(req.method)){
       if(inFlightBodies>=24){res.writeHead(503,{'Content-Type':'application/json','Connection':'close','Retry-After':'1'});return res.end(JSON.stringify({error:'服务繁忙，请稍后重试',code:'HOST_BUSY'}));}
