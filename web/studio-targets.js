@@ -24,7 +24,9 @@ export function targetEvidenceModel(record, work, target) {
       !matchingTargetRecord(build, work, target) || build.artifact?.digest !== evidence.digest) return null;
   const required = work.spec?.unified_project?.profile === 'daily-counter/v1' && ['simulated', 'browser_wasm'].includes(evidence.level)
     ? ['daily-counter.cold-start', 'daily-counter.increment', 'daily-counter.undo'] : [];
-  return {level: evidence.level, label: LEVELS[evidence.level], checks: list(evidence.checks),
+  if (work.spec?.unified_project?.profile === 'daily-counter/v1' && target === 'next-zxa' && evidence.level === 'browser_wasm') required.push('daily-counter.readable-content', 'daily-counter.visible-count-change');
+  const missing = required.filter(id => !list(evidence.checks).some(check => check?.id === id));
+  return {level: evidence.level, label: LEVELS[evidence.level], checks: [...list(evidence.checks), ...missing.map(id => ({id, status: 'not_checked'}))], missing,
     passed: Array.isArray(evidence.checks) && evidence.checks.length > 0 && evidence.checks.every(check => typeof check?.id === 'string' && check.status === 'pass') && required.every(id => evidence.checks.some(check => check.id === id && check.status === 'pass')),
     digest: typeof evidence.digest === 'string' && /^[a-f0-9]{64}$/.test(evidence.digest) ? evidence.digest : null,
     recorded_at: Number.isFinite(evidence.recorded_at) ? evidence.recorded_at : null};
@@ -119,7 +121,8 @@ const CHECK_NAMES = {source: '源文件', project: '统一工程', profile: '生
   native_device: '实体设备', device: '目标设备', transport: '连接方式', size: '安装包大小', state: '状态兼容', revision: '修订版本',
   target_available: '目标可用', package_digest: '安装包摘要', package_abi: '安装包 ABI', elf_payload: '原生 ELF 文件', wasm_payload: '浏览器 Wasm 文件',
   preview_frame: '预览帧', native_evidence: '真机证据', device_target_transport: '设备与连接', package_compatibility: '安装包兼容',
-  activation_history: '激活历史', state_compatibility: '状态兼容', 'daily-counter.cold-start': '冷启动', 'daily-counter.increment': '记录一次饮水', 'daily-counter.undo': '撤销一次记录'};
+  activation_history: '激活历史', state_compatibility: '状态兼容', 'daily-counter.cold-start': '冷启动', 'daily-counter.increment': '记录一次饮水', 'daily-counter.undo': '撤销一次记录',
+  'daily-counter.readable-content': '标题、计数与操作可读', 'daily-counter.visible-count-change': '计数变化可见'};
 function checksHtml(checks) {
   return `<ul class="target-checks">${list(checks).map(check => `<li><span>${esc(own(CHECK_NAMES, check?.id) ? CHECK_NAMES[check.id] : '目标检查')}${check?.code ? `<small>${esc(check.code)}</small>` : ''}</span><b>${({pass: '通过', fail: '未通过', not_checked: '未验证'})[check?.status] || '未验证'}</b></li>`).join('') || '<li>暂无检查记录</li>'}</ul>`;
 }

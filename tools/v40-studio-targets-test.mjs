@@ -65,7 +65,11 @@ for (const evidence of [{...record.evidence, rev: 3}, {...record.evidence, targe
 assert.equal(targetEvidenceModel(record, work, 'next-zxa').level, 'browser_wasm', 'browser evidence is never upgraded to hardware');
 const dailyWork = {...work, spec: {unified_project: {version: 1, profile: 'daily-counter/v1'}}};
 assert.equal(targetEvidenceModel(record, dailyWork, 'next-zxa').passed, false, 'absent named cases are not acceptance');
-const named = {...record, evidence: {...record.evidence, checks: ['cold-start', 'increment', 'undo'].map(id => ({id: 'daily-counter.' + id, status: 'pass'}))}};
+const named = {...record, evidence: {...record.evidence, checks: ['cold-start', 'increment', 'undo', 'readable-content', 'visible-count-change'].map(id => ({id: 'daily-counter.' + id, status: 'pass'}))}};
+const oldStateOnly = {...named, evidence: {...named.evidence, checks: named.evidence.checks.slice(0, 3)}};
+assert.equal(targetEvidenceModel(oldStateOnly, dailyWork, 'next-zxa').passed, false, 'state-only proof cannot accept an unreadable Next screen');
+assert.equal(targetEvidenceModel(oldStateOnly, dailyWork, 'next-zxa').missing.length, 2);
+assert.equal(targetEvidenceModel(oldStateOnly, dailyWork, 'next-zxa').checks.filter(c => c.status === 'not_checked').length, 2, 'absent visual cases are visible, not silently omitted');
 assert.equal(targetEvidenceModel(named, dailyWork, 'next-zxa').passed, true);
 assert.equal(targetEvidenceModel({...named, evidence: {...named.evidence, checks: named.evidence.checks.map((c, i) => i ? c : {...c, status: 'fail'})}}, dailyWork, 'next-zxa').passed, false);
 assert.equal(targetAgentState(context, 'next-zxa'), null, 'legacy green cannot certify Next');
