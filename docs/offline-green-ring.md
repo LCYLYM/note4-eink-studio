@@ -19,13 +19,24 @@ revision. Null slots are empty. `ring_version` is the durable generation.
 - `POST /api/devices/:id/green-ring/switch` (also used for rollback) takes
   `{expected_ring_version,expected_active_id,slot,target_id}`. All tokens
   must match the observed generation and identities, otherwise conflict (409).
-- `POST /api/devices/:id/green-ring/sync` takes
-  `{expected_device_head,expected_studio_head,base_id,choose:"device"|"studio"}`
-  to resolve a divergence explicitly. Head and common ancestor IDs must
-  match; an unrelated work or unproven ancestry cannot be reconciled.
-  No conflict decision implicitly marks device content green in Studio.
 
-The two POST routes are **unsupported (409)** for physical devices in this
-release, and never queue a firmware command. Use the simulator locally to
-exercise offline switching and reconciliation; neither its snapshot nor
-its sync plan is a physical action receipt.
+The switch route is **unsupported (409, `GREEN_RING_UNSUPPORTED`)** for
+physical devices in this release and never queues a command.
+
+## Sync inspection and decisions
+
+Studio has one sync UI contract: paired-device `GET /api/devices/:id/sync?work_id=<id>&transport=wifi|usb`
+and `POST /api/devices/:id/sync` (see the V3.4 paired-device publish/sync
+contract). GET is the source of `studio`, `device`, `base`, `allowed_actions`
+and the opaque `sync_token`; POST echoes that token with the selected
+`action: "push"|"pull"`, `work_id`, `transport`, and `request_id`.
+Do not synthesize actions or tokens from the green-ring snapshot. There is
+no separate `/green-ring/sync` endpoint.
+
+The simulator's lineage planner returns its own bounded `SyncPlan` with
+`device_head`, `studio_head`, `base_id`, conflict reason and
+`allowed_actions`. The simulator decision must echo the exact head and base
+IDs; these are not wire tokens. An unrelated work or unproven ancestry
+cannot be reconciled. Pull is a Studio proposal, not a source overwrite or a
+green result. Neither a simulator snapshot nor a sync plan is a physical
+action receipt.

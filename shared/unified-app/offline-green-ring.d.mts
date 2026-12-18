@@ -9,8 +9,9 @@ export type GreenRingSnapshot =
 export type GreenSwitch = {expected_ring_version: number; expected_active_id: string | null;
   slot: GreenSlot['slot']; target_id: string};
 export type SyncDecision = {expected_device_head: string; expected_studio_head: string;
-  base_id: string; choose: 'device' | 'studio'};
+  base_id: string; action: 'push' | 'pull'};
 export type SyncPlan =
-  | {status: 'in_sync' | 'publish_to_device' | 'propose_to_studio'; base_id: string | null; device_head: string; studio_head: string}
+  | {status: 'in_sync' | 'studio_ahead' | 'device_ahead'; base_id: string | null; device_head: string; studio_head: string;
+     allowed_actions: ('push' | 'pull')[]}
   | {status: 'conflict'; reason: 'diverged' | 'no_common_ancestor' | 'different_work';
-     base_id: string | null; device_head: string; studio_head: string};
+     base_id: string | null; device_head: string; studio_head: string; allowed_actions: ('push' | 'pull')[]};
