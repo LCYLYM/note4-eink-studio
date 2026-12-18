@@ -1,9 +1,10 @@
-export const APP_ICONS = ['check', 'back', 'next', 'up', 'down', 'play', 'pause', 'plus', 'close', 'clock', 'drop'] as const;
+export const APP_ICONS = ['check', 'back', 'next', 'up', 'down', 'play', 'pause', 'plus', 'close', 'clock', 'drop', 'gauge', 'chest', 'restart'] as const;
 export const APP_COMPONENTS = ['header', 'list', 'tabs', 'stat_card', 'dialog', 'key_hints'] as const;
 
-export const APP_UI_SOURCE = `function n4Icon(id,x,y,g){
-  function l(a,b,c,d){ui.line(x+a,y+b,x+c,y+d,g,2);}
-  function r(a,b,w,h){ui.rect(x+a,y+b,w,h,g);}
+export const APP_UI_SOURCE = `function n4Icon(id,x,y,g,s){
+  s=s===2?2:1;
+  function l(a,b,c,d){ui.line(x+a*s,y+b*s,x+c*s,y+d*s,g,2*s);}
+  function r(a,b,w,h){ui.rect(x+a*s,y+b*s,w*s,h*s,g);}
   if(id==='check'){l(3,8,7,12);l(7,12,13,4);}
   else if(id==='back'||id==='next'){var d=id==='back'?1:-1;l(8-4*d,8,8+3*d,3);l(8-4*d,8,8+3*d,13);}
   else if(id==='up'||id==='down'){var v=id==='up'?1:-1;l(8,8-4*v,3,8+3*v);l(8,8-4*v,13,8+3*v);}
@@ -11,8 +12,11 @@ export const APP_UI_SOURCE = `function n4Icon(id,x,y,g){
   else if(id==='pause'){r(4,3,3,10);r(10,3,3,10);}
   else if(id==='plus'){l(3,8,13,8);l(8,3,8,13);}
   else if(id==='close'){l(4,4,12,12);l(12,4,4,12);}
-  else if(id==='clock'){ui.rbox(x+1,y+1,14,14,7,g,2);l(8,5,8,8);l(8,8,11,9);}
+  else if(id==='clock'){ui.rbox(x+s,y+s,14*s,14*s,7*s,g,2*s);l(8,5,8,8);l(8,8,11,9);}
   else if(id==='drop'){l(8,2,3,9);l(3,9,5,13);l(5,13,11,13);l(11,13,13,9);l(13,9,8,2);}
+  else if(id==='gauge'){l(2,12,2,8);l(2,8,5,4);l(5,4,11,4);l(11,4,14,8);l(14,8,14,12);l(14,12,2,12);l(8,11,11,7);}
+  else if(id==='chest'){l(2,5,14,5);l(14,5,14,12);l(14,12,2,12);l(2,12,2,5);l(2,8,14,8);l(8,7,8,11);}
+  else if(id==='restart'){l(4,6,7,3);l(7,3,11,3);l(11,3,14,6);l(14,6,14,10);l(14,10,11,13);l(11,13,6,13);l(3,3,3,8);l(3,8,8,8);}
 }
 function n4Label(x,y,w,text,g,center){
   text=String(text).replace(/\\s+/g,' ');
@@ -57,7 +61,7 @@ function n4KeyHints(x,y,w,icon,action){ui.font('sans');if(icon)n4Icon(icon,x,y+2
 `;
 
 export const APP_UI_GUIDE = 'NOTE4 UI SDK（通过 get_ui_kit 取 ES5 源码并粘到源码或虚拟项目 UI 文件一次；不是固件全局函数）：' +
-  'n4Icon(id,x,y,g) 为 16×16 图标；n4Header(x,y,w,title,icon) 高≥24；n4List(x,y,w,h,items,top,selected) 每行40；' +
+  'n4Icon(id,x,y,g[,2]) 为 16×16 图标，传 2 放大至 32×32；n4Header(x,y,w,title,icon) 高≥24；n4List(x,y,w,h,items,top,selected) 每行40；' +
   'n4Tabs(x,y,w,items,selected) 高≥26；n4StatCard(x,y,w,h,value,caption) 高≥60，带说明高≥88；' +
   'n4Dialog(x,y,w,h,title,action,icon) 高≥78；n4KeyHints(x,y,w,icon,action) 高≥20。' +
   '熟悉的主操作优先用图标，不反复写「按确认键…」。含义不明显才配短动词；图标提示不阻塞验收。';

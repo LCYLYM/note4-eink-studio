@@ -221,6 +221,11 @@ const fail = (where: string, log: string, srcForCtx?: string, locate?: (line: nu
       msg += `\nHint: MicroQuickJS (strict ES5) identifiers and unquoted object keys MUST be ASCII (a-zA-Z0-9_$); quote Chinese keys like {'主题': val} or use ASCII keys like {topic: val}!`;
     }
   }
+  const helper = log.match(/ReferenceError: variable '(label|block|fit|prefix)' is not defined/)?.[1];
+  if (helper) {
+    const fix = `"${helper}" is example code, not an SDK function. Reuse an existing project function or add its complete ES5 definition and dependencies in the same edit. For a short fixed string, use ui.text directly.`;
+    throw finishError(msg + '\n' + fix, {code: 'JS_UNDEFINED_HELPER', subject: helper, fix});
+  }
   throw Error(msg);
 };
 
