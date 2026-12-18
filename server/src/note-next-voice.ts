@@ -8,11 +8,11 @@ export function nextResponse(value: unknown, status = 200) {
   return Response.json(value, {status, headers: {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}});
 }
 
-export async function boundedBody(request: Pick<Request, 'headers' | 'body'>, limit: number): Promise<Uint8Array<ArrayBuffer> | null> {
-  const length = request.headers.get('content-length');
+export async function boundedBody(source: Pick<Request, 'headers' | 'body'>, limit: number, mode: 'wire' | 'decoded' = 'wire'): Promise<Uint8Array<ArrayBuffer> | null> {
+  const length = mode === 'wire' ? source.headers.get('content-length') : null;
   if (limit < 0 || length !== null && (!/^\d+$/.test(length) || Number(length) > limit)) return null;
   const data = new Uint8Array(limit);
-  const reader = request.body?.getReader();
+  const reader = source.body?.getReader();
   if (!reader) return length !== null && Number(length) !== 0 ? null : data.subarray(0, 0);
   let used = 0;
   let timedOut = false;
@@ -65,7 +65,7 @@ export class DeepSeekAsrProvider implements AsrProvider {
       void result.body?.cancel().catch(() => {});
       throw new Error('ASR request failed');
     }
-    const data = await boundedBody(result, 16_384);
+    const data = await boundedBody(result, 16_384, 'decoded');
     const reply: unknown = data && JSON.parse(new TextDecoder('utf-8', {fatal: true, ignoreBOM: false}).decode(data));
     if (!reply || typeof reply !== 'object' || !('text' in reply) || typeof reply.text !== 'string') throw new Error('Invalid ASR response');
     return reply.text;

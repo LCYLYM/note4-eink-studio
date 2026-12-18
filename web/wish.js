@@ -23,6 +23,7 @@ const messages = {
   write: '保存失败，原作未变。', undo: '撤销失败，原作未变。', conflict: '原作已在别处修改，请重新打开。'
 };
 const componentNames = {header: '标题', metric: '杯数', progress: '进度', text: '说明', actionList: '按键'};
+const pendingActions = new Map();
 let recognition = null, manual = false;
 
 function node(tag, text) {
@@ -56,6 +57,8 @@ function button(label, click, options = {}) {
 
 function send(type, fields = {}) {
   const state = agent.dispatch({type, ...fields});
+  if (type === 'ACTION' && !state.error) pendingActions.delete(fields.index);
+  if (state.phase === 'blank' || state.phase === 'saved') pendingActions.clear();
   if (state.phase !== 'voice') stopVoice();
   render(state);
   return state;
@@ -150,7 +153,8 @@ function renderManual(panel, {draft, selection}) {
     if (component.type === 'actionList') {
       const labels = {increment: '加一', undo: '撤销', setParam: '调整', save: '保存'};
       component.items.forEach((item, index) => {
-        const title = input(item.label), action = node('select');
+        const pending = pendingActions.get(index);
+        const title = input(pending?.label ?? item.label), action = node('select');
         for (const [key, value] of Object.entries(draft.actions)) {
           if (value.op === 'crossDayRollover') continue;
           const text = value.op === 'setParam' ? '调整 ' + (value.delta > 0 ? '+' : '') + value.delta : labels[value.op];
@@ -158,7 +162,10 @@ function renderManual(panel, {draft, selection}) {
           option.value = key;
           action.append(option);
         }
-        action.value = item.action;
+        action.value = pending?.action ?? item.action;
+        const remember = () => pendingActions.set(index, {label: title.value, action: action.value});
+        title.addEventListener('input', remember);
+        action.addEventListener('input', remember);
         panel.append(form([field('按键 ' + (index + 1), title), field('动作', action)], '应用',
           () => send('ACTION', {index, label: title.value, action: action.value})));
       });
