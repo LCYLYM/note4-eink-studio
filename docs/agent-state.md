@@ -18,7 +18,7 @@ adapters may omit it; keep the current UI fallback.
 | `checkpoint.{revision,at}` | Persisted work revision and Unix time in milliseconds. |
 | `recovery[]` | Latest recovery events, oldest first. An event is `{round,at,kind,code?}`; `code` is machine-readable, not display copy. |
 | `follow_up?` | Post-completion evidence for the exact saved `target.{work_id,revision,evidence,require_green}`. Includes `status` (`pending`, `verified`, `blocked`, `stopped`), `last_known`, `stop_when`, `observe_until`, and optional `next_check_at`, `checked_at`, and `proposal`. Timestamps are Unix milliseconds. |
-| `repair?` | A paused editing task's bounded contract repair: `target.{work_id,revision}`, `status` (`guidance`, `pending`, `applied`, `rejected`, `stopped`), `requires_approval:true`, `files[]` (path/action), `diagnostics[]`, `evidence`, `proposed_at`, `expires_at`, and optional `applied_revision`. Independent of `follow_up`. |
+| `repair?` | A paused editing task's bounded contract repair: `proposal_id`, `target.{work_id,revision}`, `status` (`guidance`, `pending`, `applied`, `rejected`, `stopped`), `requires_approval:true`, `files[]` (path/action), `diagnostics[]`, `evidence`, `proposed_at`, `expires_at`, and optional `applied_revision`. Independent of `follow_up`. |
 
 Event kinds: `context_compacted`, `model_retry`, `tool_failed`,
 `changeset_rejected`, `changeset_rolled_back`, `interrupted`, `resumed`, and
@@ -62,11 +62,14 @@ no file contents or store keys are returned. Evidence is `not_checked`,
 Read the proposal via normal task GET/SSE. Only `pending` with
 `finish_gate_passed` is approvable. An explicit user decision sends
 `POST /api/ai/tasks/:id/repair/approve` or
-`POST /api/ai/tasks/:id/repair/reject` with `{"base_rev": N}` (the exact
-proposal target revision). Both return the normal task snapshot; stale or
+`POST /api/ai/tasks/:id/repair/reject` with `{"base_rev": N, "proposal_id": "..."}`
+(both must match the snapshot). Both return the normal task snapshot; stale or
 otherwise inapplicable decisions return HTTP 409. A `guidance` proposal has
 diagnostics only and can be dismissed, not automatically applied. An expired
 proposal is not actionable, even if the last snapshot still says `pending`.
-Approval reruns the isolated gate before saving one revision; it does not mark
-the user's acceptance plan or green revision complete. Never approve from a
-poll or an Agent tool. Existing `follow_up.proposal` remains advisory.
+Approval reruns the isolated gate before saving one revision. The task stays
+`paused` with `repair.status: "applied"` and `applied_revision`; refresh the
+work explicitly and offer resume for any outstanding acceptance. Rejection
+leaves the task paused with `repair.status: "rejected"` and no work change.
+Never approve from a poll or an Agent tool. Existing `follow_up.proposal`
+remains advisory.

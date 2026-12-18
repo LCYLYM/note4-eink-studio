@@ -45,6 +45,7 @@ export type AgentRepairDiagnostic = {
 };
 
 export type AgentRepair = {
+  proposal_id: string;
   target: {work_id: string; revision: number};
   status: 'guidance' | 'pending' | 'applied' | 'rejected' | 'stopped';
   requires_approval: true;
