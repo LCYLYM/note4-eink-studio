@@ -179,11 +179,15 @@ try {
   let officialText = JSON.stringify(latest), saved = 0;
   globalThis.document = {querySelector: () => page, createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag)};
   Object.defineProperty(globalThis, 'localStorage', {configurable: true, value: {
-    getItem: () => officialText, setItem: (_, value) => { officialText = value; saved++; },
+    getItem: key => key === 'note-next-wish-official-v1' ? officialText : null,
+    setItem: (_, value) => { officialText = value; saved++; },
   }});
   try {
     await import('../web/wish.js');
-    assert.deepEqual(find('button').map(button => button.children.at(-1)), ['说', '写']);
+    const entries = find('div').find(element => element.className === 'entries');
+    assert.deepEqual(find('button', entries).map(button => button.children.at(-1)), ['说', '写']);
+    assert.ok(versionControl('导入作品'));
+    assert.ok(versionControl('分享作品'));
     click('写');
     let input = find('input')[0];
     const compare = '对比版本 3', restore = '切换到版本 3';
