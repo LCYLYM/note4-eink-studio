@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "water-tracker",
+  "name": "喝水记录器",
+  "version": "2.0.0",
+  "minRuntime": { "note4-legacy": "2.0.0", "note-next": "1.0.0" },
+  "targets": ["note4-legacy", "note-next"],
+  "capabilities": ["display", "buttons", "storage", "clock"],
+  "params": { "dailyTarget": { "type": "integer", "default": 10, "min": 1, "max": 24 } },
+  "stateSchema": {
+    "version": 1,
+    "fields": { "count": "integer", "history": "dayRecords", "lastDate": "epochDayOrNull", "undoStack": "integerArray", "params": "parameterValues" },
+    "utcOffsetMinutes": 480,
+    "historyLimit": 60,
+    "targetParam": "dailyTarget"
+  },
+  "components": [
+    { "type": "header", "text": "喝水记录新版" },
+    { "type": "metric", "label": "今日杯数" },
+    { "type": "progress", "label": "饮水进度" },
+    { "type": "text", "text": "记得补水和休息" },
+    {
+      "type": "actionList",
+      "items": [
+        { "action": "increment", "label": "喝一杯" },
+        { "action": "undo", "label": "撤销" },
+        { "action": "raiseTarget", "label": "增加目标" },
+        { "action": "lowerTarget", "label": "减少目标" },
+        { "action": "save", "label": "保存" }
+      ]
+    }
+  ],
+  "actions": {
+    "increment": { "op": "increment" },
+    "undo": { "op": "undo" },
+    "raiseTarget": { "op": "setParam", "param": "dailyTarget", "delta": 1 },
+    "lowerTarget": { "op": "setParam", "param": "dailyTarget", "delta": -1 },
+    "save": { "op": "save" },
+    "crossDayRollover": { "op": "crossDayRollover" }
+  }
+}
