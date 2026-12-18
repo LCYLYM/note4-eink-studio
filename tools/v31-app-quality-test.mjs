@@ -41,6 +41,7 @@ try {
     "export {JS_LAYOUT_RECIPES} from './server/src/js-templates.ts';",
     "export {Note4Vm} from './web/vm.js';",
     ...(stage ? ["export {validateAppLayout} from './server/src/app-layout.ts';"] : []),
+    ...(interactions ? ["export {APP_UI_SOURCE} from './server/src/app-ui.ts';"] : []),
   ].join('\n')}, outfile: core, bundle: true, platform: 'node', format: 'esm', target: 'node24',
   loader: {'.wasm': 'binary'}, nodePaths: [join(here, 'server/node_modules')]});
   const api = await import(pathToFileURL(core));
@@ -58,13 +59,13 @@ try {
     box('header', 'title', 16, 26, title, 8, 'serif'),
     box('main', 'metric', 88, 76, '显示当前内容', 10, font),
     box('footer', 'action', 260, 24, '确认操作', 8, 'sans'),
-  ], ...(interactions ? {actions: [{input: 'ok', target: 'main', primary: true}]} : {})}]});
+  ], ...(interactions ? {actions: [{input: 'ok', target: 'main', primary: true, pictogram: {icon: 'next', x: 16, y: 262}}]} : {})}]});
   const code = (spec, title, first, second) => {
     const [heading, primary, action] = spec.screens[0].components;
     const label = ({x, y, w, text}, value, center) => `ui.font('${text.font}');label(${x},${y},${w},${value},0,${center});`;
-    return helpers + '\nvar n=0;function on_start(){ui.clear(15);' + label(heading, JSON.stringify(title), false)
+    return helpers + '\n' + (api.APP_UI_SOURCE ?? '') + '\nvar n=0;function on_start(){ui.clear(15);' + label(heading, JSON.stringify(title), false)
       + label(primary, `n?${JSON.stringify(second)}:${JSON.stringify(first)}`, true)
-      + label(action, '"确认切换"', true) + 'ui.present();}\nfunction on_key(k){if(k==="ok"){n=1-n;on_start();}}'
+      + label(action, '"确认切换"', true) + (interactions ? 'n4Icon("next",16,262,0);' : '') + 'ui.present();}\nfunction on_key(k){if(k==="ok"){n=1-n;on_start();}}'
       + (interactions ? '\nfunction on_playtest_state(){return JSON.stringify({screen:"main"});}' : '');
   };
   const blank = 'function on_start(){ui.clear(0);ui.present();}function on_key(){on_start();}';
@@ -107,7 +108,13 @@ try {
     layoutSpec.screens.push(second);
     assert.throws(() => api.validateAppLayout(layoutSpec), /no device-key route back to main/);
     second.actions[0].target = 'main';
+    second.actions[0].pictogram.icon = 'back';
     second.actions.push({input: 'up', target: 'main'}, {input: 'tap', target: 'main', x: 25, y: 271});
+    const missing = structuredClone(layoutSpec);
+    delete missing.screens[0].actions[0].pictogram;
+    assert.doesNotThrow(() => api.validateAppLayout(missing));
+    missing.screens[0].actions[0].pictogram = {icon: 'next', x: 16, y: 280};
+    assert.doesNotThrow(() => api.validateAppLayout(missing));
     const appLayout = api.validateAppLayout(layoutSpec);
     const source = sdk.source + `
       var screen="main";
@@ -125,6 +132,11 @@ try {
     const checked = await verify(source);
     assert.equal(checked.finish_gate_passed, true, checked.layout_errors?.join('\n'));
     assert.deepEqual(checked.verified_actions, ['main ok → detail', 'detail ok → main', 'detail up → main', 'detail tap(25,271) → main']);
+    assert.deepEqual(checked.verified_icons, ['main', 'detail']);
+    const textOnly = await verify(source.replace('screen==="main"?"next":"back","确认"', 'screen==="main"?"next":null,"确认"'));
+    assert.equal(textOnly.finish_gate_passed, true);
+    assert.deepEqual(textOnly.verified_actions, checked.verified_actions);
+    assert.match(textOnly.layout_hints.join('\n'), /Pictogram detail/);
     const broken = await verify(source.replace('on_key("up");', 'return;'));
     assert.match(broken.layout_errors[0], /Interaction detail tap.*Frozen Playtest frame/);
     const asyncSource = source.replace('screen=screen==="detail"?"main":"detail";on_start();',

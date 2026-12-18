@@ -17,6 +17,7 @@ const component = z.object({
 }).strict();
 const action = z.object({
   input, target: id, primary: z.boolean().optional(),
+  pictogram: z.object({icon, x: z.number().int(), y: z.number().int()}).strict().optional(),
   x: z.number().int().min(0).max(399).optional(), y: z.number().int().min(0).max(299).optional(),
 }).strict();
 const schema = z.object({
@@ -29,7 +30,7 @@ const schema = z.object({
 
 export const APP_LAYOUT_TOOL = {
   name: 'layout_spec',
-  description: 'Stage a new JS app before writing code. First screen is on_start. Use one focus per screen, short labels, and SDK icons. Header y=16..48, main y=48..252, footer y=252..284; x=16..384. Even positions and sizes, max six non-overlapping components. Declare actions: exactly one primary up/down/ok per screen, target = screen ID (same ID for a visible local change). Link every screen to and from the first with physical keys. Optional tap includes x/y. Example for one screen: actions:[{input:"ok",target:"main",primary:true}].',
+  description: 'Plan JS before writing. Start with just a main board and required actions, e.g. screens:[{id:"main",components:[{kind:"board",region:"main",x:16,y:48,w:368,h:204,purpose:"Main content"}],actions:[{input:"ok",target:"main",primary:true}]}]. Only declare keys that immediately change the frame. Link every screen to and from the first by keys. Even coordinates: header y=16..48, main y=48..252, footer y=252..284; x=16..384. Optional tap includes x/y.',
   parameters: {
     type: 'object', required: ['screens'], additionalProperties: false,
     properties: {

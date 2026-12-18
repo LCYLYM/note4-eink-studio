@@ -254,6 +254,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const remaining = Math.min(AGENT_LIMITS.total_tokens, task.token_budget ?? AGENT_LIMITS.total_tokens) - tokens;
       const budget = Math.min(threshold, remaining - 1);
       const focused = malformedRetries + truncatedRetries >= 2;
+      const planningStarter = !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
       const focusTools = work.spec.js?.files ? ['read_file', 'apply_changeset', 'check_work']
          : ['get_work', 'check_work', work.spec.kind === 'js' ? 'edit_source' : 'patch_fields',
             ...(!task.layout_spec && work.spec.js?.source === STARTER_JS ? [APP_LAYOUT_TOOL.name] : [])];
@@ -263,10 +264,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         : undefined;
       const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
         requirements: canonical.requirements, originalRequest: task.original_request,
-        hints: {...hints, reference_template: calls ? undefined : hints.reference_template},
+        hints: {...hints, reference_template: calls || planningStarter ? undefined : hints.reference_template},
         layoutSpec: task.layout_spec,
-        generationStage: !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files
-          ? 'Submit layout_spec before writing this starter app.' : undefined,
+        generationStage: planningStarter ? 'Only submit layout_spec now: one small board per screen and only the keys the user needs. Do not write code or add optional tap actions unless requested.' : undefined,
         plan: task.plan, services: serviceIds, budget, tools: offered, restart, correctionHint});
       if (restart) {
         task.started_from_project_checkpoint = true;
@@ -489,7 +489,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             }
             if (call.function.name === APP_LAYOUT_TOOL.name) {
               task.layout_spec = validateAppLayout(args);
-              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write the ES5 app against the accepted layout; then verify on_start and changed states with check_work. Repair concrete gate errors and recheck before reporting completion.'};
+              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write minimal ES5 now. Copy only the relevant n4Icon example, not the whole SDK. Each declared key must visibly change its starting frame immediately. Return the actual screen ID in on_playtest_state. Check once; hints do not block finishing.'};
             } else if (projectTools.some(tool => tool.name === call.function.name)) {
               if (initial.spec.kind !== 'js') throw Error('Project tools require a JS work');
               if (call.function.name === 'apply_changeset' || call.function.name === 'rollback_changeset') {

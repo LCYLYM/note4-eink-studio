@@ -9,6 +9,7 @@ import {appendPreflightHints} from '../../shared/unified-app/eink-preflight.mjs'
 import {lockedRegressionCases, playtestSteps, type PlaytestStep} from './playtest';
 import {auditEinkFrame, lintEinkContrast, measureEinkFrame, summarizeEink} from './playtest-eink';
 import {interactionCases, type AppLayout} from './app-layout';
+import {APP_UI_SOURCE, type APP_ICONS} from './app-ui';
 import {existsSync, readFileSync} from 'node:fs';
 import sdk from '../../web/note4-sdk.json';
 import {sdkPreamble} from '../../web/sdk-compat.js';
@@ -121,7 +122,8 @@ function assertScreenFit(v: Note4Vm, where: string) {
   }
 }
 
-function replay(v: Note4Vm, spec: any, steps: PlaytestStep[], mockNet?: MockNetMap) {
+function replay(v: Note4Vm, spec: any, steps: PlaytestStep[], mockNet?: MockNetMap,
+  inspectFrame?: (pixels: Uint8Array, screen: unknown) => void) {
   const bundle = spec.js.files ? bundleProject(spec.js) : undefined;
   const source = bundle?.source ?? spec.js.source;
   assertSdkSource(source, spec.js.sdk_abi);
@@ -194,6 +196,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[], mockNet?: MockNetM
       try { state = JSON.parse(json); }
       catch { throw Error('on_playtest_state returned invalid JSON'); }
     }
+    inspectFrame?.(pixels, state?.screen);
     return {
       elapsed_ms, changed, non_blank, frame_ms, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
       memory: v.playtestMemory(), contrast, ...(json ? {state} : {}), ...(eink ? {eink} : {}),
@@ -540,11 +543,52 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
 
   const regressionCases: string[] = [];
   const verifiedActions: string[] = [];
+  const verifiedIcons = new Set<string>();
+  const iconHints = new Set<string>();
   const layout = options?.appLayout;
   if (layout?.screens.some(screen => screen.actions)) {
     const root = layout.screens[0].id;
+    const slots = new Map(layout.screens.flatMap(screen => {
+      const component = screen.components.find(item => item.kind === 'key_hints' && item.icon);
+      const slot = screen.actions?.find(action => action.primary)?.pictogram ??
+        (component?.icon ? {icon: component.icon, x: component.x, y: component.y + 2} : undefined);
+      return slot ? [[screen.id, slot] as const] : [];
+    }));
+    const masks = new Map<typeof APP_ICONS[number], Uint8Array>();
+    for (const {icon} of slots.values()) {
+      if (masks.has(icon)) continue;
+      v.start(APP_UI_SOURCE + `\nfunction on_start(){ui.clear(15);n4Icon("${icon}",0,0,0);ui.present();}`, {}, 'clear');
+      const pixels = v.pixels(false);
+      masks.set(icon, Uint8Array.from({length: 256}, (_, i) => pixels[(i >> 4) * sdkScreen.width + (i & 15)] < 8 ? 1 : 0));
+    }
+    const inspectFrame = (pixels: Uint8Array, screen: unknown) => {
+      if (typeof screen !== 'string') return;
+      const slot = slots.get(screen);
+      if (!slot || slot.x < 0 || slot.y < 0 || slot.x + 16 > sdkScreen.width || slot.y + 16 > sdkScreen.height) return;
+      const {icon, x, y} = slot;
+      const mask = masks.get(icon)!;
+      let ink = 0, backdrop = 0, marks = 0;
+      for (let i = 0; i < mask.length; i++) {
+        const gray = pixels[(y + (i >> 4)) * sdkScreen.width + x + (i & 15)];
+        if (mask[i]) { ink += gray; marks++; } else backdrop += gray;
+      }
+      const background = backdrop / (mask.length - marks);
+      const foreground = ink / marks;
+      const contrast = Math.abs(background - foreground);
+      let matchingMarks = 0;
+      for (let i = 0; i < mask.length; i++) {
+        if (!mask[i]) continue;
+        const gray = pixels[(y + (i >> 4)) * sdkScreen.width + x + (i & 15)];
+        if (Math.sign(background - foreground) * (background - gray) >= 6) matchingMarks++;
+      }
+      if (contrast < 7 || matchingMarks < marks * 0.9) {
+        iconHints.add(`Pictogram ${screen}: consider n4Icon("${icon}",${x},${y},0) instead of a repeated key hint.`);
+        return;
+      }
+      verifiedIcons.add(screen);
+    };
     for (const action of interactionCases(layout)) {
-      const result = replay(v, spec, action.steps, mockNet);
+      const result = replay(v, spec, action.steps, mockNet, slots.size ? inspectFrame : undefined);
       if (result.initial && result.initial.state?.screen !== root) {
         layoutErrors.push(`Interaction: on_start must render screen "${root}" and on_playtest_state() must return its actual ID as screen.`);
         break;
@@ -579,9 +623,10 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     ...(fixHints.length ? {fix_hints: fixHints} : {}),
     ...(regressionCases.length ? {regression_cases: regressionCases} : {}),
     ...(verifiedActions.length ? {verified_actions: verifiedActions} : {}),
+    ...(verifiedIcons.size ? {verified_icons: [...verifiedIcons]} : {}),
     ...(einkSummary ? {einkSummary} : {}),
     ...(layoutErrors.length ? {layout_errors: layoutErrors} : {}),
-    ...(layoutHints.length ? {layout_hints: layoutHints} : {}),
+    ...(layoutHints.length || iconHints.size ? {layout_hints: [...layoutHints, ...iconHints]} : {}),
     store_keys: Object.keys(store).length,
     store_bytes: Object.values(store).reduce((n, s) => n + new TextEncoder().encode(s).length, 0),
     first_screen_sketch: first,

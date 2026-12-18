@@ -76,6 +76,7 @@ export function toolReceipt(value: any) {
       finish_gate_passed: value.js.finish_gate_passed,
       regression_cases: value.js.regression_cases,
       verified_actions: value.js.verified_actions,
+      verified_icons: value.js.verified_icons,
       einkSummary: value.js.einkSummary,
       layout_errors: value.js.layout_errors?.slice(0, 4),
       layout_hints: value.js.layout_hints?.slice(0, 3),

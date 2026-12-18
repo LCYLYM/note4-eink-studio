@@ -60,4 +60,4 @@ export const APP_UI_GUIDE = 'NOTE4 UI SDK（通过 get_ui_kit 取 ES5 源码并�
   'n4Icon(id,x,y,g) 为 16×16 图标；n4Header(x,y,w,title,icon) 高≥24；n4List(x,y,w,h,items,top,selected) 每行40；' +
   'n4Tabs(x,y,w,items,selected) 高≥26；n4StatCard(x,y,w,h,value,caption) 高≥60，带说明高≥88；' +
   'n4Dialog(x,y,w,h,title,action,icon) 高≥78；n4KeyHints(x,y,w,icon,action) 高≥20。' +
-  '用图标表示熟悉的动作；含义不明显才搭一个短动词，不要用图标代替必要信息。';
+  '熟悉的主操作优先用图标，不反复写「按确认键…」。含义不明显才配短动词；图标提示不阻塞验收。';
