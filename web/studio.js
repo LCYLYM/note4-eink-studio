@@ -3068,9 +3068,16 @@ const ACTS = {
   },
   restore: async b => {
     const green = b.dataset.rev === 'last_green';
-    if (!S.work || S.pendingMsg || ACTIVE.includes(S.task?.state)) return;
-    if (green && S.work.last_green_rev === S.work.rev) return;
-    await api(`/works/${S.work.id}/restore`, 'POST', {rev: green ? 'last_green' : Number(b.dataset.rev), base_rev: S.work.rev});
+    const work = S.work;
+    if (!work || S.pendingMsg || ACTIVE.includes(S.task?.state)) return;
+    if (green && work.last_green_rev === work.rev) return;
+    await api(`/works/${work.id}/restore`, 'POST', {rev: green ? 'last_green' : Number(b.dataset.rev), base_rev: work.rev});
+    if (S.work !== work || S.view !== 'app') return;
+    if (work.spec.unified_project) {
+      render.unifiedDraft = null;
+      const field = $('#unifiedSource');
+      if (field) field.value = render.unifiedSeen ?? JSON.stringify(work.spec.unified_project, null, 2);
+    }
     await reload(false);
     tell(green ? '已恢复上次通过验证的版本' : `已恢复到 v${b.dataset.rev}`);
   },

@@ -52,19 +52,30 @@ import {stateExampleHtml} from '../web/studio-quality-examples.js';
 {
   const source = await readFile(new URL('../web/studio.js', import.meta.url), 'utf8');
   const extract = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-  const S = {view: 'app', work: {spec: {unified_project: {version: 1}, js: {source: 'var x = 0;'}}},
+  const S = {view: 'app', work: {id: 'counter', rev: 4, spec: {unified_project: {name: 'Current'}, js: {source: 'var x = 0;'}}},
     inspectorTab: 'code', tasks: [], revisions: []};
   let field;
   const box = {set innerHTML(html) {
     const text = html.match(/id="unifiedSource"[^>]*>([^<]*)<\/textarea>/)?.[1];
     field = text === undefined ? undefined : {value: text, scrollTop: 0};
   }};
+  const restoredModel = {name: 'Restored'};
+  let rejectRestore = true;
   const {renderInspectorBody, sourceDirty, tabs} = runInNewContext(
     extract('function renderInspectorBody()', 'function greenRestoreHtml()') +
     extract('function sourceDirty()', 'function render()') +
-    'const tabs = ({' + extract('  inspTab: b =>', '  restore: async b =>') + '}); ({renderInspectorBody, sourceDirty, tabs});',
+    'const tabs = ({' + extract('  inspTab: b =>', '  saveSource: async') + '}); ({renderInspectorBody, sourceDirty, tabs});',
     {S, $: selector => selector === '#inspectorBody' ? box : selector === '#unifiedSource' ? field : undefined,
-      $$: () => [], esc: String, document: {}, syncClipPills() {}, render() {}, greenRestoreHtml: () => '', greenDiffButtonHtml: () => ''});
+      $$: () => [], esc: String, document: {}, syncClipPills() {}, render() {}, greenRestoreHtml: () => '', greenDiffButtonHtml: () => '',
+      ACTIVE: [], tell() {},
+      api: async (path, method, body) => {
+        assert.equal(path, '/works/counter/restore');
+        assert.equal(method, 'POST');
+        assert.equal(body.rev, 2);
+        assert.equal(body.base_rev, 4);
+        if (rejectRestore) throw Error('stale restore');
+      },
+      reload: async () => { S.work = {...S.work, rev: 5, spec: {...S.work.spec, unified_project: restoredModel}}; }});
   const switchTab = tab => tabs.inspTab({dataset: {tab}});
   renderInspectorBody();
   const original = field.value;
@@ -83,6 +94,17 @@ import {stateExampleHtml} from '../web/studio-quality-examples.js';
   field.value = original;
   switchTab('rev');
   assert.equal(sourceDirty(), false);
+  switchTab('code');
+  field.value = '{ outdated draft';
+  switchTab('rev');
+  const restore = () => tabs.restore({dataset: {rev: '2'}});
+  await assert.rejects(restore, /stale restore/);
+  assert.equal(sourceDirty(), true);
+  rejectRestore = false;
+  await restore();
+  assert.equal(sourceDirty(), false);
+  switchTab('code');
+  assert.equal(field.value, JSON.stringify(restoredModel, null, 2));
 }
 
 const work = {id: 'project', rev: 4, last_green_rev: 4, spec: {unified_project: {version: 1}}};
