@@ -174,6 +174,12 @@ try {
           const current = platform.work(auth.id, work.id);
           const report = await platform.checkWork(auth.id, work.id, current.rev);
           assert.deepEqual(report.js.verified_actions, ['main ok → main']);
+          const renamed = platform.save(auth.id, {...current.spec, title: title + ' 改名'}, work.id, current.rev);
+          assert.deepEqual((await platform.checkWork(auth.id, work.id, renamed.rev)).js.verified_actions, ['main ok → main']);
+          const followUp = platform.createTask(auth, {work_id: work.id, base_rev: renamed.rev, message: '如何操作？'}, undefined, undefined, {});
+          assert.deepEqual(followUp.layout_spec, spec);
+          const edited = platform.save(auth.id, {...renamed.spec, js: {...renamed.spec.js, source: good + '\n// changed'}}, work.id, renamed.rev);
+          assert.equal((await platform.checkWork(auth.id, work.id, edited.rev)).js.verified_actions, undefined);
         }
       }
     }
