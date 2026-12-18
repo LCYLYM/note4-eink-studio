@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
-import {shareReference, watchShareClipboard} from '../web/share-reference.js';
+import {shareReference, typedShareReference, watchShareClipboard} from '../web/share-reference.js';
 
 const bundlePath = new URL('../web/wish-qr.js', import.meta.url);
 const bundle = (await build({
@@ -37,6 +37,11 @@ const data = Uint8Array.from(raw.flatMap(row => row.flatMap(pixel => {
   return [color, color, color, 255];
 })));
 assert.deepEqual(shareReference(decodeQr({width, height, data}), origin), {link});
+assert.deepEqual(typedShareReference(decodeQr({width, height, data}), origin), {kind: 'declarative', ref: {link}});
+assert.deepEqual(typedShareReference(code, origin), {kind: 'declarative', ref: {code}});
+const projectLink = origin + '/api/works/w_42/project-bundle';
+assert.deepEqual(typedShareReference(projectLink, origin), {kind: 'project', ref: {link: projectLink}});
+assert.equal(typedShareReference(projectLink + '?token=stuff', origin), null);
 
 const events = new EventTarget(), doc = new EventTarget();
 let permission = 'prompt', clipboard = code, readCount = 0;

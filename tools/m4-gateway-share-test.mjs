@@ -200,6 +200,19 @@ try {
   assert.equal((await check(resolve(remix.studioLink), 200)).parentDigest, valid.digest);
   const next = await check(share('create', {kind: 'declarative', definition, parentDigest: remix.digest, ancestors: [valid.digest]}, owner), 201);
   assert.deepEqual((await check(resolve(next.studioLink), 200)).ancestors, [valid.digest]);
+  assert.equal(imported.generation, 0);
+  assert.equal(imported.lineageId, imported.rootId);
+  const child = await check(share('create', {kind: 'declarative', definition, remix_receipt: imported.remix_receipt}, owner), 201);
+  const childCopy = await check(resolveCode(child.code), 200);
+  const grandchild = await check(share('create', {kind: 'declarative', definition, remix_receipt: childCopy.remix_receipt}, owner), 201);
+  const third = await check(share('preview', {link: grandchild.studioLink}), 200);
+  assert.equal(third.rootId, imported.rootId);
+  assert.equal(third.parentId, childCopy.lineageId);
+  assert.equal(third.generation, 2);
+  assert.deepEqual(third.ancestorIds, [imported.lineageId]);
+  assert.notEqual(third.lineageId, imported.lineageId);
+  assert.equal(third.digest, imported.digest);
+  await check(share('create', {kind: 'declarative', definition, remix_receipt: 'A' + imported.remix_receipt.slice(1)}, owner), 403);
   await check(share('create', {kind: 'declarative', definition, parentDigest: valid.digest, ancestors: ['not-a-digest']}, owner), 400);
   await check(resolve(valid.link.replace(origin, 'https://untrusted.example.test')), 400);
   await check(share('import', {link: valid.link}, '', 'https://untrusted.example.test/api/note-next/'), 403);
@@ -214,7 +227,7 @@ try {
   await check(share('revoke', {link: revoked.link}), 401);
   await check(share('revoke', {link: revoked.link}, owner), 200);
   await check(resolve(revoked.qrPayload), 410);
-  await check(resolveCode(revoked.code), 410);
+  assert.equal((await check(resolveCode(revoked.code), 410)).code, 'SHARE_GONE');
   console.log('ok shares: same link/QR payload, origin pinning, expiry, revocation and hashed tokens');
 
   const badComponent = {...definition, components: [{type: 'script'}, ...definition.components.slice(1)]};

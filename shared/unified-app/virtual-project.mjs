@@ -79,14 +79,18 @@ export function projectTree(files) {
 
 const projectBundleFormat = 'note4-virtual-project/v1';
 
-function bundleMetadata({title, exported_at}) {
+function bundleMetadata({title, exported_at, sdk_abi}) {
   if (title !== undefined && (typeof title !== 'string' || !title.length || title.length > 100)) {
     throw new Error('工程标题须为 1–100 字符');
   }
   if (exported_at !== undefined && typeof exported_at !== 'string') {
     throw new Error('无效的工程导出时间');
   }
-  return {...(title === undefined ? {} : {title}), ...(exported_at === undefined ? {} : {exported_at})};
+  if (sdk_abi !== undefined && (!Number.isSafeInteger(sdk_abi) || sdk_abi < 1)) {
+    throw new Error('无效的 SDK ABI');
+  }
+  return {...(title === undefined ? {} : {title}), ...(exported_at === undefined ? {} : {exported_at}),
+    ...(sdk_abi === undefined ? {} : {sdk_abi})};
 }
 
 function portableFiles(files) {
@@ -108,11 +112,11 @@ export function importVirtualProjectBundle(raw) {
   try {
     if (!bundle || typeof bundle !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(bundle)) ||
         !Object.hasOwn(bundle, 'format') || bundle.format !== projectBundleFormat || !Object.hasOwn(bundle, 'files') ||
-        Object.keys(bundle).some(key => !['format', 'title', 'exported_at', 'files'].includes(key))) {
+        Object.keys(bundle).some(key => !['format', 'title', 'exported_at', 'sdk_abi', 'files'].includes(key))) {
       throw new Error('不支持的工程文件格式');
     }
-    const {title} = bundleMetadata(bundle);
-    return {ok: true, title, files: portableFiles(bundle.files)};
+    const {title, sdk_abi} = bundleMetadata(bundle);
+    return {ok: true, title, files: portableFiles(bundle.files), ...(sdk_abi === undefined ? {} : {sdk_abi})};
   } catch (error) {
     return {ok: false, error: error.message};
   }

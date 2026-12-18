@@ -1,8 +1,12 @@
 export type FixHint = {
-  code: 'SDK_UNKNOWN_API' | 'SDK_DEPRECATED_API' | 'API_UNREGISTERED' | 'SCREEN_BOUNDS';
+  code: 'SDK_UNKNOWN_API' | 'SDK_DEPRECATED_API' | 'SDK_REMOVED_API' | 'SDK_UNSUPPORTED_ABI' | 'API_UNREGISTERED' | 'SCREEN_BOUNDS';
   subject: string;
   fix: string;
   line?: number;
+  path?: string;
+  replacement?: string;
+  from_abi?: number;
+  to_abi?: number;
   x?: number;
   y?: number;
 };

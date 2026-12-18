@@ -6,7 +6,7 @@ import {handleAiCredRoute,getDeviceAiCredPayload,pendingDeviceAiCredRev,purgeLeg
 import {decodePage,interactivePages} from './interactive';
 import {Accounts,Principal,problem,same} from './accounts';
 import {Budget,LIMITS} from './budget';
-import {zipSync,unzipSync,strToU8,strFromU8,Unzip,UnzipInflate} from 'fflate';
+import {zipSync,strToU8} from 'fflate';
 import {Spec,defaults,compile,renderPage,templateSpec,ensureVoiceComponentSource} from './compiler';
 import {taskSkills} from './skills';
 import {Hosted,SERVICE_TEMPLATES} from './hosted';
@@ -30,8 +30,14 @@ import {digest,inspectImage,newer} from './ota';
 import {DevicePublish,deviceArtifact,deviceSyncSupport,transportOf} from './device-publish';
 import {DeviceStateSync} from './device-state-sync';
 import {NoteNext,type NoteNextEnv} from './note-next';
-import {validateStudioImport,type ImportLineage} from './studio-import';
-import {diffVirtualProject,editProjectFile,exportVirtualProjectBundle,importVirtualProjectBundle,readProjectFile} from '../../shared/unified-app/virtual-project.mjs';
+import {assertPortableSource,importRoot,portableSpec,validateBackup,validateStudioImport,type ImportLineage} from './studio-import';
+import {boundedBody} from './note-next-voice';
+import sdk from '../../web/note4-sdk.json';
+import {inspectSdkMigration,sdkMigrationCandidate,type SdkMigrationRecord} from './sdk-migration';
+import {StudioConfirm,confirmToken,studioError} from './studio-confirm';
+import {finishHints} from './finish-diagnostic';
+import {assertSdkSource,unsupportedSdk} from './sdk-check';
+import {bundleProject,diffVirtualProject,editProjectFile,exportVirtualProjectBundle,importVirtualProjectBundle,readProjectFile} from '../../shared/unified-app/virtual-project.mjs';
 import {hashProjectFiles,validateSuggestions,type RevisionNode} from './project-agent';
 interface Env extends NoteNextEnv {PLATFORM:any;ASSETS:Fetcher;DEV_MODE?:string;API_TOKEN?:string;DEVICE_TOKENS?:string;MODEL_API_KEY?:string;MODEL_BASE_URL?:string;MODEL_NAME?:string;MODEL_THINKING?:string;MODEL_MAX_CONCURRENT?:string;MODEL_ROUTING?:string;MAX_ACCOUNTS?:string;MCP_GRANTS?:string;BOOTSTRAP_TOKEN?:string;APP_SEAL_KEY?:string;SSO_ISSUER?:string;SSO_CLIENT_ID?:string;SSO_KEY_ID?:string;SSO_REDIRECT_URI?:string;SSO_CLIENT_HMAC_SECRET?:string;safeFetch?:typeof fetch;modelFetch?:typeof fetch;hostMetrics?:()=>Promise<any>;modelProbe?:(model:string,transport:string)=>Promise<any>;MODEL_CANDIDATES?:string;MODEL_BACKENDS_JSON?:string}
 const enc=new TextEncoder();const id=(p:string)=>p+'_'+crypto.randomUUID();const now=()=>Date.now();const json=(v:any,status=200)=>Response.json(v,{status});const fail=(m:string,status=400):never=>{throw Object.assign(Error(m),{status});};
@@ -106,7 +112,7 @@ export class Platform {
    return saved;
   });
  }
- save(uid:string,spec:any,wid?:string,base?:number,scope:string[]|null=null,agentChange?:{task_id:string;manifest:AgentChangeset;onCommit?:(revision:number)=>void},lineage?:ImportLineage){spec=Spec.parse(spec);let w;let layoutContext:Record<string,unknown>|undefined;if(wid){w=this.work(uid,wid,scope);if(w.archived)fail('作品已归档，请先恢复',409);if(w.rev!==base)fail('Revision conflict (current_rev='+w.rev+')',409);const context=this.get('work_context',w.id);if(context?.layout_rev===w.rev&&spec.kind==='js'&&w.spec.kind==='js'&&JSON.stringify(w.spec.js)===JSON.stringify(spec.js))layoutContext=context;}else {if(scope)fail('Scoped grant cannot create works',403);if(this.owned('work',uid).filter(w=>!w.archived).length>=LIMITS.works_per_user)fail('作品数量已达上限',429);w={id:id('w'),owner:uid,rev:0,...(lineage?{lineage}:{})};}w={...w,rev:w.rev+1,spec,updated_at:now()};this.budget.checkStorage(uid,enc.encode(JSON.stringify(w)).length*2);this.ctx.storage.transactionSync(()=>{this.put('work',w);if(layoutContext)this.put('work_context',{...layoutContext,layout_rev:w.rev});this.put('revision',{...w,id:w.id+':'+w.rev,work_id:w.id,...(agentChange?{agent_change:{task_id:agentChange.task_id,manifest:agentChange.manifest}}:{})});agentChange?.onCommit?.(w.rev);});if(wid&&this.followUps.replace(uid,w.id))this.queueAlarm();return w;}
+ save(uid:string,spec:any,wid?:string,base?:number,scope:string[]|null=null,agentChange?:{task_id:string;manifest:AgentChangeset;onCommit?:(revision:number)=>void},lineage?:ImportLineage,migration?:SdkMigrationRecord){spec=Spec.parse(spec);let w;let layoutContext:Record<string,unknown>|undefined;if(wid){w=this.work(uid,wid,scope);if(w.archived)fail('作品已归档，请先恢复',409);if(w.rev!==base)fail('Revision conflict (current_rev='+w.rev+')',409);const context=this.get('work_context',w.id);if(context?.layout_rev===w.rev&&spec.kind==='js'&&w.spec.kind==='js'&&JSON.stringify(w.spec.js)===JSON.stringify(spec.js))layoutContext=context;}else {if(scope)fail('Scoped grant cannot create works',403);if(this.owned('work',uid).filter(w=>!w.archived).length>=LIMITS.works_per_user)fail('作品数量已达上限',429);w={id:id('w'),owner:uid,rev:0,...(lineage?{lineage}:{})};}w={...w,rev:w.rev+1,spec,...(migration?{sdk_migration:migration}:{}),updated_at:now()};this.budget.checkStorage(uid,enc.encode(JSON.stringify(w)).length*2);this.ctx.storage.transactionSync(()=>{this.put('work',w);if(layoutContext)this.put('work_context',{...layoutContext,layout_rev:w.rev});this.put('revision',{...w,id:w.id+':'+w.rev,work_id:w.id,...(agentChange?{agent_change:{task_id:agentChange.task_id,manifest:agentChange.manifest}}:{})});agentChange?.onCommit?.(w.rev);});if(wid&&this.followUps.replace(uid,w.id))this.queueAlarm();return w;}
  build(uid:string,wid:string,base:number,scope:string[]|null=null){
   const w=this.work(uid,wid,scope);if(w.rev!==base)fail('Revision conflict',409);
   const prior=this.owned('build',uid).find(x=>x.work_id===wid&&x.rev===base);if(prior)return prior;
@@ -115,7 +121,7 @@ export class Platform {
    this.ctx.storage.transactionSync(()=>{this.ctx.storage.sql.exec('INSERT INTO blobs VALUES(?,?)',build_id,c.bytes);this.put('build',b);this.budget.settle(build_id,LIMITS.build_cost);});return b;
   }catch(e){this.budget.settle(build_id,0);throw e;}
  }
- async fetch(r:Request):Promise<Response>{let response:Response;try{response=await this.route(r);}catch(e:any){const isZod=e?.name==='ZodError';const status=e?.status??(isZod?400:500);const msg=e?.status?e.message:isZod?'Invalid spec: '+(e.issues??[]).slice(0,3).map((i:any)=>i.path.join('.')+' '+i.message).join('; '):'Internal server error';if((!e?.status&&!isZod)||new URL(r.url).pathname.startsWith('/api/device/'))console.error('NOTE4_ERR',new URL(r.url).pathname,status,e?.stack??e?.message);response=json({retryable:status>=500||[408,429].includes(status),error:msg,code:e?.code??(status===409?'REV_CONFLICT':status===401?'UNAUTHORIZED':status>=500?'INTERNAL_ERROR':'INVALID_REQUEST')},status);}const pn=new URL(r.url).pathname;if(pn.startsWith('/api/invoke/')||pn.startsWith('/api/relay/')){response.headers.set('Access-Control-Allow-Origin','*');response.headers.set('Vary','Origin');}return response;}
+ async fetch(r:Request):Promise<Response>{let response:Response;try{response=await this.route(r);}catch(e:any){const isZod=e?.name==='ZodError';const status=e?.status??(isZod?400:500);const msg=e?.status?e.message:isZod?'Invalid spec: '+(e.issues??[]).slice(0,3).map((i:any)=>i.path.join('.')+' '+i.message).join('; '):'Internal server error';if((!e?.status&&!isZod)||new URL(r.url).pathname.startsWith('/api/device/'))console.error('NOTE4_ERR',new URL(r.url).pathname,status,e?.stack??e?.message);const hints=finishHints(e);const v35=/^\/api\/(?:project-bundles|import)(?:\/|$)|^\/api\/works\/[^/]+\/sdk-migration(?:\/|$)/.test(new URL(r.url).pathname);response=json({...(e?.current_rev!==undefined?{current_rev:e.current_rev}:{}),...(hints.length?{fix_hints:hints}:{}),retryable:status>=500||[408,429].includes(status),error:msg,code:e?.code??(status===409?'REV_CONFLICT':status===401?(v35?'AUTH_REQUIRED':'UNAUTHORIZED'):status===403&&v35?'FORBIDDEN':status===404&&v35?'NOT_FOUND':status>=500?'INTERNAL_ERROR':'INVALID_REQUEST')},status);}const pn=new URL(r.url).pathname;if(pn.startsWith('/api/invoke/')||pn.startsWith('/api/relay/')){response.headers.set('Access-Control-Allow-Origin','*');response.headers.set('Vary','Origin');}return response;}
  async route(r:Request):Promise<Response>{const u=new URL(r.url),p=u.pathname.split('/').filter(Boolean),method=r.method;const body=async()=>{if(Number(r.headers.get('content-length'))>1500000)fail('Body too large',413);return readJSON(r,1500000);};
  if(u.pathname.startsWith('/api/note-next/'))return (await (this.noteNext??=new NoteNext(this)).route(r))!;
  const accountResponse=await this.accounts.route(r);if(accountResponse)return accountResponse;
@@ -170,21 +176,49 @@ export class Platform {
   const benchmark=p.length===3?benchmarks.find(({id})=>id===p[2]):undefined;
   return benchmark?json(benchmark):fail('找不到基准项目',404);
  }
- if(p.length===2&&p[1]==='project-bundles'&&method==='POST'){
-  if(auth.works)fail('Scoped grants cannot import',403);
+ if((p[1]==='project-bundles'||p[1]==='import')&&(p.length===2||p.length===3&&p[2]==='preview')&&method==='POST'){
+  if(auth.works)studioError(403,'FORBIDDEN','Scoped grants cannot import');
+  const confirmation=new StudioConfirm(this.ctx.storage.sql);
+  if(p.length===2){
+   const token=confirmToken(await body(),'preview_token');
+   const created=this.ctx.storage.transactionSync(()=>{
+    const {spec,lineage,version}=confirmation.take<{spec:any;lineage:ImportLineage;version:string}>(uid,p[1],token,'IMPORT');
+    if(version!==sdk.version)studioError(409,'IMPORT_STALE','SDK changed since preview');
+    return this.save(uid,spec,undefined,undefined,null,undefined,lineage);
+   });
+   return json(created,201);
+  }
+  const preview=(spec:any,lineage:ImportLineage)=>{
+   const {token,expires_at}=confirmation.issue(uid,p[1],{spec,lineage,version:sdk.version});
+   return json({preview_token:token,digest:lineage.digest,expires_at,title:spec.title,lineage});
+  };
+  if(p[1]==='import'){
+   const bytes=await boundedBody(r,1000000);
+   if(!bytes)studioError(413,'BODY_LIMIT','ZIP too large');
+   return preview(...await validateBackup(bytes!));
+  }
   const input=await body();
   if(input&&typeof input==='object'&&(Object.hasOwn(input,'nd4a')||Object.hasOwn(input,'source'))){
    const {spec,lineage}=await validateStudioImport(input);
-   return json(this.save(uid,spec,undefined,undefined,auth.works,undefined,lineage),201);
+   return preview(spec,lineage);
   }
+  if(!input||typeof input!=='object'||Object.keys(input).length!==1||!Object.hasOwn(input,'bundle'))studioError(400,'INVALID_REQUEST','Expected one project bundle');
   const imported=importVirtualProjectBundle(input?.bundle);
   if(!imported.ok)return fail(imported.error,400);
   const spec=defaults('js');
   let refresh=spec.js?.refresh;
   try{const hint=JSON.parse(imported.files['manifest.json']??'{}')?.js?.refresh;if(['fast','gray','tuned','flash','clear'].includes(hint))refresh=hint;}catch{}
-  const parsed=Spec.safeParse({...spec,title:imported.title??'导入的工程',js:{...spec.js,refresh,files:imported.files}});
+  const abi=imported.sdk_abi??sdk.legacyAbi;
+  if(!sdk.compatibleAbis.includes(abi))throw unsupportedSdk(abi);
+  assertPortableSource(Object.values(imported.files));
+  const parsed=Spec.safeParse({...spec,title:imported.title??'导入的工程',js:{...spec.js,sdk_abi:abi,refresh,files:imported.files}});
   if(!parsed.success)return fail('工程无法导入：'+parsed.error.issues[0]?.message,400);
-  return json(this.save(uid,parsed.data,undefined,undefined,auth.works),201);
+  let projectSource:string;
+  try{projectSource=bundleProject(parsed.data.js!).source;}catch{return fail('工程无法导入：无效的应用源码',400);}
+  try{assertSdkSource(projectSource,abi);}catch(error){studioError(400,'INVALID_REQUEST',(error as Error).message,{fix_hints:finishHints(error)});}
+  try{compile(parsed.data,'check');}catch{return fail('工程无法导入：无效的应用源码',400);}
+  const hash=await digest(enc.encode(typeof input.bundle==='string'?input.bundle:JSON.stringify(input.bundle)));
+  return preview(parsed.data,importRoot('project',hash,abi));
  }
  if(!auth.works){const aiCredRes=await handleAiCredRoute(this,r,uid);if(aiCredRes)return aiCredRes;const relayOwner=await this.relay.ownerRoute(r,uid);if(relayOwner)return relayOwner;}
  if(p[1]==='works'&&p.length===3&&method==='GET'){
@@ -193,8 +227,40 @@ export class Platform {
   if(auth.works&&w.spec.js){delete w.spec.js.secret;delete w.spec.js.relay_url;}
   return json(wiki?{...w,project_wiki:wiki}:w);
  }
- if(p[1]==='works'){if(p.length===2){if(method==='GET')return json({works:this.owned('work',uid).filter(w=>(u.searchParams.get('archived')==='1'?w.archived:!w.archived)&&(!auth.works||auth.works.includes(w.id))).map(w=>w.spec?.js?{...w,has_secret:!!w.spec.js.secret,has_relay:!!w.spec.js.relay_url,spec:{...w.spec,js:{...w.spec.js,photos:undefined,secret:undefined,relay_url:undefined}}}:w)});if(method==='POST'){const b=await body();if(b===null||typeof b!=='object'||Array.isArray(b))fail('Work body must be an object',400);let created=this.save(uid,b.template?templateSpec(b.template,b.photos):b.spec??defaults(b.kind),undefined,undefined,auth.works);if(!auth.works&&created.spec?.js?.conn_mode==='relay'){await this.relay.ensure(uid,created.id,u.origin,false);created=this.work(uid,created.id);}return json(created,201);}}const w=this.work(uid,p[2],auth.works);if(p.length===3){if(method==='DELETE'){if(auth.works)fail('Owner action required',403);return json(archiveWork(this,uid,w.id));}if(method==='PATCH'){const b=await body();if(auth.works&&b.spec?.js){if(w.spec?.js?.secret)b.spec.js.secret=w.spec.js.secret;if(w.spec?.js?.relay_url)b.spec.js.relay_url=w.spec.js.relay_url;}return json(this.save(uid,b.spec,w.id,b.base_rev,auth.works));}}
+ if(p[1]==='works'){if(p.length===2){if(method==='GET')return json({works:this.owned('work',uid).filter(w=>(u.searchParams.get('archived')==='1'?w.archived:!w.archived)&&(!auth.works||auth.works.includes(w.id))).map(w=>w.spec?.js?{...w,has_secret:!!w.spec.js.secret,has_relay:!!w.spec.js.relay_url,spec:{...w.spec,js:{...w.spec.js,photos:undefined,secret:undefined,relay_url:undefined}}}:w)});if(method==='POST'){const b=await body();if(b===null||typeof b!=='object'||Array.isArray(b))fail('Work body must be an object',400);let created=this.save(uid,b.template?templateSpec(b.template,b.photos):b.spec??defaults(b.kind),undefined,undefined,auth.works);if(!auth.works&&created.spec?.js?.conn_mode==='relay'){await this.relay.ensure(uid,created.id,u.origin,false);created=this.work(uid,created.id);}return json(created,201);}}if(p[3]==='sdk-migration'&&!this.get('work',p[2]))studioError(404,'NOT_FOUND','Work not found');const w=this.work(uid,p[2],auth.works);if(p.length===3){if(method==='DELETE'){if(auth.works)fail('Owner action required',403);return json(archiveWork(this,uid,w.id));}if(method==='PATCH'){const b=await body();if(auth.works&&b.spec?.js){if(w.spec?.js?.secret)b.spec.js.secret=w.spec.js.secret;if(w.spec?.js?.relay_url)b.spec.js.relay_url=w.spec.js.relay_url;}return json(this.save(uid,b.spec,w.id,b.base_rev,auth.works));}}
  if(p[3]==='unarchive'&&method==='POST'){if(auth.works)fail('Owner action required',403);return json(archiveWork(this,uid,w.id,true));}
+ if(p[3]==='sdk-migration'&&p.length===5&&method==='POST'){
+  const input=await body();
+  const confirmation=new StudioConfirm(this.ctx.storage.sql);
+  if(p[4]==='preview'){
+   if(!input||typeof input!=='object'||Object.keys(input).length!==2||!Number.isSafeInteger(input.base_rev)||!Number.isSafeInteger(input.to_abi))studioError(400,'INVALID_REQUEST','Expected base_rev and to_abi');
+   if(w.rev!==input.base_rev)studioError(409,'MIGRATION_STALE','Work revision changed',{current_rev:w.rev});
+   const inspection=await inspectSdkMigration(w,input.to_abi);
+   if(inspection.status!=='verified'||auth.works||w.archived)return json(inspection);
+   const {candidate}=sdkMigrationCandidate(w.spec,inspection.from_abi,inspection.to_abi);
+   if(this.lockedPlaytest(w)&&!(await checkJs(candidate,undefined,{lockedPlaytest:this.lockedPlaytest(w)})).finish_gate_passed){
+    return json({...inspection,status:'blocked',evidence:'finish_gate_failed'});
+   }
+   const record:SdkMigrationRecord={source_rev:w.rev,from_abi:inspection.from_abi,to_abi:inspection.to_abi,
+    applied_fixes:inspection.compatibility.filter((fix):fix is typeof fix & {replacement:string}=>!!fix.replacement),
+    diagnostics_digest:await digest(enc.encode(JSON.stringify(inspection)))};
+   const current=this.work(uid,w.id,auth.works);
+   if(current.rev!==w.rev||current.archived)studioError(409,'MIGRATION_STALE','Work revision changed',{current_rev:current.rev});
+   const {token,expires_at}=confirmation.issue(uid,'sdk:'+w.id,{candidate,record,version:sdk.version});
+   return json({...inspection,migration_token:token,expires_at});
+  }
+  if(p[4]==='apply'){
+   if(auth.works)studioError(403,'FORBIDDEN','Owner action required');
+   const token=confirmToken(input,'migration_token');
+   const updated=this.ctx.storage.transactionSync(()=>{
+    const {candidate,record,version}=confirmation.take<{candidate:any;record:SdkMigrationRecord;version:string}>(uid,'sdk:'+w.id,token,'MIGRATION');
+    if(w.archived||w.rev!==record.source_rev||sdk.version!==version)studioError(409,'MIGRATION_STALE','Work revision or SDK changed',{current_rev:w.rev});
+    return this.save(uid,candidate,w.id,w.rev,null,undefined,undefined,record);
+   });
+   return json(updated);
+  }
+  studioError(404,'NOT_FOUND','Unknown SDK migration action');
+ }
  if(p[3]==='cleanup'&&method==='POST'){if(auth.works)fail('Owner action required',403);const b=await body();return json(cleanupWork(this,uid,w.id,b.base_rev??w.rev,b.confirm===true));}
  if(p[3]==='context'&&p[4]==='reset'&&method==='POST'){if(auth.works)fail('Owner action required',403);this.ctx.storage.sql.exec("DELETE FROM records WHERE type='work_context' AND id=?",w.id);return json({ok:true,reset:true,work_id:w.id});}
  if(p.length===5&&p[3]==='playtest'&&p[4]==='recording'&&method==='POST'){
@@ -221,7 +287,9 @@ export class Platform {
  }
  if(p.length===4&&p[3]==='project-bundle'&&method==='GET'){
   if(!w.spec.js?.files)return fail('只有虚拟工程可以导出',400);
-  return json({bundle:exportVirtualProjectBundle(w.spec.js.files,{title:w.spec.title}),revision:w.rev});
+  assertPortableSource(Object.values(w.spec.js.files));
+  return json({bundle:exportVirtualProjectBundle(w.spec.js.files,{title:w.spec.title,
+   ...(w.spec.js.sdk_abi===sdk.legacyAbi?{}:{sdk_abi:w.spec.js.sdk_abi})}),revision:w.rev});
  }
  if(p.length===4&&p[3]==='green-diff'&&method==='GET'){
   const green=w.last_green_rev?this.get('revision',w.id+':'+w.last_green_rev):undefined;
@@ -257,8 +325,7 @@ export class Platform {
  }
  if(p[3]==='preview'&&method==='POST'){const b=await body();if(w.rev!==b.base_rev)fail('Revision conflict',409);if(['reader','quiz'].includes(w.spec.kind)){const pages=interactivePages(w.spec),index=b.page??0;if(!Number.isInteger(index)||index<0||index>=pages.length)fail('Page unavailable',400);const raw=renderPage(pages[index]);return json({page:index,page_count:pages.length,pages:[btoa(String.fromCharCode(...raw))]});}if(w.spec.kind==='js')return json({js:true,source:w.spec.js.source,refresh:w.spec.js.refresh,wave:w.spec.js.wave,voice:w.spec.js.voice??null});const c=compile(w.spec,'preview');const start=12+new DataView(c.bytes.buffer).getUint32(4,true);return json({manifest:c.manifest,pages:c.manifest.pages.filter((pg:any,i:number)=>!['reader','quiz'].includes(w.spec.kind)||i===(b.page??0)).map((pg:any)=>{let raw=c.bytes.subarray(start+pg.offset,start+pg.offset+pg.length);if(pg.encoding==='deflate4')raw=decodePage(raw);return btoa(String.fromCharCode(...raw));})});}
  if(p[3]==='build'&&method==='POST'){const b=await body();return json(this.build(uid,w.id,b.base_rev,auth.works),201);}
- if(p[3]==='export'){const exportSpec=structuredClone(w.spec);if(u.searchParams.get('include_private')!=='true')for(const page of exportSpec.pages??[])delete page.image_data_url;const c=compile(exportSpec,'portable');const pkg=zipSync({'manifest.json':strToU8(JSON.stringify({format:'note4.work/1',template:w.spec.template,files:['work.json','artifact.nd4a'],private_state:false})),'work.json':strToU8(JSON.stringify(exportSpec)),'artifact.nd4a':c.bytes});return new Response(pkg,{headers:{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="note4-work.zip"'}});}}
- if(p[1]==='import'&&method==='POST'){if(auth.works)fail('Scoped grants cannot import',403);const bytes=new Uint8Array(await r.arrayBuffer());if(bytes.length>1000000)fail('ZIP too large');let total=0,count=0;const seen=new Set<string>();let files:Record<string,Uint8Array>,manifest:any,rawWork:any;try{const unzip=new Unzip(file=>{count++;if(seen.has(file.name))fail('Duplicate ZIP entry');seen.add(file.name);if(count>8||!['manifest.json','work.json','artifact.nd4a'].includes(file.name)||file.name.includes('..'))fail('Unsafe ZIP file');if((file.originalSize??0)>1000000)fail('ZIP entry too large');file.ondata=(err,data)=>{if(err)throw err;total+=data.length;if(total>1500000)fail('ZIP expands too large');};file.start();});unzip.register(UnzipInflate);unzip.push(bytes,true);files=unzipSync(bytes);if(!files['work.json']||!files['manifest.json'])fail('Missing package files');manifest=JSON.parse(strFromU8(files['manifest.json']));rawWork=JSON.parse(strFromU8(files['work.json']));}catch(e:any){if(e?.status)throw e;return fail('Invalid ZIP package',400);}if(manifest.format!=='note4.work/1')fail('Unsupported package');const spec=Spec.parse(rawWork);const artifact=files['artifact.nd4a'];const matches=(compiled:Uint8Array)=>artifact&&compiled.length===artifact.length&&compiled.every((v,i)=>v===artifact[i]);const legacy=spec.kind==='js'&&!Object.hasOwn(rawWork.js,'sdk_abi');if(!(legacy&&matches(compile(spec,'portable','pre-sdk').bytes))&&!(spec.kind==='js'&&matches(compile(spec,'portable','alias-only').bytes))&&!matches(compile(spec,'portable').bytes))fail('Compiled artifact differs from definition');return json(this.save(uid,spec),201);}
+ if(p[3]==='export'){const exportSpec=portableSpec(w.spec);const c=compile(exportSpec,'portable');const pkg=zipSync({'manifest.json':strToU8(JSON.stringify({format:'note4.work/1',template:w.spec.template,files:['work.json','artifact.nd4a'],private_state:false})),'work.json':strToU8(JSON.stringify(exportSpec)),'artifact.nd4a':c.bytes});return new Response(pkg,{headers:{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="note4-work.zip"'}});}}
  if(p[1]==='devices'){if(auth.works)fail('Device operations not in work grant',403);if(p.length===2)return json({devices:this.all('device').filter(d=>d.owner===uid).map(({pair_code,pair_expires,...d})=>({...d,online:d.last_seen?now()-(this.lastSeen.get(d.id)??d.last_seen)<Math.max(protocol.offline_after_ms,(d.sync_minutes===65535?1:d.sync_minutes??0)*120000+120000):false,published:this.lastInstall(d.id),device_sync:deviceSyncSupport(d)}))});if(p[2]==='claim'&&method==='POST'){const b=await body();if(this.owned('device',uid).length>=LIMITS.devices_per_user)fail('Device quota',429);this.accounts.rate('claim:'+uid,5);const d=this.all('device').find(d=>d.pair_code===String(b.code)&&d.pair_expires>now()&&!d.owner);if(!d)fail('Code invalid or expired',409);d.owner=uid;delete d.pair_code;delete d.pair_expires;this.put('device',d);return json({id:d.id,bound:true});}const d=this.get('device',p[2]);if(!d||d.owner!==uid)fail('Device unavailable',403);if(p[3]==='publish')return this.devicePublish.route(r,uid,d,p.slice(4));if(p[3]==='sync'){if(p.length===4)return this.deviceState.route(r,uid,d);if(p.length===5&&p[4]==='usb')return this.deviceState.exchange(r,d,'usb');if(p.length===5&&p[4]==='state')return this.deviceState.exchange(r,d,transportOf(u.searchParams.get('transport')),'studio');return json({error:'Unknown sync route',code:'NOT_FOUND'},404);}if(p[3]==='ota'&&method==='POST'){const b=await body(),release=this.get('release',b.release_id);if(!release||release.owner!==uid||release.status!=='available')fail('Release unavailable',403);if(!d.firmware||d.firmware.model!==release.model||d.firmware.layout!==release.layout||d.firmware.abi!==release.abi)fail('Device requires compatible OTA initial installation (model/layout/ABI)',409);if(!newer(release.version,d.firmware.version))fail('Release must be newer than reported device version',409);if(this.byDevice('operation',d.id).some(o=>o.device_id===d.id&&o.op==='ota'&&!protocol.terminal_states.includes(o.state)))fail('OTA already in progress',409);for(const pending of this.byDevice('operation',d.id).filter(o=>o.device_id===d.id&&o.op!=='ota'&&!protocol.terminal_states.includes(o.state))){pending.state='cancelled';pending.detail='Superseded by explicit firmware upgrade';this.put('operation',pending,pending.id);}const command_id=id('cmd'),op={id:command_id,command_id,run_id:id('run'),build_id:null,release_id:release.id,previous_version:d.firmware.version,initial_boot_id:d.boot_id,release:{release_id:release.id,version:release.version,model:release.model,layout:release.layout,abi:release.abi,url:release.url,byte_length:release.byte_length,sha256:release.sha256},device_id:d.id,owner:uid,op:'ota',scope:'device-run',state:'created',created_at:now(),cancel_requested:false,simulated:d.simulated};this.put('operation',op,op.id);return json(op,201);}if(p[3]==='unbind'&&method==='POST'){for(const pending of this.byDevice('operation',d.id).filter(o=>o.device_id===d.id&&o.owner===uid&&o.op!=='ota'&&!protocol.terminal_states.includes(o.state))){pending.state='cancelled';pending.detail='Device unbound';this.put('operation',pending,pending.id);}delete d.owner;delete d.pair_code;d.pair_expires=0;d.cred_clear_rev=Math.max(Math.floor(now()/1000)+1,(Number(d.observed?.ai_cred_rev??0)||0)+1,(Number(d.readiness?.telemetry?.ai_cred_rev??0)||0)+1,(Number(d.cred_clear_rev??0)||0)+1);this.put('device',d);return json({unbound:true,cred_clear_rev:d.cred_clear_rev});}if((p[3]==='install'||p[3]==='stop')&&method==='POST'){const b=await body();if(this.byDevice('operation',d.id).filter(o=>o.device_id===d.id&&!protocol.terminal_states.includes(o.state)).length>=8)fail('Pending command limit reached',429);const activeOTA=this.byDevice('operation',d.id).find(o=>o.device_id===d.id&&o.op==='ota'&&!protocol.terminal_states.includes(o.state));if(activeOTA){if(p[3]==='install')fail('Firmware upgrade in progress',409);if(!['rebooting','ready'].includes(activeOTA.state)){activeOTA.cancel_requested=true;this.put('operation',activeOTA,activeOTA.id);}else fail('Firmware reboot confirmation in progress',409);}const scope=b.scope??'device-run';if(!['app','device-run','audio'].includes(scope)||p[3]==='install'&&scope==='audio')fail('Invalid command scope');const prior=b.command_id&&this.get('operation',b.command_id);if(prior){if(prior.device_id!==d.id||prior.op!==p[3]||prior.scope!==scope||(p[3]==='install'&&prior.build_id!==b.build_id))fail('Idempotency conflict',409);return json(prior);}let build;if(p[3]==='install'){build=this.get('build',b.build_id);if(!build||build.owner!==uid)fail('Build unavailable',403);const required=['reader','quiz'].includes(build.manifest.template)?'interactive2':build.manifest.template==='card'?'static16':'motion4';if(!Array.isArray(d.capabilities)||!d.capabilities.includes(required))fail('Device lacks '+required,409);}if(scope!=='audio'){for(const pending of this.byDevice('operation',d.id).filter(o=>o.device_id===d.id&&o.op!=='ota'&&!protocol.terminal_states.includes(o.state))){pending.state='cancelled';pending.detail='Superseded by new '+p[3]+' command';this.put('operation',pending,pending.command_id);}}const command_id=b.command_id??id('cmd'),op={id:command_id,command_id,device_id:d.id,owner:uid,op:p[3],scope,build_id:build?.id??null,run_id:d.transport==='usb'?command_id:id('run'),artifact_url:build?.artifact_url,byte_length:build?.byte_length,title:build?this.get('work',build.work_id)?.spec?.title?.slice(0,20):undefined,state:'created',created_at:now(),simulated:d.simulated};this.put('operation',op,command_id);return json(op,201);}}
  if(p[1]==='operations')return json({operations:this.all('operation').filter(o=>o.owner===uid&&(!auth.works||this.get('build',o.build_id)&&auth.works.includes(this.get('build',o.build_id).work_id))),receipts:this.all('receipt').filter(x=>{const op=this.get('operation',x.command_id),build=op&&this.get('build',op.build_id);return this.get('device',x.device_id)?.owner===uid&&(!auth.works||build&&auth.works.includes(build.work_id));})});
  if(p[1]==='ai'&&p[2]==='tasks'){

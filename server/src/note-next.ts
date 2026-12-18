@@ -54,7 +54,7 @@ export class NoteNext {
         case '/api/note-next/shares/import': {
           const configured = this.host.env.NOTE_NEXT_SHARE_ORIGIN;
           const origin = configured ?? (this.host.isDev(request) ? url.origin : '');
-          if (url.origin !== origin || configured && url.protocol !== 'https:') return nextResponse({error: 'Share origin not allowed'}, 403);
+          if (url.origin !== origin || configured && url.protocol !== 'https:') return nextResponse({error: 'Share origin not allowed', code: 'FORBIDDEN'}, 403);
           if (request.method === 'GET' && !url.search && url.pathname.endsWith('/import')) {
             return new Response(null, {status: 302, headers: {
               Location: '/wish.html', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
@@ -63,14 +63,16 @@ export class NoteNext {
           if (url.pathname.endsWith('/import')) return await this.shares.handle(request, origin, 'import');
           if (url.pathname.endsWith('/preview')) return await this.shares.handle(request, origin, 'preview');
           const principal = await this.host.principal(request);
-          if (principal.works) return nextResponse({error: 'Share owner required'}, 403);
+          if (principal.works) return nextResponse({error: 'Share owner required', code: 'FORBIDDEN'}, 403);
           return await this.shares.handle(request, origin, url.pathname.endsWith('/create') ? 'create' : 'revoke', principal.id);
         }
         default: return nextResponse({error: 'Unknown NOTE next route'}, 404);
       }
     } catch (error) {
       const status = (error as {status?: number} | null)?.status;
-      return nextResponse({error: 'NOTE next request failed'}, status === 401 || status === 403 ? status : 500);
+      const code = status === 401 ? 'AUTH_REQUIRED' : status === 403 ? 'FORBIDDEN' : 'INTERNAL_ERROR';
+      return nextResponse({error: 'NOTE next request failed', ...(url.pathname.startsWith('/api/note-next/shares/') ? {code} : {})},
+        status === 401 || status === 403 ? status : 500);
     }
   }
 }
