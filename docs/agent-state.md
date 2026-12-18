@@ -54,6 +54,23 @@ external actions.
 
 ## Contract repair
 
+SDK migration is independent of contract repair: `project_wiki.sdk`
+records the resolved source `abi`, registry `current_abi`, and registry
+`version` when provided. ABI here means `spec.js.sdk_abi`, not the ND4A
+container ABI. Optional `task.agent_state.sdk_migration` is a read-only,
+revision-bound proposal with source and target ABI, affected paths/lines,
+compatibility guidance and local Finish Gate evidence. It requires explicit
+user intent for any subsequent source rewrite; the snapshot itself grants no
+authority and is not an apply endpoint.
+
+The Wiki will project only bounded, non-secret adapter contract/permission
+and remix provenance metadata from the shared
+`docs/v35-sdk-adapters-lineage-api.md` contract. Agent consumers need stable
+root and immediate parent identities where available, the SDK ABI at
+import, and source/target ABI plus source revision for recorded migrations.
+No second import, lineage, adapter, or migration persistence contract is
+defined by Agent state.
+
 Each diagnostic is `{kind,path,line,related_paths,symbol?}`. The kind is
 `symbol`, `file`, or `store`; paths and 1-based source lines are evidence
 for the affected reference. At most 12 files and eight diagnostics are public;

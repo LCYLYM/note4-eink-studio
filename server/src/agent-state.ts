@@ -1,5 +1,18 @@
 import type {PlanStep} from './project-agent';
 
+export type AgentProjectSdk = {abi: number; current_abi: number; version?: string};
+
+export type AgentSdkMigration = {
+  target: {work_id: string; revision: number};
+  from_abi: number;
+  to_abi: number;
+  status: 'guidance' | 'verified' | 'blocked';
+  requires_approval: true;
+  files: {path: string; line?: number}[];
+  compatibility: {path: string; line?: number; api: string; replacement?: string}[];
+  evidence: 'not_checked' | 'finish_gate_passed' | 'finish_gate_failed' | 'verification_unavailable';
+};
+
 export type AgentWiki = {
   revision: number;
   purpose: string;
@@ -7,6 +20,7 @@ export type AgentWiki = {
   files: {path: string; role: string; bytes: number; hash: string; last_changed_round?: number; symbols?: string[]}[];
   contracts?: {kind: 'symbol' | 'file' | 'store'; from: string; to: string; line: number; symbol?: string}[];
   last_green_rev?: number;
+  sdk?: AgentProjectSdk;
 };
 
 export type AgentChangeset = {
@@ -68,6 +82,7 @@ export type AgentState = {
   recovery: AgentRecoveryEvent[];
   follow_up?: AgentFollowUp;
   repair?: AgentRepair;
+  sdk_migration?: AgentSdkMigration;
 };
 
 export function appendAgentRecovery(state: AgentState, kind: AgentRecoveryEvent['kind'], round: number, code?: string) {
