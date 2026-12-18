@@ -153,18 +153,25 @@ try {
   const state = count => ({schema: 'counter-v1', values: {count}});
   const publish_id = second.publish_id;
   const studio = count => call(syncPath + '/state' + transportQuery.replace('&', '?'), {work_id: work.id, publish_id, state: state(count)});
-  const device = (count, extra = {}) => call('/device/state-sync', {
-    work_id: work.id, publish_id, state: state(count), boot_id: 'wifi-fixture-boot', ...extra,
+  const device = (count, state_seq, extra = {}) => call('/device/state-sync', {
+    work_id: work.id, publish_id, state: state(count), state_seq, boot_id: 'wifi-fixture-boot', ...extra,
   }, 'wifi-fixture');
   assert.equal((await readSync()).reason, 'NO_DEVICE_SNAPSHOT');
   await json(studio(1));
-  await json(device(1));
+  await json(device(1), 400);
+  await json(device(1, 1));
   assert.equal((await readSync()).status, 'in_sync');
   await json(studio(2));
   const observedStudio = await readSync();
   assert.equal(observedStudio.status, 'studio_ahead');
-  await json(device(3));
+  await json(device(3, 2));
   const conflict = await readSync();
+  await json(device(3, 3));
+  await json(device(3, 3));
+  assert.equal((await json(device(1, 1), 409)).code, 'SYNC_STALE');
+  assert.equal((await json(device(4, 3), 409)).code, 'SYNC_STALE');
+  assert.deepEqual(await readSync(), conflict);
+  console.log('ok state ordering: older and conflicting device reports cannot replace the newer snapshot or its token');
   assert.deepEqual(conflict.allowed_actions, ['push', 'pull']);
   assert.equal(conflict.status, 'conflict');
   const resolve = (action, sync_token) => ({work_id: work.id, transport: 'wifi', action, sync_token, request_id: crypto.randomUUID()});
@@ -185,11 +192,12 @@ try {
   const applied = await reopen().applySync(transfer, wifiArtifact.bytes);
   assert.equal(persisted.active.commandId, second.command_id);
   assert.deepEqual(await reopen().applySync(transfer, wifiArtifact.bytes), applied);
-  assert.equal((await json(device(3, {ack_request_id: push.request_id}), 409)).code, 'SYNC_STALE');
-  await json(device(applied.values.count, {ack_request_id: push.request_id}));
-  await json(device(2, {ack_request_id: push.request_id}));
+  assert.equal((await json(device(3, 4, {ack_request_id: push.request_id}), 409)).code, 'SYNC_STALE');
+  await json(device(applied.values.count, 4, {ack_request_id: push.request_id}));
+  await json(device(2, 4, {ack_request_id: push.request_id}));
   assert.equal((await readSync()).status, 'in_sync');
-  await json(device(4));
+  await json(device(4, 5));
+  assert.equal((await json(device(2, 4), 409)).code, 'SYNC_STALE');
   const current = await readSync();
   const pull = resolve('pull', current.sync_token);
   assert.equal((await json(call(syncPath, pull))).status, 'in_sync');
@@ -199,9 +207,10 @@ try {
   const usbSync = usb + '/sync';
   const usbState = count => ({work_id: work.id, publish_id: serial.publish_id, state: state(count)});
   await json(call(usbSync + '/state?transport=usb', usbState(1)));
-  await json(call(usbSync + '/usb', usbState(1)));
-  await json(call(usbSync + '/usb', {...usbState(1), state: {schema: 'counter-v1', values: {api_key: 'fixture'}}}), 400);
-  await json(call(usbSync + '/usb', usbState(2)));
+  await json(call(usbSync + '/usb', {...usbState(1), state_seq: 1}));
+  await json(call(usbSync + '/usb', {...usbState(1), state_seq: 2, state: {schema: 'counter-v1', values: {api_key: 'fixture'}}}), 400);
+  await json(call(usbSync + '/usb', {...usbState(2), state_seq: 2}));
+  assert.equal((await json(call(usbSync + '/usb', {...usbState(1), state_seq: 1}), 409)).code, 'SYNC_STALE');
   const usbAhead = await json(call(usbSync + workQuery + '&transport=usb'));
   assert.equal(usbAhead.status, 'device_ahead');
   assert.equal((await json(call(usbSync, {...resolve('pull', usbAhead.sync_token), transport: 'usb'}))).status, 'in_sync');

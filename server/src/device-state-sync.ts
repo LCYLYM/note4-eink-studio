@@ -14,7 +14,7 @@ type Action = 'push' | 'pull';
 type Pending = {request_id: string; action: Action; from: Head | null; target: Entry};
 type Pair = {
   id: string; owner: string; device_id: string; work_id: string; transport: Transport; token: string;
-  studio: Entry | null; device: Entry | null; base: Head | null; pending?: Pending;
+  studio: Entry | null; device: Entry | null; base: Head | null; pending?: Pending; device_state_seq?: number;
 };
 const MAX_STATE = 64 * 1024;
 const enc = new TextEncoder();
@@ -111,6 +111,8 @@ export class DeviceStateSync {
     if (request.method !== 'POST') return deviceError(405, 'INVALID_METHOD', 'Unsupported sync exchange method');
     const body = await readJSON(request, MAX_STATE + 2048);
     const wid = workId(body?.work_id), publishId = requestId(body?.publish_id);
+    const stateSeq = body.state_seq;
+    if (side === 'device' && (!Number.isSafeInteger(stateSeq) || stateSeq < 1)) invalid('Invalid device state_seq');
     const state = body.state;
     if (!object(state) || typeof state.schema !== 'string' || !/^[a-zA-Z0-9_.-]{1,80}$/.test(state.schema) ||
         !object(state.values) || Object.keys(state).some(k => !['schema', 'values'].includes(k))) invalid('Invalid app state envelope');
@@ -136,12 +138,18 @@ export class DeviceStateSync {
     const ack = body.ack_request_id === undefined ? undefined : requestId(body.ack_request_id);
     if (ack && side !== 'device') invalid('Only a device can acknowledge an applied state');
     const pending = pair.pending;
+    const prior = ack ? this.s.get('device_sync_request', owner + ':' + ack) : undefined;
+    if (prior?.pair_id === pair.id && prior.done && equal(prior.head, entry.head)) return Response.json({accepted: true});
+    const sameDeviceReport = equal(pair.device?.head ?? null, entry.head) && pair.device?.head.receipt.publish_id === publishId;
+    if (side === 'device' && stateSeq <= (pair.device_state_seq ?? 0)) {
+      if (!ack && stateSeq === pair.device_state_seq && sameDeviceReport) return Response.json({accepted: true});
+      return deviceError(409, 'SYNC_STALE', 'Device state sequence did not advance');
+    }
     if (ack) {
-      const prior = this.s.get('device_sync_request', owner + ':' + ack);
-      if (prior?.pair_id === pair.id && prior.done && equal(prior.head, entry.head)) return Response.json({accepted: true});
       if (pending?.request_id !== ack || !equal(entry.head, pending.target.head) ||
           !equal(pair.device?.head ?? null, pending.from)) return deviceError(409, 'SYNC_STALE', 'Pending sync no longer matches');
       pair.device = entry;
+      pair.device_state_seq = stateSeq;
       pair.base = entry.head;
       delete pair.pending;
       this.s.ctx.storage.transactionSync(() => {
@@ -151,12 +159,16 @@ export class DeviceStateSync {
       });
       return Response.json({accepted: true});
     }
-    if (equal(pair[side]?.head ?? null, entry.head)) return Response.json({accepted: true});
+    if (side === 'studio' && equal(pair.studio?.head ?? null, entry.head)) return Response.json({accepted: true});
     if (pending && side === 'studio') return deviceError(409, 'SYNC_BUSY', 'A device acknowledgement is pending');
     const active = this.s.get('device_state_active', pair.id);
     if (side === 'device' && currentDevice.observed?.build_id !== build.manifest.build_id &&
         currentDevice.active_run?.build_id !== build.manifest.build_id && active?.build_id !== build.manifest.build_id)
       return deviceError(409, 'UNVERIFIED_HEAD', 'Device has not reported this app active');
+    if (side === 'device' && sameDeviceReport) {
+      this.s.put('device_state_pair', {...pair, device_state_seq: stateSeq});
+      return Response.json({accepted: true});
+    }
     this.s.ctx.storage.transactionSync(() => {
       if (pending) {
         const prior = this.s.get('device_sync_request', owner + ':' + pending.request_id);
@@ -164,6 +176,7 @@ export class DeviceStateSync {
         delete pair.pending;
       }
       pair[side] = entry;
+      if (side === 'device') pair.device_state_seq = stateSeq;
       if (equal(pair.studio?.head ?? null, pair.device?.head ?? null)) pair.base = entry.head;
       this.save(pair);
     });
