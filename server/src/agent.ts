@@ -262,6 +262,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const focusTools = work.spec.js?.files ? ['read_file', 'apply_changeset', 'check_work']
          : ['get_work', 'check_work', work.spec.kind === 'js' ? 'edit_source' : 'patch_fields',
             ...(!task.layout_spec && work.spec.js?.source === STARTER_JS ? [APP_LAYOUT_TOOL.name] : [])];
+      const unfinishedPlan = task.plan?.some((step: any) => step.status !== 'done');
+      if (unfinishedPlan) focusTools.push('plan_step');
       const offered = focused ? toolPayload.filter((tool: any) => focusTools.includes(tool.function.name)) : toolPayload;
       const correctionHint = splittingStarter
         ? 'The truncated write was discarded. Use one edit_source with one short replacement of the starter on_start function. Write complete ES5 functions, only the essential UI. On the next turn, replace the empty on_key and add handlers in separate short edits. Do not paste a full template or SDK. Verify only after the handlers are in place.'
@@ -327,7 +329,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             content: JSON.stringify({
               source: 'output-truncated-guard',
               error: 'Previous response hit max_tokens and was truncated before finishing.',
-              next_action: work.spec.js?.files ? 'Use apply_changeset with short exact replacements, including any dependent edits.'
+              next_action: unfinishedPlan && work.rev !== initial.rev
+                ? 'If the saved edit is complete, use plan_step to verify it at the current revision; do not rewrite it just to retry.'
+                : work.spec.js?.files ? 'Use apply_changeset with short exact replacements, including any dependent edits.'
                 : 'Use edit_source for one small complete function at a time. Never resend the full source.',
             }),
           });

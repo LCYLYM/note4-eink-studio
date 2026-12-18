@@ -425,6 +425,23 @@ try {
   assert.match(JSON.stringify(splitWrite.inputs[2].messages), /short replacement of the starter on_start/);
   console.log('ok Agent recovery: a truncated starter write is replaced by two small edits and passes WASM replay');
 
+  const planned = platform.save(auth.id, sample);
+  const savedRev = planned.rev + 1;
+  const resumedPlan = await runRound('verify-after-truncation', [
+    tool('plan', {steps}), tool('plan_step', {action: 'start', id: 'logic', base_rev: planned.rev}),
+    tool('apply_changeset', {work_id: planned.id, base_rev: planned.rev,
+      changes: [{path: 'logic.js', action: 'edit', old: 'data.multiplier', new: '3'}]}),
+    Object.assign(Error('MODEL_TRUNCATED'), {code: 'MODEL_TRUNCATED', known_tokens: 4096, request_attempts: 1}),
+    tool('plan_step', {action: 'verify', id: 'logic', base_rev: savedRev}), '完成。',
+  ], undefined, undefined, planned);
+  assert.ok(resumedPlan.inputs[4].tools.some(t => t.function.name === 'plan_step'));
+  assert.match(JSON.stringify(resumedPlan.inputs[4].messages), /use plan_step to verify it at the current revision/);
+  assert.equal(resumedPlan.task.state, 'completed', resumedPlan.task.error);
+  assert.equal(resumedPlan.task.plan[0].status, 'done');
+  assert.equal(platform.work(auth.id, planned.id).rev, savedRev);
+  assert.equal(platform.work(auth.id, planned.id).last_green_rev, savedRev);
+  console.log('ok Agent recovery: after truncation, the saved edit can be verified without another write');
+
   const restoredRev = current().rev;
   platform.checkWork = async () => ({ok: false, js: {finish_gate_passed: false, layout_errors: ['overlapping text']}});
   const layoutDraft = await runRound('layout-draft-task', [
