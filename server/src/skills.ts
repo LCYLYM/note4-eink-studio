@@ -64,7 +64,7 @@ const JS_SKILL = {
     '限制：单次处理必须在 1 秒内结束（on_net 3 秒），内存 512KB；没有 setTimeout、没有 DOM。' +
     '联网与连接模式（js.conn_mode）：local 为纯本地应用；public 为直连免密钥公开接口；relay 为本站数据推送通道（当用户想从电脑、脚本、手机或机器人传数据到墨水屏，或把按键动作回传电脑时，设 js.conn_mode=\'relay\'，并在 js.source 第一行写 // RELAY_JSON: {...} 标明读取的 JSON 字段示例；代码里读全局 RELAY 变量：GET RELAY 返回 {ok:true,state:{...},messages:[{id,from,who,text}]}，回传按键动作时 POST RELAY+\'/outbox\' 并设 keep:true 发 JSON 如 {action:\'ack\',text:\'已收到\'}；首次打开必须先展示好看的示例数据，不能空白）；apikey 为第三方平台密钥（设 js.conn_mode=\'apikey\' 与清晰的 js.secret_label，读全局 KEY）；url 为订阅链接或同局域网地址（设 js.conn_mode=\'url\' 与 js.secret_label，读全局 KEY）。' +
     `生成应用的第三方 HTTP 仅限注册接口（${PUBLIC_ADAPTERS.map(a => a.id).join('、')}）。先调用 lookup_public_api(query) 获取 URL、认证、限速与响应形状，再设 js.conn_mode='public'；没有匹配接口时保留离线体验，不编造接口，不用其它模式绕过注册表。保留首屏示例兜底，用 mock_net_sample 调 check_work 核验。` +
-    'net.request({key,url,method,headers,body,keep}) 结果进 function on_net(key,status,body)。用 net.result(status) 读取 {ok,stale,error}，ok 为真时读取原始 body；stale 表示浏览器返回了上次的数据。真机 status=0 表示离线。长按下键是系统退出。' +
+    '联网先画可操作的首屏。on_net 用 net.result(status)：ok 才解析 body，stale 标「旧数据」且不更新时间；空/429/离线用短状态，仍可按键。API/推送文本用 label/block 限宽限行。用 net_mock 回放长数据、旧数据、空结果和失败。旧 SDK 用 ui.present()，不依赖可选 ui.dirty。' +
     '端侧语音+Agent标准组件（固件 2.1+ 原生内置，支持一键集成到任何自定义应用，严禁手写底层录音/灯效/ASR/TTS/HTTP循环）：' +
     '当用户需要语音交互、语音增删改查，或要求接入「语音+Agent组件」时，遵循以下零冲突标准组件规范：' +
     '① 默认按键零冲突共存：设置 js.voice={mode:\'both\', long_trigger:\'double_click\', tts:\'stella\', search:true}——固件底层仅接管「按住确认键>=260ms=短录说话/播报中途抢占插话」与「双击确认键=免提连续长录（单击结束）」，完全不打断原有的上下键(up/down)、单击确认键(ok)与隔空挥手(wave)日常交互！纯长录会议台可设 long_trigger:\'click\'。' +

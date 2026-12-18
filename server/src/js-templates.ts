@@ -158,11 +158,11 @@ function prefix(s,w){var a=0,b=s.length;while(a<b){var m=Math.ceil((a+b)/2);if(u
 function fit(s,w){s=String(s).replace(/\\s+/g,' ');if(ui.measure(s,1)<=w)return s;var d=ui.measure('..',1);return w<d?'':s.slice(0,prefix(s,w-d))+'..';}
 function label(x,y,w,s,g,center){s=fit(s,w);ui.text(x+(center?Math.floor((w-ui.measure(s,1))/2):0),y,s,1,g,w);}
 function block(x,y,w,h,s,g){s=String(s).replace(/\\s+/g,' ');var step=ui.font(),n=Math.floor(h/step);for(var i=0;i<n&&s;i++){if(i===n-1){label(x,y,w,s,g,false);break;}var k=prefix(s,w);if(!k)break;ui.text(x,y,s.slice(0,k),1,g,w);s=s.slice(k);y+=step;}}
-例 A｜计时/仪表：ui.clear(15); ui.font('serif'); label(16,16,368,'倒计时',0,false); ui.font('display_lg'); label(30,96,340,time,0,true); ui.font('sans'); label(16,260,368,running?'确认暂停':'确认开始',0,true); ui.present();
+function n4TimerMark(x,y,running){if(running){ui.rect(x+4,y+3,3,10,0);ui.rect(x+10,y+3,3,10,0);}else{ui.line(x+4,y+3,x+12,y+8,0,2);ui.line(x+12,y+8,x+4,y+13,0,2);ui.line(x+4,y+13,x+4,y+3,0,2);}}
+例 A｜计时/仪表：ui.clear(15); ui.font('serif'); label(16,16,368,'倒计时',0,false); ui.font('display_lg'); label(30,96,340,time,0,true); n4TimerMark(16,262,running); ui.present();
 确认键立刻切换播放/暂停图标并重画，不能等下一次 tick；不把初始就无效的“重置”声明为验收动作。
-例 B｜待办/选择：标题 y=16；最多四行 y=56+48*i，高 40、x=16、宽 368；先画反白焦点，再用 sans 的 label(30,y+10,340,item,selected?15:0,false)。cur 超出 top..top+3 就移动 top；只有需要时才在 y=260 写 '上下选择  确认完成'。用空心/实心圆表示待办/完成时给图标预留一列，不覆盖文字。
+例 B｜待办/记分：标题 y=16；最多四行 y=56+48*i，高 40、x=16、宽 368；先画反白焦点，再用 sans 的 label(30,y+10,340,item,selected?15:0,false)。cur 超出 top..top+3 就移动 top。记分页用高亮表示选队，页脚只画加号，不写「上下选队 确认加分」。
 例 C｜选一个主操作图标，复制对应的一行到源码（x/y 为图标左上角）：
 加分/加一：function n4Icon(x,y){ui.line(x+3,y+8,x+13,y+8,0,2);ui.line(x+8,y+3,x+8,y+13,0,2);}
 下一项/翻页：function n4Icon(x,y){ui.line(x+4,y+3,x+12,y+8,0,2);ui.line(x+12,y+8,x+4,y+13,0,2);}
-播放/暂停：function n4Icon(x,y,running){if(running){ui.rect(x+4,y+3,3,10,0);ui.rect(x+10,y+3,3,10,0);}else{ui.line(x+4,y+3,x+12,y+8,0,2);ui.line(x+12,y+8,x+4,y+13,0,2);ui.line(x+4,y+13,x+4,y+3,0,2);}}
-生成例 A 时用 n4Icon(16,262,running) 替换页脚文字。其他应用在 draw() 调用 n4Icon(16,262)。不复制整套 SDK 或模板。`;
+在 draw() 调用 n4Icon(16,262)，计时用例 A 的 n4TimerMark。不复制整套 SDK 或模板。`;

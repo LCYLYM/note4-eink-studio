@@ -287,7 +287,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         requirements: canonical.requirements, originalRequest: task.original_request,
         hints: {...hints, reference_template: calls || planningStarter ? undefined : hints.reference_template},
         layoutSpec: task.layout_spec,
-        generationStage: planningStarter ? 'Only submit layout_spec: one main board per screen and required actions; no code or optional taps.'
+        generationStage: planningStarter ? 'Only submit layout_spec. Use the one-board example for each screen, with required keys that change its initial frame. Omit separate title, icon and footer boxes; draw them within the board later.'
           : work.spec.js?.source === STARTER_JS && !work.spec.js?.files && output <= 4096
             ? 'Write the smallest complete app first. Keep each source write under 80 short lines; split longer code into edit_source calls. Reuse drawing helpers; never copy the whole template or SDK.'
             : undefined,
@@ -522,7 +522,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             }
             if (call.function.name === APP_LAYOUT_TOOL.name) {
               task.layout_spec = validateAppLayout(args);
-              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write minimal ES5 now. Copy only the relevant n4Icon example, not the whole SDK. Each declared key must visibly change its starting frame immediately. Return the actual screen ID in on_playtest_state. Check once; hints do not block finishing.'};
+              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write minimal ES5 now. Copy just the matching pictogram helper; no duplicate key legend. Each declared key must change its initial frame immediately. Return the actual screen ID in on_playtest_state. Check once; hints do not block finishing.'};
             } else if (call.function.name === 'preview_sdk_migration') {
               const current = s.work(auth.id, task.work_id, auth.works);
               if (args.work_id !== current.id || args.base_rev !== current.rev) throw Error('Revision conflict (current_rev=' + current.rev + ')');
