@@ -62,6 +62,15 @@ try {
   }));
   assert.equal((await request('unknown')).status, 404);
   assert.equal((await request(cases[0].id, work.rev - 1)).status, 409);
+  for (const invalidSuite of ['{broken', JSON.stringify({cases: [{...cases[0], id: 'with spaces'}]})]) {
+    const draft = platform.save(auth.id, {...manifest, js: {...manifest.js, files: {...files, 'tests/playtest.json': invalidSuite}}});
+    const invalid = await platform.fetch(new Request('http://localhost/api/works/' + draft.id + '/playtest', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({case_id: cases[0].id, base_rev: draft.rev}),
+    }));
+    assert.equal(invalid.status, 400, await invalid.clone().text());
+    assert.match((await invalid.json()).error, /^Invalid tests\/playtest\.json: .+/);
+  }
+  console.log('ok replay route: malformed JSON and invalid suite fields return the validation error with HTTP 400');
   const gate = await platform.checkWork(auth.id, work.id, work.rev);
   assert.ok(gate.ok, gate.js.layout_errors?.join('\n'));
   assert.deepEqual(gate.js.regression_cases, cases.map(test => test.id));

@@ -116,7 +116,9 @@ export class Platform {
  if(p.length===4&&p[3]==='playtest'&&method==='POST'){
   const b=await body();
   if(w.rev!==b?.base_rev)fail('Revision conflict (current_rev='+w.rev+')',409);
-  const test=parsePlaytestSuite(w.spec.js?.files?.['tests/playtest.json']).find(test=>test.id===b.case_id);
+  let suite:ReturnType<typeof parsePlaytestSuite>;
+  try{suite=parsePlaytestSuite(w.spec.js?.files?.['tests/playtest.json']);}catch(err){return json({error:(err as Error).message},400);}
+  const test=suite.find(test=>test.id===b.case_id);
   if(!test)return fail('找不到回放用例',404);
   return json({...await runPlaytest(w.spec,test.steps),revision:w.rev,case_id:test.id});
  }
