@@ -351,6 +351,33 @@ try {
   assert.equal(stillLocked.spec.js.files['tests/playtest.json'], lockedSuite);
   console.log('ok review: rollback cannot remove a regression locked by a verified plan step');
 
+  const draftSpec = structuredClone(stillLocked.spec);
+  draftSpec.js.files['ui.js'] = draftSpec.js.files['ui.js'].replace('function on_key()', 'function no_key()');
+  const layoutDraft = platform.save(auth.id, draftSpec, stillLocked.id, stillLocked.rev);
+  await assert.rejects(platform.checkWork(auth.id, layoutDraft.id, layoutDraft.rev), /No key changes the screen/);
+  const draftRef = {work_id: layoutDraft.id, base_rev: layoutDraft.rev};
+  const draftTurns = [
+    toolTurn('fix-draft', 'apply_changeset', {...draftRef,
+      changes: [{path: 'ui.js', action: 'edit', old: 'function no_key()', new: 'function on_key()'}]}),
+    toolTurn('restore-draft', 'rollback_changeset', {...draftRef, base_rev: layoutDraft.rev + 1}),
+    textTurn('已恢复草稿。'), textTurn('已恢复草稿。'), textTurn('已恢复草稿。'),
+  ];
+  platform.router.complete = async () => ({
+    data: {choices: [{message: draftTurns.shift()}]}, route: {known_tokens: 0, request_attempts: 1},
+  });
+  const draftTask = {id: 'draft-rollback-task', owner: auth.id, ...draftRef,
+    message: '修复后恢复原草稿', state: 'queued', steps: []};
+  platform.put('task', draftTask);
+  await runAgent(platform, draftTask, auth);
+  assert.equal(draftTask.steps.find(step => step.tool === 'apply_changeset').result.ok, true);
+  assert.equal(draftTask.steps.find(step => step.tool === 'rollback_changeset').result.ok, true);
+  assert.equal(draftTask.state, 'paused', draftTask.error);
+  const restoredDraft = platform.work(auth.id, layoutDraft.id);
+  assert.equal(restoredDraft.rev, layoutDraft.rev + 2);
+  assert.deepEqual(restoredDraft.spec.js.files, draftSpec.js.files);
+  assert.equal(restoredDraft.last_green_rev, stillLocked.rev);
+  console.log('ok review: rollback restores an existing draft with layout errors when locked regressions are intact');
+
   let requests = 0;
   const originalRequest = '按顺序检查绘制。'.repeat(60) + '最后保留触控交互和离线存档。';
   const resumedPrompts = [];
