@@ -1510,7 +1510,7 @@ function agentContextHtml(state, active) {
   return `<div class="agent-context">
     <div><b>${active ? '本轮' : '上轮'}上下文</b><span class="num">${esc(tokFmt(c.used_tokens) || '0 tok')} / ${esc(tokFmt(c.budget_tokens))}<small>约 ${percent}%</small></span></div>
     <progress aria-label="预估上下文用量" aria-valuetext="预估 ${c.used_tokens} / ${c.budget_tokens} tokens" value="${Math.min(c.used_tokens, c.budget_tokens)}" max="${c.budget_tokens}"></progress>
-    <div class="agent-facts"><span>${c.pinned === true ? '✓ Wiki 已固定至' : 'Wiki 未固定至'}${active ? '本轮' : '上轮'}</span>${nonnegativeInt(c.compactions) ? `<span>压缩 ${c.compactions} 次</span>` : ''}</div>
+    <div class="agent-facts"><span>${c.pinned === true ? '✓ Wiki 已固定至' : 'Wiki 未固定至'}${active ? '本轮' : '上轮'}</span>${nonnegativeInt(c.compactions) ? `<span>压缩 ${c.compactions} 次</span>` : ''}${nonnegativeInt(c.deduped_tokens) && c.deduped_tokens > 0 ? `<span>去重约 ${esc(tokFmt(c.deduped_tokens))}</span>` : ''}</div>
   </div>`;
 }
 
@@ -1554,8 +1554,11 @@ function agentWorkspaceHtml() {
       }).join('')}</div>${agentChangesHtml(snapshot?.changeset)}`;
   } else if (S.agentTab === 'wiki') {
     const docs = Array.isArray(wiki?.documents) ? wiki.documents.filter(d => typeof d?.path === 'string').slice(0, 12) : [];
+    const contracts = Array.isArray(wiki?.contracts) ? wiki.contracts.filter(c =>
+      ['symbol', 'file', 'store'].includes(c?.kind) && typeof c.from === 'string' && typeof c.to === 'string' && nonnegativeInt(c.line)).slice(0, 24) : [];
     body = `${wiki ? `<div class="agent-wiki-head">${studioIcon('wiki')}<div><b>${esc(wiki.purpose || w.spec.title)}</b><small>Wiki · v${esc(wiki.revision)}${wiki.revision !== w.rev ? ' · 历史快照' : ''}</small></div></div>
       ${docs.length ? `<div class="agent-documents">${docs.map(d => `<button type="button" id="agentFile-${esc(encodeURIComponent(d.path))}" class="agent-file" data-act="agentFile" data-path="${esc(d.path)}"${!Object.hasOwn(files || {}, d.path) ? ' disabled' : ''}>${studioIcon('file')}<span>${esc(d.path)}</span>${studioIcon('chevron')}</button>`).join('')}</div>` : '<p class="small agent-note">暂无项目笔记</p>'}` : `<div class="agent-empty">${studioIcon('wiki')}<span>尚无 Wiki 快照</span></div>`}
+      ${contracts.length ? `<details class="agent-contracts"><summary>${contracts.length} 处文件关联</summary><ul>${contracts.map(c => `<li><span>${esc(c.from)}:${c.line}</span><span aria-hidden="true">→</span><span>${esc(c.to)}${c.kind === 'symbol' && typeof c.symbol === 'string' ? ' · ' + esc(c.symbol) : c.kind === 'store' ? ' · 存储关联' : ''}</span></li>`).join('')}</ul></details>` : ''}
       ${agentContextHtml(snapshot, busy)}`;
   } else if (S.agentTab === 'recovery') {
     body = `<div class="agent-checkpoint">${studioIcon('recovery')}<div><b>${w.last_green_rev ? '已验证版本 v' + w.last_green_rev : '还没有已验证版本'}</b><small>${green ? '当前版本已通过核验' : w.last_green_rev ? '当前草稿 v' + w.rev : '完成制作后保留恢复点'}</small></div></div>

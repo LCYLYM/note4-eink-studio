@@ -739,6 +739,10 @@ canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
 .agent-followup > div { display: flex; align-items: center; gap: 8px; }
 .agent-followup b { font-weight: 500; }
 .agent-followup .num { margin-left: auto; }
+.agent-contracts { margin-top: 12px; font-size: 12px; }
+.agent-contracts summary { cursor: pointer; }
+.agent-contracts ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.agent-contracts li { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px 0; overflow-wrap: anywhere; }
 
 .app-head {
   display: flex;
