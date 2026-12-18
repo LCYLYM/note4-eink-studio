@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {createStorage} from '../server/scripts/storage.mjs';
 import {createApiAdapter} from '../web/api-adapter.js';
+import {adapterSdkStatus} from '../web/sdk-compat.js';
 import {adapterResponseMatches, publicAdapter} from '../web/public-adapters.js';
 import {bundleProject, editProjectFile, projectTree, readProjectFile, resolveBundleLine} from '../shared/unified-app/virtual-project.mjs';
 
@@ -182,6 +183,12 @@ try {
   Object.assign(stockApp.js, {source: stock.source, refresh: stock.refresh, conn_mode: stock.conn_mode});
   assert.equal((await runCheckDirect(stockApp, Object.fromEntries(symbols.map((symbol, i) =>
     ['k' + i, {body: stockBody(symbol)}])))).mock_net_tested, 3);
+  const stockScreen = async status => (await runCheckDirect(stockApp, Object.fromEntries(symbols.map((symbol, i) =>
+    ['k' + i, {status, body: stockBody(symbol)}])))).mock_screen_sketch;
+  const staleScreen = await stockScreen(adapterSdkStatus({status: 200, stale: true}));
+  assert.ok(staleScreen);
+  assert.notEqual(staleScreen, await stockScreen(404));
+  console.log('ok review: stock renders cached quotes but rejects the same payload on HTTP 404');
   for (const [url, body] of [
     ['https://open.er-api.com/v6/latest/CNY', {rates: {USD: 0.14}}],
     ['https://uapis.cn/api/v1/misc/hotboard?type=weibo', {list: []}],

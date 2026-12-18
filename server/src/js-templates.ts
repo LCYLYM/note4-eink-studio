@@ -1,3 +1,5 @@
+import sdk from '../../web/note4-sdk.json' with {type: 'json'};
+
 /** Worked ES5 apps the agent starts from. Each one runs on the device engine (tools/verify-templates.mjs). */
 const KIT=`var W=400,M=14,RELAY=typeof N4_RELAY==='string'?N4_RELAY:'',KEY=typeof SECRET==='string'?SECRET:RELAY,OFF=false;
 function clock(){var ms=Date.now(),t=Math.floor(ms/1000)+28800,day=Math.floor(t/86400),s=t-day*86400,z=day+719468,e=Math.floor(z/146097),o=z-e*146097,y=Math.floor((o-Math.floor(o/1460)+Math.floor(o/36524)-Math.floor(o/146096))/365),n=o-(365*y+Math.floor(y/4)-Math.floor(y/100)),p=Math.floor((5*n+2)/153),m=p<10?p+3:p-9;return {ok:ms>1600000000000,y:y+e*400+(m<=2?1:0),m:m,d:n-Math.floor((153*p+2)/5)+1,h:Math.floor(s/3600),mi:Math.floor(s/60)%60,w:(day+4)%7,day:day};}
@@ -5,7 +7,7 @@ function mdays(y,m){return m===2?((y%4===0&&y%100!==0)||y%400===0?29:28):(m===4|
 function pad(n){return (n<10?'0':'')+n;}
 function hm(){var c=clock();return c.ok?pad(c.h)+':'+pad(c.mi):'';}
 function stamp(at){return OFF?(at?'离线 '+at:'未联网'):(at?'更新 '+at:'等待联网');}
-function parse(st,b){if(st<200||st>=300)return null;try{return JSON.parse(b);}catch(e){return null;}}
+function parse(st,b){if(st!==${sdk.adapterStatuses.stale}&&(st<200||st>=300))return null;try{return JSON.parse(b);}catch(e){return null;}}
 function cached(k,v){try{store.set(k,JSON.stringify(v));}catch(e){}}
 function need(t,a,b){page(t,'待配置','确认重试','重试');ui.text(M,70,a,2,0,W-2*M);ui.rect(M,132,60,2,0);ui.text(M,150,b,1,0,W-2*M);ui.present();}
 var HASAA=typeof ui.font==='function'&&typeof ui.measure==='function';
