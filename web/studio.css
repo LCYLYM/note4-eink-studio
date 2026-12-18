@@ -324,6 +324,20 @@ dialog::-webkit-scrollbar-thumb:hover {
   flex-wrap: wrap;
   gap: 7px;
 }
+.agent-plan summary,.virtual-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.agent-plan summary { cursor: pointer; }
+.agent-plan summary::before { content: "+"; }
+.agent-plan[open] summary::before { content: "−"; }
+.agent-plan progress { width: 6rem; accent-color: var(--ok); }
+.agent-plan ol { margin: 4px 0; padding-inline-start: 24px; }
+.agent-plan small { display: block; color: var(--ink-soft); }
+.virtual-picker select { min-width: 0; max-width: 100%; font: inherit; }
+.green-restore:empty { display: none; }
 .chip {
   border: 1px solid var(--line);
   background: var(--surface);

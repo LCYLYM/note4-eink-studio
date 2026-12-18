@@ -19,6 +19,11 @@ export declare class Note4Vm {
   tickMs(): number;
   net(key: string, status: number, body?: string): number;
   key(k: string): number;
+  setClock(ms: number | undefined): void;
+  playtestTouch(kind: 'tap' | 'drag', x: number, y: number, endX: number, endY: number): number;
+  playtestState(): number;
+  playtestStateJson(): string;
+  playtestMemory(): {wasm_memory_bytes: number; js_heap_capacity_bytes: number; store_bytes: number};
   log(): string;
   clearLog(): void;
   oob(): {count: number; x: number; y: number};

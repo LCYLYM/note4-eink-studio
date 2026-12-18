@@ -102,6 +102,7 @@ const S = {
   work: null,
   relay: null,
   inspectorTab: 'code',
+  inspectorFile: '',
   openDet: {settings: false, code: false},
   simTextOpen: false,
   netLogs: [],
@@ -547,6 +548,7 @@ async function openWork(id, known) {
   S.error = '';
   S.revisions = [];
   S.tasks = [];
+  S.inspectorFile = '';
   S.relay = null;
   S.openDet = {settings: false, code: false};
   S.liveDraftRev = S.work.rev;
@@ -664,7 +666,7 @@ function follow(t) {
     if (S.work?.id === v.work_id && ACTIVE.includes(v.state) && !syncingDraft) {
       const patchedRev = [...(v.steps ?? [])]
         .reverse()
-        .find(s => ['edit_source', 'patch_fields', 'patch_work'].includes(s.tool) && s.result?.rev)?.result?.rev;
+        .find(s => ['edit_source', 'edit_file', 'patch_fields', 'patch_work'].includes(s.tool) && s.result?.rev)?.result?.rev;
       if (patchedRev && patchedRev > S.liveDraftRev) {
         S.liveDraftRev = patchedRev;
         syncingDraft = true;
@@ -672,6 +674,7 @@ function follow(t) {
           const w = await api('/works/' + v.work_id);
           if (S.work?.id === w.id) {
             S.work = w;
+            if (w.spec.js?.files) renderInspectorBody();
             await run(true);
           }
         } catch {} finally {
@@ -1361,6 +1364,29 @@ function smartFollowupChips() {
   return chips.slice(0, 3);
 }
 
+function nextSuggestions() {
+  if (S.view !== 'app' || !S.work?.last_green_rev || S.pendingMsg || ACTIVE.includes(S.task?.state)) return [];
+  if (S.work.last_green_rev !== S.work.rev) return [];
+  const items = S.revisions.find(r => r.work_id === S.work.id && r.rev === S.work.rev && r.gate_status === 'green')?.next_suggestions;
+  if (!Array.isArray(items)) return [];
+  return [...new Set(items.filter(text => typeof text === 'string' && text.trim() === text &&
+    text && !/[\r\n]/.test(text) && [...text].length <= 14))].slice(0, 3);
+}
+
+function agentPlanHtml(plan) {
+  const statuses = {pending: '待开始', doing: '进行中', done: '已验证'};
+  const steps = Array.isArray(plan) ? plan.filter(step => typeof step?.title === 'string' &&
+    typeof step.verify_case === 'string' && Object.hasOwn(statuses, step.status)).slice(0, 6) : [];
+  if (!steps.length) return '';
+  const done = steps.filter(step => step.status === 'done').length;
+  const current = steps.find(step => step.status === 'doing');
+  return `<details class="agent-plan">
+    <summary><span>计划 ${done}/${steps.length}${current ? ' · ' + esc(current.title) : ''}</span>
+      <progress aria-label="计划进度" max="${steps.length}" value="${done}"></progress></summary>
+    <ol>${steps.map(step => `<li><b>${esc(step.title)}</b> · ${statuses[step.status]}<small>验证：${esc(step.verify_case)}</small></li>`).join('')}</ol>
+  </details>`;
+}
+
 function renderTimelineHtml() {
   const doneTasks = S.tasks.filter(t => t.id !== S.task?.id || !ACTIVE.includes(t.state));
   const busy = ACTIVE.includes(S.task?.state) || !!S.pendingMsg;
@@ -1415,6 +1441,8 @@ function renderStream() {
   if (!t || t.work_id !== S.work?.id) { el.innerHTML = ''; return; }
   const list = parseSteps(t), active = ACTIVE.includes(t.state), done = t.state === 'completed';
   if (!active && done && S.tasks.some(x => x.id === t.id)) { el.innerHTML = ''; return; }
+  const planOpen = el.querySelector('.agent-plan')?.open;
+  const plan = agentPlanHtml(t.plan);
 
   const isCodeWork = list.length > 0 || !!t.live_tool;
   const liveToolPhase = t.live_tool ? (STEPS[t.live_tool]?.[0] ?? '编写代码') : null;
@@ -1455,10 +1483,12 @@ function renderStream() {
         <span class="timer num" id="taskTimer">${sec}s</span>
         ${tok ? `<span class="small num">${esc(tok)}</span>` : ''}
       </div>
+      ${plan}
       <div style="font-size:13px">${lineHtml}</div>
       ${['failed', 'paused'].includes(t.state) ? `<div style="display:flex;gap:8px;align-items:center"><button type="button" class="btn sm soft" data-act="resume">重试</button><button type="button" class="link" data-act="resetContext">新开对话</button></div>` : ''}
       ${t.state === 'unconfigured' ? `<div><button type="button" class="btn sm solid" data-act="voiceCred">登录 DeepSeek</button></div>` : ''}
     </div>`;
+    if (planOpen && plan) el.querySelector('.agent-plan').open = true;
     return;
   }
 
@@ -1469,12 +1499,14 @@ function renderStream() {
       ${tok ? `<span class="small num">${esc(tok)}</span>` : ''}
       <button type="button" class="link under" data-act="toggleSteps">${S.openSteps ? '收起' : `明细 (${list.length})`}</button>
     </div>
+    ${plan}
     <div style="font-size:13px">${lineHtml}</div>
     ${active && S.liveDraftRev > (t.base_rev ?? 0) ? `<div class="small" style="color:var(--ok)">草稿 v${S.liveDraftRev} 已同步到右侧预览屏</div>` : ''}
     ${S.openSteps ? `<ol class="steps-log">${list.map(s => `<li${s.bad ? ' style="color:var(--bad)"' : ''}>${esc(s.phase)} · ${esc(s.text)}</li>`).join('') || '<li>等待开始...</li>'}</ol>` : ''}
     ${['failed', 'paused'].includes(t.state) ? `<div style="display:flex;gap:8px;align-items:center"><button type="button" class="btn sm soft" data-act="resume">继续修复</button><button type="button" class="link" data-act="resetContext">新开对话</button></div>` : ''}
     ${t.state === 'unconfigured' ? `<div><button type="button" class="btn sm solid" data-act="voiceCred">登录 DeepSeek</button></div>` : ''}
   </div>`;
+  if (planOpen && plan) el.querySelector('.agent-plan').open = true;
 }
 
 function renderInspectorBody() {
@@ -1483,22 +1515,30 @@ function renderInspectorBody() {
   const tab = S.inspectorTab, j = S.work.spec.js;
 
   if (tab === 'code') {
+    const files = j.files;
+    const path = files && Object.hasOwn(files, S.inspectorFile) ? S.inspectorFile : '';
+    const filePicker = files ? `<label class="virtual-picker">虚拟文件
+      <select id="virtualFile">
+        <option value="">生成源码 · ${bytes(j.source)} B</option>
+        ${Object.keys(files).sort().map(name => `<option value="${esc(name)}"${name === path ? ' selected' : ''}>${esc(name)} · ${bytes(files[name])} B</option>`).join('')}
+      </select></label>` : '';
     box.innerHTML = `<div class="setting-row">
       <span class="small num">代码大小 ${kb(bytes(j.source))} / 64 KB（ES5）</span>
-      <button type="button" class="btn sm soft" data-act="saveSource">保存并运行</button>
+      ${files ? '<span class="small">只读</span>' : '<button type="button" class="btn sm soft" data-act="saveSource">保存并运行</button>'}
     </div>
-    <textarea id="source" class="code-ed" spellcheck="false" aria-label="应用源码">${esc(j.source)}</textarea>`;
+    ${filePicker}
+    <textarea id="source" class="code-ed" spellcheck="false" aria-label="${files ? '源码预览' : '应用源码'}" ${files ? 'readonly' : ''}>\n${esc(path ? files[path] : j.source)}</textarea>`;
     return;
   }
 
   if (tab === 'rev') {
     const byRev = new Map(S.tasks.filter(t => t.actual_rev && t.actual_rev !== t.base_rev).map(t => [t.actual_rev, t.message]));
-    box.innerHTML = S.revisions.length ? S.revisions.map((r, i) => `<div class="kv-row">
+    box.innerHTML = greenRestoreHtml() + (S.revisions.length ? S.revisions.map((r, i) => `<div class="kv-row">
       <div style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
         <b class="num">v${r.rev}</b> · ${esc(byRev.get(r.rev) ?? (r.rev === 1 ? '初始版本' : '手动修改'))}
       </div>
       ${i === 0 ? '<span class="small">当前</span>' : `<button type="button" class="link under" data-act="restore" data-rev="${r.rev}">恢复</button>`}
-    </div>`).join('') : `<p class="small">暂无更多历史版本</p>`;
+    </div>`).join('') : `<p class="small">暂无更多历史版本</p>`);
     return;
   }
 
@@ -1512,11 +1552,18 @@ function renderInspectorBody() {
   ${S.netLogs.slice(0, 6).map(n => `<div class="kv-row"><span class="mono num">${esc(n.method)} ${n.status || '离线'}</span><span class="mono small" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0 8px" title="${esc(n.url)}">${esc(n.url)}</span><span class="small num">${n.ms}ms</span></div>`).join('')}`;
 }
 
+function greenRestoreHtml() {
+  const rev = S.work?.last_green_rev;
+  if (!Number.isSafeInteger(rev) || rev < 1 || rev === S.work.rev || S.pendingMsg || ACTIVE.includes(S.task?.state)) return '';
+  return `<button type="button" class="btn sm soft" data-act="restore" data-rev="last_green">恢复已验证版本 v${rev}</button>`;
+}
+
 function appHtml() {
   const w = S.work, j = w.spec.js, busy = ACTIVE.includes(S.task?.state);
   const tpl = templateMeta(j.gallery);
   const isRelay = S.relay?.enabled || resolveConnMode(j, tpl) === 'relay';
   const chips = smartFollowupChips();
+  const suggestions = nextSuggestions();
 
   return `<main class="shell">
     ${topbarHtml()}
@@ -1532,6 +1579,7 @@ function appHtml() {
         <section class="chat-box">
           <div id="timelineMount">${renderTimelineHtml()}</div>
           <div id="stream"></div>
+          <div class="green-restore">${greenRestoreHtml()}</div>
           <form data-form="change" class="composer">
             <textarea id="prompt" rows="2" aria-label="向 AI 提问或描述想怎么改这个应用" placeholder="${busy ? 'AI 正在回复中...' : '直接提问了解用法，或说想怎么改，比如「你可以干什么？」「把字放大」「多加一页统计」...'}" ${busy ? 'disabled' : ''}></textarea>
             <div class="composer-foot">
@@ -1547,7 +1595,9 @@ function appHtml() {
                 : '<button class="btn sm solid">发送</button>'}
             </div>
           </form>
-          ${!busy ? `<div class="prompt-chips">${chips.map(c => `<button type="button" class="chip" data-act="hint" data-prompt="${esc(c.prompt)}"${c.voiceComp ? ' data-voice-comp="1"' : ''}>${esc(c.label)}</button>`).join('')}</div>` : ''}
+          ${!busy ? `<div class="prompt-chips">${suggestions.length
+            ? suggestions.map(text => `<button type="button" class="chip" data-act="suggest" data-prompt="${esc(text)}">${esc(text)}</button>`).join('')
+            : chips.map(c => `<button type="button" class="chip" data-act="hint" data-prompt="${esc(c.prompt)}"${c.voiceComp ? ' data-voice-comp="1"' : ''}>${esc(c.label)}</button>`).join('')}</div>` : ''}
         </section>
       </div>
 
@@ -1686,7 +1736,7 @@ function renderLive() {
 // True when the source editor holds text the user has not saved yet.
 function sourceDirty() {
   const ed = $('#source');
-  return !!ed && S.view === 'app' && !!S.work && ed.value !== String(render.srcSeen ?? S.work.spec.js.source ?? '').replace(/\r\n?/g, '\n');
+  return !!ed && !ed.readOnly && S.view === 'app' && !!S.work && ed.value !== String(render.srcSeen ?? S.work.spec.js.source ?? '').replace(/\r\n?/g, '\n');
 }
 
 const KEEP_FOCUS_IDS = ['prompt', 'source', 'title', 'tplSearch', 'voiceSimInput'];
@@ -1702,7 +1752,7 @@ function render() {
     ? {id: focused.id, start: focused.selectionStart, end: focused.selectionEnd}
     : null;
   const oldEd = $('#source');
-  const draft = !enter && oldEd && S.work && render.srcSeen === S.work.spec.js.source && oldEd.value !== render.srcSeen
+  const draft = !enter && oldEd && !oldEd.readOnly && S.work && !S.work.spec.js.files && render.srcSeen === S.work.spec.js.source && oldEd.value !== render.srcSeen
     ? {value: oldEd.value, top: oldEd.scrollTop}
     : null;
   const oldChat = $('.chat-list');
@@ -1822,6 +1872,10 @@ const ACTS = {
     p.value = b.dataset.prompt || b.textContent;
     autoGrowPrompt(p);
     p.focus();
+  },
+  suggest: b => {
+    const text = b.dataset.prompt;
+    if (nextSuggestions().includes(text)) return ask(text);
   },
 
   modelPreset: b => {
@@ -2101,11 +2155,15 @@ const ACTS = {
     renderInspectorBody();
   },
   restore: async b => {
-    await api(`/works/${S.work.id}/restore`, 'POST', {rev: Number(b.dataset.rev), base_rev: S.work.rev});
+    const green = b.dataset.rev === 'last_green';
+    if (!S.work || S.pendingMsg || ACTIVE.includes(S.task?.state)) return;
+    if (green && S.work.last_green_rev === S.work.rev) return;
+    await api(`/works/${S.work.id}/restore`, 'POST', {rev: green ? 'last_green' : Number(b.dataset.rev), base_rev: S.work.rev});
     await reload(false);
-    tell(`已恢复到 v${b.dataset.rev}`);
+    tell(green ? '已恢复上次通过验证的版本' : `已恢复到 v${b.dataset.rev}`);
   },
   saveSource: async () => {
+    if (S.work?.spec.js?.files) return;
     const src = $('#source')?.value ?? '';
     await save(s => { s.js.source = src; });
     render();
@@ -2134,7 +2192,8 @@ document.addEventListener('click', e => {
   if (key) return press(key.dataset.key);
   const b = e.target.closest('[data-act]');
   if (b && ACTS[b.dataset.act]) {
-    act(NAV.has(b.dataset.act) ? 'nav' : b.dataset.act, b, () => ACTS[b.dataset.act](b));
+    const action = b.dataset.act;
+    act(NAV.has(action) ? 'nav' : action === 'suggest' ? 'ask' : action, b, () => ACTS[action](b));
   }
 });
 
@@ -2237,19 +2296,38 @@ document.addEventListener('submit', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.id === 'virtualFile') {
+    const j = S.work?.spec.js, source = $('#source'), path = e.target.value;
+    if (!j?.files || !source?.readOnly || (path !== '' && !Object.hasOwn(j.files, path))) return;
+    S.inspectorFile = path;
+    source.value = path ? j.files[path] : j.source;
+    source.scrollTop = 0;
+    return;
+  }
   if (e.target.id !== 'title' || !e.target.value.trim()) return;
   guard(() => save(s => { s.title = e.target.value.trim(); }));
 });
 
 let kbEnterDown = false;
 document.addEventListener('keydown', e => {
+  if (e.target.id === 'prompt' && !e.target.disabled && e.key === 'Tab' &&
+      !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing) {
+    const prefix = e.target.value.trim(), suggestions = nextSuggestions();
+    const completion = suggestions.find(text => text.startsWith(prefix));
+    if (completion && !suggestions.includes(prefix)) {
+      e.preventDefault();
+      e.target.value = completion;
+      autoGrowPrompt(e.target);
+      return;
+    }
+  }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && e.target.id === 'prompt') {
     e.preventDefault();
     e.target.form?.requestSubmit();
     return;
   }
   // Source editor: Cmd/Ctrl+S saves and reruns, Tab indents two spaces (Shift+Tab / Esc keep normal focus navigation).
-  if (e.target.id === 'source') {
+  if (e.target.id === 'source' && !e.target.readOnly) {
     if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 's' || e.key === 'S')) {
       e.preventDefault();
       act('saveSource', null, ACTS.saveSource);

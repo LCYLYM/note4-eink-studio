@@ -9,7 +9,7 @@ export class Note4Vm {
     const vm = new Note4Vm(); vm.stdout = ''; vm.netQueue = []; vm.gen = 0;
     const wasi = new Proxy({
       fd_write: (fd, iov, n, out) => { let t = 0; const v = new DataView(vm.m.memory.buffer); for (let i = 0; i < n; i++) { const p = v.getUint32(iov + i * 8, true), l = v.getUint32(iov + i * 8 + 4, true); vm.stdout += dec.decode(new Uint8Array(vm.m.memory.buffer, p, l)); t += l; } v.setUint32(out, t, true); return 0; },
-      clock_time_get: (id, prec, out) => { new DataView(vm.m.memory.buffer).setBigUint64(out, BigInt(Date.now()) * 1000000n, true); return 0; },
+      clock_time_get: (id, prec, out) => { new DataView(vm.m.memory.buffer).setBigUint64(out, BigInt(vm.clockMs ?? Date.now()) * 1000000n, true); return 0; },
     }, { get: (t, k) => t[k] ?? (() => 0) });
     const instance = await WebAssembly.instantiate(wasmBytes instanceof WebAssembly.Module ? wasmBytes : await WebAssembly.compile(wasmBytes), { wasi_snapshot_preview1: wasi, env: new Proxy({n4_frame: (i, p) => vm.onFrame?.(i, new Uint8Array(vm.m.memory.buffer, p, 60000)), n4_net: (k, u, m, h, b, n, keep) => { const s = p => { const a = new Uint8Array(vm.m.memory.buffer); if (!p) return ''; let e = p; while (a[e]) e++; return dec.decode(a.subarray(p, e)); }; const q = {key: s(k), url: s(u), method: s(m) || 'GET', headers: s(h), body: b && n ? dec.decode(new Uint8Array(vm.m.memory.buffer, b, n)) : '', keep: !!keep, gen: vm.gen}; vm.netQueue.push(q); vm.onNet?.(q); return 1; }}, { get: (t, k) => t[k] ?? (() => 0) }) });
     vm.m = instance.exports;
@@ -42,6 +42,11 @@ export class Note4Vm {
   net(key, status, body = '') { const [k] = this.cstr(key), [p, n] = this.cstr(body); const r = this.m.vm_net(k, status, p, n); this.m.vm_free(k); this.m.vm_free(p); return r; }
   tickMs() { return this.m.vm_tick_ms(); }
   key(k) { const [p] = this.cstr(k); const r = this.m.vm_key(p); this.m.vm_free(p); return r; }
+  setClock(ms) { this.clockMs = ms; }
+  playtestTouch(kind, x, y, endX, endY) { const [p] = this.cstr(kind); const r = this.m.vm_playtest_touch(p, x, y, endX, endY); this.m.vm_free(p); return r; }
+  playtestState() { return this.m.vm_playtest_state(); }
+  playtestStateJson() { return this.cstrRead(this.m.vm_playtest_state_out()); }
+  playtestMemory() { return {wasm_memory_bytes: this.m.memory.buffer.byteLength, js_heap_capacity_bytes: this.m.vm_js_heap_capacity(), store_bytes: this.m.vm_store_used()}; }
   log() { const p = this.m.vm_log(), n = this.m.vm_log_len(); return this.stdout + dec.decode(new Uint8Array(this.m.memory.buffer, p, n)); }
   clearLog() { this.m.vm_log_clear(); this.stdout = ''; }
   oob() { return {count: this.m.vm_oob(), x: this.m.vm_oob_x(), y: this.m.vm_oob_y()}; }

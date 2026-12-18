@@ -30,3 +30,8 @@ button[aria-pressed="true"]:hover,button.primary:hover{background:#384f42;color:
 .device progress{display:block;width:100%;accent-color:#3c614c}
 .device ol{padding-left:24px;margin:6px 0}
 .device li[aria-current="true"]{font-weight:700}
+.suggestions,.history-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.suggestions button{border-radius:999px;background:#eef3ed}
+.history{margin-top:18px;border-top:1px solid #c8d0c6}
+.history-row{padding:6px 0}
+.history-row span:first-child{margin-right:auto}

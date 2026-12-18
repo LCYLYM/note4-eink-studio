@@ -1,0 +1,72 @@
+{
+  "cases": [
+    {
+      "id": "campaign-keys-and-touch",
+      "regression": true,
+      "steps": [
+        {"type":"tick","ms":250,"expect":{"changed":false,"state":{"scene":"title","frames":2,"dirty":""}}},
+        {"type":"key","key":"ok","expect":{"state":{"scene":"level","level":1,"moves":0,"player":7}}},
+        {"type":"key","key":"ok","expect":{"state":{"moves":1,"player":8,"dirty":"136,24,250,106"}}},
+        {"type":"touch","gesture":"tap","x":184,"y":82,"expect":{"changed":false,"state":{"moves":1,"dirty":""}}},
+        {"type":"key","key":"up","expect":{"state":{"selected":5}}},
+        {"type":"key","key":"up","expect":{"state":{"selected":4}}},
+        {"type":"key","key":"ok","expect":{"state":{"moves":0,"player":7,"boxes":"9"}}},
+        {"type":"key","key":"down"},
+        {"type":"key","key":"down"},
+        {"type":"key","key":"ok","expect":{"state":{"moves":1}}},
+        {"type":"key","key":"up"},
+        {"type":"key","key":"ok","expect":{"state":{"moves":0,"player":7,"selected":0}}},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok","expect":{"state":{"scene":"cleared","level":1,"best1":2,"resume":2}}},
+        {"type":"key","key":"ok","expect":{"state":{"scene":"level","level":2,"moves":0}}},
+        {"type":"touch","gesture":"drag","x":168,"y":146,"end_x":168,"end_y":114},
+        {"type":"touch","gesture":"tap","x":200,"y":114,"expect":{"state":{"player":10,"moves":2}}},
+        {"type":"touch","gesture":"drag","x":200,"y":114,"end_x":200,"end_y":146,"expect":{"state":{"scene":"cleared","level":2,"best2":3,"resume":3}}},
+        {"type":"touch","gesture":"tap","x":180,"y":245,"expect":{"state":{"scene":"level","level":3}}},
+        {"type":"touch","gesture":"drag","x":168,"y":146,"end_x":200,"end_y":146,"expect":{"state":{"moves":1,"boxes":"18,24"}}},
+        {"type":"touch","gesture":"drag","x":200,"y":146,"end_x":232,"end_y":146,"expect":{"state":{"moves":2,"boxes":"19,24"}}},
+        {"type":"touch","gesture":"tap","x":294,"y":280,"expect":{"state":{"moves":1,"boxes":"18,24"}}},
+        {"type":"touch","gesture":"tap","x":232,"y":146},
+        {"type":"touch","gesture":"drag","x":232,"y":146,"end_x":200,"end_y":146},
+        {"type":"touch","gesture":"drag","x":200,"y":146,"end_x":168,"end_y":146},
+        {"type":"touch","gesture":"drag","x":168,"y":146,"end_x":168,"end_y":178},
+        {"type":"touch","gesture":"tap","x":200,"y":178},
+        {"type":"touch","gesture":"tap","x":232,"y":178,"expect":{"state":{"scene":"summary","moves":7,"best1":2,"best2":3,"best3":7,"resume":3}}},
+        {"type":"key","key":"ok","expect":{"state":{"scene":"title","resume":3,"best3":7}}},
+        {"type":"key","key":"ok","expect":{"state":{"scene":"level","level":3,"moves":0,"best3":7}}}
+      ]
+    },
+    {
+      "id": "campaign-three-buttons-only",
+      "regression": true,
+      "steps": [
+        {"type":"key","key":"ok","expect":{"state":{"scene":"level","level":1}}},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok","expect":{"state":{"scene":"cleared","level":1,"best1":2}}},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"up"},
+        {"type":"key","key":"up"},
+        {"type":"key","key":"up"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"down"},
+        {"type":"key","key":"down"},
+        {"type":"key","key":"down"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"down"},
+        {"type":"key","key":"ok","expect":{"state":{"scene":"cleared","level":2,"best2":3}}},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"down"},
+        {"type":"key","key":"down"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"up"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"up"},
+        {"type":"key","key":"ok"},
+        {"type":"key","key":"ok","expect":{"state":{"scene":"summary","level":3,"best3":7,"resume":3}}}
+      ]
+    }
+  ]
+}
