@@ -222,6 +222,8 @@ try {
     assert.match(textOnly.layout_hints.join('\n'), /Pictogram detail/);
     const broken = await verify(source.replace('on_key("up");', 'return;'));
     assert.match(broken.layout_errors[0], /Interaction detail tap.*Frozen Playtest frame/);
+    const frozenKey = await verify(source.replace('if(k==="up"&&screen==="detail"){screen="main";on_start();}', ''));
+    assert.match(frozenKey.layout_errors[0], /Interaction detail up → main: replay step 2 \(key "up" on "detail"\).*Expected screen "main"; observed "detail".*on_key\("up"\).*without waiting for a tick or network response/);
     const touchSpec = structuredClone(layoutSpec);
     Object.assign(touchSpec.screens[1].actions[2], {x: 16, y: 250, w: 40, h: 40});
     touchSpec.screens[1].actions.push({input: 'back', target: 'main'}, {input: 'long_ok', target: 'main'});
