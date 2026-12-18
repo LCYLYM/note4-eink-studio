@@ -516,8 +516,8 @@ canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
 .target-caption { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px 10px; margin-bottom:8px; font-size:12px; }
 .target-caption>span { margin-left:auto; color:var(--muted); font-size:11px; }
 .target-preview-grid .bezel { max-width:100%; }
-.target-next-screen { min-width:0; padding:12px; border:1px solid var(--line); border-radius:14px; background:var(--surface); }
-.target-next-screen canvas,.target-next-screen img { display:block; width:100%; height:auto; max-height:70vh; object-fit:contain; image-rendering:pixelated; }
+.target-next-screen { display:flex; justify-content:center; min-width:0; padding:12px; border:1px solid var(--line); border-radius:14px; background:var(--surface); }
+.target-next-screen canvas,.target-next-screen img { display:block; width:auto; max-width:100%; height:auto; max-height:70vh; object-fit:contain; image-rendering:pixelated; }
 .target-empty { display:grid; justify-items:center; align-content:center; gap:14px; min-height:210px; padding:28px 16px; text-align:center; color:var(--muted); border:1px dashed var(--line); border-radius:14px; }
 .target-empty .studio-icon { width:30px; height:30px; }
 .target-empty p { margin:0; font-size:13px; }

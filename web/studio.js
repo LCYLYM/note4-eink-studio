@@ -1182,7 +1182,7 @@ async function publish() {
       dirty: sourceDirty(), error: S.error, busy: !!S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)})});
   return devicePublisher.open();
 }
-async function push() { return projectTargets?.usesTargetPublish ? projectTargets.openPublish() : publish(); }
+async function push() { return projectTargets?.usesTargetPublish ? projectTargets.runPrimary() : publish(); }
 let ecosystem;
 function studioEcosystem() {
   return ecosystem ||= createStudioEcosystem({api: (...args) => api(...args), openModal,
@@ -2460,7 +2460,8 @@ function renderLive() {
               : `v${pub.rev} 等待设备回执`;
   }
   for (const b of [$('#pushBtn'), $('#previewPushBtn')].filter(Boolean)) {
-    b.textContent = S.push || (aiBusy ? 'AI 制作中...' : projectTargets?.usesTargetPublish ? '验证与发布 · ' + (projectTargets.selected === 'next-zxa' ? 'NOTE Next' : 'NOTE4') : '发布到设备');
+    if (projectTargets?.usesTargetPublish) continue;
+    b.textContent = S.push || (aiBusy ? 'AI 制作中...' : '发布到设备');
     b.disabled = !!S.push || (!projectTargets?.usesTargetPublish && !!S.error) || aiBusy;
   }
   projectTargets?.sync();
@@ -3464,7 +3465,7 @@ async function boot() {
   S.config = await api('/config');
   S.user = (await api('/auth/me')).user;
   S.aiCred = readLocalVoiceCred();
-  projectTargets = createStudioTargets({api: (...args) => api(...args), openModal,
+  projectTargets = createStudioTargets({api: (...args) => api(...args), openModal, notify: message => tell(message),
     getContext: () => ({view: S.view, userId: S.user?.id, work: S.work, task: currentAgentTask(), devices: S.devices,
       dirty: sourceDirty(), busy: !!S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)}),
     onSelection: () => { if (projectTargets.usesTargetPublish || projectTargets.state.compare) clearTimeout(tickTimer); else animateLoop(); renderAgentWorkspace(); renderLive(); },

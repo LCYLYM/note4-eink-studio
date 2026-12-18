@@ -41,10 +41,10 @@ export function targetAgentState(context, target) {
 export function targetAgentHtml(context, target) {
   const state = targetAgentState(context, target);
   const name = STUDIO_TARGETS[target];
-  if (!name) return '';
+  if (!name || !context.work || !Number.isSafeInteger(context.work.rev)) return '';
   return `<section class="target-agent-scope" aria-label="${name} 目标记录"><div class="target-meta"><b>${name}</b><span>v${context.work.rev}</span></div>
     <p class="small">${state ? Number.isSafeInteger(state.last_green_rev) && state.last_green_rev <= state.rev ? '目标检查记录 · v' + state.last_green_rev : '尚无目标检查记录' : '尚无此目标的制作记录'}</p>
-    ${state?.migration?.source_rev === state.rev && Number.isSafeInteger(state.migration.from_abi) && Number.isSafeInteger(state.migration.to_abi) ? `<p class="small">迁移提案 · ABI ${state.migration.from_abi} → ${state.migration.to_abi}</p>` : ''}
+    ${state?.migration && state.migration.source_rev === state.rev && Number.isSafeInteger(state.migration.from_abi) && Number.isSafeInteger(state.migration.to_abi) ? `<p class="small">迁移提案 · ABI ${state.migration.from_abi} → ${state.migration.to_abi}</p>` : ''}
     ${state?.rollback?.requires_approval === true && Number.isSafeInteger(state.rollback.source_rev) && state.rollback.source_rev <= state.rev ? `<p class="small">回退建议 · v${state.rollback.source_rev} · 需单独确认</p>` : ''}
     <ol class="agent-events">${list(context.task?.work_id === context.work?.id ? context.task.agent_state?.recovery : []).filter(event => matchingTargetRecord(event?.target, context.work, target))
       .map(event => ({interrupted: '制作中断', resumed: '继续制作', changeset_rolled_back: '变更已回退', changeset_rejected: '变更未采用', model_retry: '模型重试', tool_failed: '操作未完成', context_compacted: '上下文已整理', stalled: '制作已暂停'})[event.kind])
@@ -85,9 +85,7 @@ export function targetPanelHtml(state, context, target) {
     ${capability?.sdk_version ? `<small>SDK ${esc(capability.sdk_version)}</small>` : ''}</div>
     ${!capability?.supported || unavailable ? `<p class="small target-warning">${unavailableReason(unavailable ? 'WORK_TARGET_UNAVAILABLE' : capability?.reason)}</p>` : `<p class="small" role="status">${proof ? proof.label + (proof.passed ? '通过' : ' · 检查未全部完成') + (proof.level === 'native_device' ? '' : ' · 不代表真机通过') : '尚无当前版本的验证证据'}</p>`}
     ${context.dirty ? '<p class="small target-warning">源码草稿未保存；以下操作基于已保存版本。</p>' : ''}
-    ${state.error ? `<p role="alert" class="target-warning">${esc(state.error)}</p>` : ''}
     ${proof?.digest ? `<details id="targetDigest-${target}"><summary id="targetDigestToggle-${target}">构建标识</summary><code>${proof.digest}</code></details>` : ''}
-    <div class="target-actions">${action('evidence', '验证与发布', state.loading || state.busy)}${capability?.supported && !unavailable ? action('build', snapshot?.build ? '重新检查构建' : '构建', blocked) + (snapshot?.build ? action('preview', icon('refresh') + ' 更新帧快照', blocked) : '') : ''}</div>
     ${snapshot?.diagnostics?.length ? `<details id="targetDiagnostics-${target}"><summary id="targetDiagnosticsToggle-${target}">查看阻断项</summary><ul>${list(snapshot.diagnostics).map(item =>
       `<li>${esc(item.path || '')}${Number.isSafeInteger(item.line) && item.line > 0 ? ' · 第 ' + item.line + ' 行' : ''}<span>${esc(own(LEVELS, item.level) ? LEVELS[item.level] : '目标检查未通过')}</span></li>`).join('')}</ul></details>` : ''}</section>`;
 }
@@ -127,7 +125,7 @@ function checksHtml(checks) {
 }
 const keyOf = context => JSON.stringify([context.view, context.userId, context.work?.id, context.work?.rev]);
 
-export function createStudioTargets({api, getContext, openModal, onSelection = () => {}, document: doc = globalThis.document,
+export function createStudioTargets({api, getContext, openModal, onSelection = () => {}, notify = () => {}, document: doc = globalThis.document,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, origin = globalThis.location?.origin, download}) {
   let generation = 0, bound = '', modal, modalGeneration = 0, expiryTimer, selectionGeneration = 0, operationId = 0;
   const state = {selected: 'note4-nd4a', compare: false, cap: null, records: {}, frames: {}, loading: false, busy: false, error: ''};
@@ -137,6 +135,21 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
   const canAct = target => current() && !state.busy && !state.loading && !doc.hidden && !getContext().dirty && !getContext().busy && supported(target) &&
     !(target === 'next-zxa' && !getContext().work.spec.unified_project) && state.records[target]?.reason !== 'WORK_TARGET_UNAVAILABLE';
   const hasBuild = target => matchingTargetRecord(state.records[target]?.build, getContext().work, target) && !!targetArtifactUrl(state.records[target].build, origin);
+  function primary() {
+    const target = state.selected, context = getContext(), record = state.records[target], proof = targetEvidenceModel(record, context.work, target);
+    let name = 'evidence', label = '查看目标状态';
+    if (supported(target) && !(target === 'next-zxa' && !context.work?.spec.unified_project) && record?.reason !== 'WORK_TARGET_UNAVAILABLE') {
+      if (!hasBuild(target)) { name = 'build'; label = '构建 ' + STUDIO_TARGETS[target]; }
+      else if (!proof || proof.level === 'static' || proof.passed && proof.level !== 'native_device' && !validTargetPreview(state.frames[target], context.work, target, origin)) { name = 'preview'; label = '运行验证'; }
+      else label = proof.level === 'native_device' && proof.passed && record.deliverable ? '发布前检查' : '查看验证结果';
+    }
+    return {name, label: state.loading ? '读取目标状态…' : state.busy ? state.busyLabel || '正在处理…' : label,
+      disabled: state.loading || state.busy || !current() || (name !== 'evidence' && !canAct(target))};
+  }
+  function reportError(label, message) {
+    state.error = label + '：' + message;
+    if (!modal || !doc.getElementById('dialog')?.open) notify(state.error);
+  }
   function keepRecord(response, target) {
     if (!matchingTargetRecord(response, getContext().work, target)) throw Error('目标或修订与当前工程不匹配，请重新读取');
     const previous = state.records[target]?.build?.artifact?.digest;
@@ -176,6 +189,12 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
       patch(frames, legacy ? '' : (state.compare ? Object.keys(STUDIO_TARGETS) : [state.selected]).map(target => frameHtml(target, context)).join(''));
     }
     patch(doc.getElementById('targetStatusMount'), targetPanelHtml(state, context, state.selected));
+    if (context.work?.spec.unified_project || state.selected === 'next-zxa') {
+      const next = primary();
+      for (const id of ['pushBtn', 'previewPushBtn']) {
+        const button = doc.getElementById(id); if (button) { button.textContent = next.label; button.disabled = next.disabled; }
+      }
+    }
     if (modal && doc.getElementById('dialog')?.open) paintModal();
   }
   const friendly = error => ({BUILD_STALE: '构建确认已失效，请重新检查', BUILD_EXPIRED: '构建确认已过期，请重新检查',
@@ -211,7 +230,7 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
     if (!sameWork) { state.selected = 'note4-nd4a'; state.compare = false; }
     if (context.view !== 'app') return;
     paint();
-    inspect(run).catch(error => { if (current(run)) state.error = friendly(error); }).finally(() => { if (current(run)) { state.loading = false; paint(); } });
+    inspect(run).catch(error => { if (current(run)) reportError('读取目标状态', friendly(error)); }).finally(() => { if (current(run)) { state.loading = false; paint(); } });
   }
   function setSelection(target) {
     if (!own(STUDIO_TARGETS, target) || !current()) return;
@@ -220,13 +239,13 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
     state.selected = target; state.error = ''; modal = null; modalGeneration++; clearTimer(expiryTimer);
     paint(); onSelection(target);
   }
-  async function operation(target, fn) {
+  async function operation(target, fn, label = '目标操作') {
     if (!canAct(target)) return;
-    const run = {generation, selection: selectionGeneration}, id = ++operationId; state.busy = true; state.error = ''; paint();
+    const run = {generation, selection: selectionGeneration}, id = ++operationId; state.busy = true; state.busyLabel = label + '…'; state.error = ''; paint();
     try { await fn(run); }
     catch (error) {
       if (current(run)) {
-        state.error = friendly(error);
+        reportError(label, friendly(error));
         if (error?.status === 409 || ['CLIENT_TIMEOUT', 'NETWORK_ERROR'].includes(error?.code)) { if (modal) { modal.kind = 'invalid'; modal.data = matchingTargetRecord(error.snapshot, getContext().work, target) ? error.snapshot : {}; } modalGeneration++; clearTimer(expiryTimer); delete state.frames[target]; }
       }
     } finally { if (run.generation === generation && id === operationId) { state.busy = false; paint(); } }
@@ -238,6 +257,7 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
     expiryTimer = setTimer(() => { if (run === modalGeneration) paint(); }, Math.max(0, modal.data.expires_at - now()));
   }
   function openDecision(kind, target, data) {
+    state.error = '';
     modal = {kind, target, data}; const id = ++modalGeneration;
     openModal(STUDIO_TARGETS[target] + ' · ' + (kind === 'build' ? '构建检查' : '验证与发布'), '<div id="targetDialogMount"></div>');
     doc.getElementById('dialog')?.addEventListener('close', () => { if (id === modalGeneration) { modal = null; modalGeneration++; clearTimer(expiryTimer); } }, {once: true});
@@ -268,7 +288,7 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
       if (data?.build) html += `<details><summary>构建标识与工具链</summary><dl><dt>SDK</dt><dd>${esc(data.build.sdk_version)}</dd>${Object.entries(data.build.toolchain || {}).map(([key, value]) => `<dt>${esc(key)}</dt><dd>${esc(value)}</dd>`).join('')}<dt>安装包摘要</dt><dd><code>${esc(data.build.artifact?.digest)}</code></dd></dl></details>`;
       html += targetAgentHtml(context, target);
       if (hasBuild(target)) {
-        html += `<div class="target-actions">${action('download', '下载安装包', state.busy)}`;
+        html += `<div class="target-actions">${action('download', '下载安装包', state.busy)}${action('preview', '重新回放', !eligible)}${action('build', '重新检查构建', !eligible)}`;
       const choices = list(context.devices).filter(device => device.v40?.version === 1 && list(device.v40.targets).some(c => c?.target === target && c.supported === true && c.transport === 'wifi'));
         html += '</div>';
         if (choices.length) html += `<div class="target-publish-controls"><label>目标设备<select id="target-device">${choices.map(device => `<option value="${esc(device.id)}">${esc(device.name || device.id)}</option>`).join('')}</select></label><label>操作<select id="target-publish-action"><option value="install">安装</option><option value="update">更新</option></select></label>${action('preflightPublish', '发布检查', !eligible)}</div>`;
@@ -284,11 +304,12 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
       const response = await request(() => api(path(target, '/preview'), 'POST', {rev: getContext().work.rev, build_id: state.records[target].build.build_id}));
       if (!current(run)) return;
       keepRecord(response, target);
+      if (modal?.kind === 'evidence' && modal.target === target) modal.data = response;
       if (!validTargetPreview(response, getContext().work, target, origin)) {
-        delete state.frames[target]; state.error = response.preview?.status === 'unsupported' ? unavailableReason(response.preview.reason) : '预览与目标或安装包不匹配，未显示'; return;
+        delete state.frames[target]; reportError('运行验证', response.preview?.status === 'unsupported' ? unavailableReason(response.preview.reason) : targetEvidenceModel(response, getContext().work, target)?.passed === false ? '回放检查未全部通过，未采用新帧' : '预览与目标或安装包不匹配，未显示'); return;
       }
       state.frames[target] = response;
-    });
+    }, '运行验证');
   }
   async function act(name) {
     const target = modal?.target || state.selected;
@@ -296,7 +317,7 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
       if (!current() || state.busy || state.loading) return;
       const run = generation; state.loading = true; state.error = ''; paint();
       try { await inspect(run); if (current(run) && modal) modal.data = state.records[modal.target] || {}; }
-      catch (error) { if (current(run)) state.error = friendly(error); }
+      catch (error) { if (current(run)) reportError('读取目标状态', friendly(error)); }
       finally { if (current(run)) { state.loading = false; paint(); } }
       return;
     }
@@ -318,7 +339,7 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
       if (!current(run)) return;
       keepRecord(response, target);
       if (modal === decision && doc.getElementById('dialog')?.open) { modal.data = response; armExpiry(); }
-      });
+      }, '读取构建检查');
     }
     if (name === 'confirmBuild') {
       const decision = modal, token = decision?.data?.build_token;
@@ -328,7 +349,7 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
         if (!current(run)) return;
         keepRecord(response, target);
         if (modal === decision) { modal = null; modalGeneration++; doc.getElementById('dialog')?.close(); }
-      });
+      }, '构建');
       return;
     }
     if (name === 'preflightPublish') {
@@ -344,7 +365,7 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
         if (modal !== priorDecision || !doc.getElementById('dialog')?.open) return;
         openDecision('publish', target, response);
         Object.assign(modal, {deviceId, publishAction}); paintModal();
-      });
+      }, '读取发布检查');
     }
     if (name === 'confirmPublish') {
       const decision = modal, data = decision?.data, proof = targetEvidenceModel(data, getContext().work, target);
@@ -356,16 +377,18 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
         if (!current(run) || modal !== decision) return;
         if (!matchingTargetRecord(response, getContext().work, target) || response.device_id !== decision.deviceId) throw Error('回执不匹配');
         modal = null; modalGeneration++; doc.getElementById('dialog')?.close();
-        state.error = '发布已提交，尚未确认设备运行；请查看设备回执。';
-      });
+        notify('发布已提交，尚无设备运行回执');
+      }, '提交发布');
     }
   }
   doc.addEventListener('click', event => {
     const pick = event.target.closest?.('[data-target-pick]'), button = event.target.closest?.('[data-target-action]');
     if (pick) { event.preventDefault(); setSelection(pick.dataset.targetPick); }
-    else if (button && !button.disabled) { event.preventDefault(); act(button.dataset.targetAction).catch(error => { state.error = friendly(error); paint(); }); }
+    else if (button && !button.disabled) { event.preventDefault(); act(button.dataset.targetAction).catch(error => { reportError('界面操作', friendly(error)); paint(); }); }
   });
-  return {state, sync, paint, select: setSelection, act,
+  doc.addEventListener('input', event => { if (['source', 'unifiedSource'].includes(event.target.id) && current()) paint(); });
+  return {state, sync, paint, select: setSelection, act, get primary() { return primary(); },
+    runPrimary: () => act(primary().name).catch(error => { reportError('打开验证记录', friendly(error)); paint(); }),
     get selected() { return state.selected; },
     get proofLabel() { const proof = targetEvidenceModel(state.records[state.selected], getContext().work, state.selected); return proof?.passed ? ({static: '静态检查通过', simulated: '模拟通过', browser_wasm: '浏览器通过', native_device: '真机通过'})[proof.level] : '目标待验证'; },
     get usesTargetPublish() { return !!getContext().work?.spec?.unified_project || state.selected === 'next-zxa'; },

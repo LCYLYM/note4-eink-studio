@@ -69,6 +69,11 @@ const named = {...record, evidence: {...record.evidence, checks: ['cold-start', 
 assert.equal(targetEvidenceModel(named, dailyWork, 'next-zxa').passed, true);
 assert.equal(targetEvidenceModel({...named, evidence: {...named.evidence, checks: named.evidence.checks.map((c, i) => i ? c : {...c, status: 'fail'})}}, dailyWork, 'next-zxa').passed, false);
 assert.equal(targetAgentState(context, 'next-zxa'), null, 'legacy green cannot certify Next');
+for (const empty of [context, {work, task: {work_id: work.id, agent_state: {targets: {'next-zxa': null}}}},
+  {work: {...work, project_wiki: {targets: {'next-zxa': {...key, rev: 1}}}}}]) {
+  assert.match(targetAgentHtml(empty, 'next-zxa'), /尚无此目标的制作记录/, 'absent, null or stale target state renders a useful empty state');
+}
+assert.equal(targetAgentHtml({work: null}, 'next-zxa'), '');
 work.project_wiki = {targets: {'next-zxa': {...key, last_green_rev: 4}}};
 assert.equal(targetAgentState(context, 'next-zxa').last_green_rev, 4);
 context.task = {work_id: work.id, agent_state: {targets: {'next-zxa': {...key, rev: 2, last_green_rev: 2}}, recovery: [
@@ -115,6 +120,7 @@ function harness() {
   for (const id of ['previewPane', 'legacyPreview', 'targetToolbarMount', 'targetFrameMount', 'targetStatusMount', 'dialog']) new Element(doc, id);
   const dialog = doc.getElementById('dialog');
   const context = {userId: 'owner', view: 'app', work: structuredClone(work), dirty: false, busy: false, devices: []};
+  delete context.work.project_wiki;
   const cap = {v40: {version: 1, targets: Object.keys(state.records).concat('note4-nd4a').map(target => ({target, supported: true, sdk_version: '0.5.1'}))}};
   const calls = [], downloads = [], timers = new Map(); let clock = 0, timer = 0;
   const snapshot = target => ({...structuredClone(record), work_id: context.work.id, rev: context.work.rev, target,
@@ -168,15 +174,22 @@ for (const change of [h => h.dialog.close(), h => h.controller.select('note4-nd4
 }
 {
   const h = harness(); h.controller.sync(); await flush(); h.controller.select('next-zxa');
+  assert.equal(h.controller.primary.name, 'preview', 'a saved package has one obvious next step: run it');
   h.setApi(() => frame); await h.controller.act('preview');
   assert.equal(h.controller.state.frames['next-zxa'], frame);
+  assert.equal(h.controller.primary.name, 'evidence', 'verified frame advances to evidence review');
+  assert.doesNotMatch(h.doc.getElementById('targetStatusMount').innerHTML, /data-target-action=/, 'the preview summary does not duplicate the header actions');
   h.setApi(() => ({...frame, evidence: {...frame.evidence, digest: 'b'.repeat(64)}})); await h.controller.act('preview');
   assert.equal(h.controller.state.frames['next-zxa'], undefined, 'replaced artifacts cannot inherit a cached frame');
+  assert.match(h.controller.state.error, /^运行验证：/);
+  assert.doesNotMatch(h.doc.getElementById('targetStatusMount').innerHTML, /运行验证：/, 'operation errors are not presented as contradictory validation results');
   for (const flag of ['dirty', 'busy']) { const before = h.calls.length; h.context[flag] = true; await h.controller.act('build'); assert.equal(h.calls.length, before); h.context[flag] = false; }
   h.doc.hidden = true; const before = h.calls.length; await h.controller.act('build'); assert.equal(h.calls.length, before, 'hidden pages cannot make target decisions');
 }
 {
   const h = harness(); h.controller.sync(); await flush(); h.controller.select('next-zxa'); await h.controller.act('evidence');
+  assert.equal(h.controller.state.error, '', 'evidence inspection works without Agent target state');
+  assert.match(h.doc.getElementById('targetDialogMount').innerHTML, /尚无此目标的制作记录/);
   assert.doesNotMatch(h.doc.getElementById('targetDialogMount').innerHTML, /确认发布到此设备/);
   await h.controller.act('confirmPublish'); assert.equal(h.calls.filter(c => c[0].endsWith('/target-publish')).length, 0, 'browser proof cannot publish');
 }
