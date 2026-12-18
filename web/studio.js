@@ -1,11 +1,13 @@
 // NOTE4 Studio v2.3: Minimalist Paper-Style E-Ink Co-Pilot, Streaming Harness & AI Push-Doc Relay.
 import {Note4Vm} from './vm.js?v=27';
-import {Note4USB} from './usb.js?v=23';
+import {Note4USB} from './usb.js?v=24';
 import {showFlasher, flashApp, pickPort} from './flasher.js?v=23';
 import {CLIPBOARD_IMPORT, watchShareClipboard} from './share-reference.js';
 import {adapterSdkStatus, sdkPreamble} from './sdk-compat.js';
 import {lineageHtml} from './lineage.js';
 import {createApiAdapter} from './api-adapter.js';
+import {createDevicePublisher} from './device-publish.js?v=2';
+import {verifyPublishArtifact} from './device-transfer.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 
 const $ = s => document.querySelector(s);
@@ -129,6 +131,7 @@ const S = {
 const usb = new Note4USB();
 let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false;
 let followUpTimer, followUpDeadlineTimer, repairExpiryTimer, followUpGeneration = 0, workOpenGeneration = 0;
+let devicePublisher;
 let heroStarting = false;
 const previewAutoNetAt = new Map();
 const simHwVoice = createSimHardwareVoice({
@@ -162,7 +165,7 @@ async function api(path, method = 'GET', body) {
     throw Object.assign(Error(timedOut ? '请求超时，服务暂时没有响应，请稍后重试' : '无法连接创作台服务，请检查网络或确认本地服务仍在运行'), {status: 0, code: timedOut ? 'CLIENT_TIMEOUT' : 'NETWORK_ERROR'});
   }
   const data = await r.json().catch(() => ({error: 'HTTP ' + r.status}));
-  if (!r.ok) throw Object.assign(Error(data.error || data.message || data.detail || 'HTTP ' + r.status), {status: r.status, code: data.code});
+  if (!r.ok) throw Object.assign(Error(data.error || data.message || data.detail || 'HTTP ' + r.status), {status: r.status, code: data.code, preflight: data.preflight, snapshot: data.snapshot});
   return data;
 }
 
@@ -560,6 +563,7 @@ async function history() {
 }
 
 async function openWork(id, known) {
+  devicePublisher?.close();
   captureAgentView();
   const opening = ++workOpenGeneration;
   releaseVideos();
@@ -1114,42 +1118,56 @@ async function setupDevice() {
   } finally { btn.disabled = false; }
 }
 
-async function publish() {
-  if (S.error) throw Error('当前预览有报错或越界，请先修复再发布');
-  const d = device();
-  if (!d?.wifi) return deviceDialog();
-  S.push = '正在发布...'; renderLive();
+async function transferDevicePackage(publish, isCurrent, legacy = false) {
+  const {manifest, command_id, device_id} = publish;
+  if (!isCurrent() || !usb.port || usb.device?.id !== device_id) throw Error('USB 设备或作品已切换');
+  if (publish.transfer?.received_bytes > 0 && publish.transfer.resumable) throw Error('当前 USB 传输未实现断点协商，请保持原设备连接并查询回执');
+  const artifact = new URL(publish.artifact_url, location.origin);
+  if (artifact.origin !== location.origin || artifact.pathname !== '/api/builds/' + manifest.build_id + '/artifact') throw Error('安装包地址不匹配');
+  const file = await fetch(artifact.href, {signal: AbortSignal.timeout(API_TIMEOUT_MS)});
+  if (!file.ok) throw Error('安装包下载失败');
+  const data = new Uint8Array(await file.arrayBuffer());
+  if (!legacy) await verifyPublishArtifact(manifest, data);
+  if (!isCurrent() || sourceDirty() || usb.device?.id !== device_id) throw Error('USB 设备或作品已切换');
   try {
-    const w = S.work, built = await api(`/works/${w.id}/build`, 'POST', {base_rev: w.rev});
-    await api(`/devices/${encodeURIComponent(d.id)}/install`, 'POST', {build_id: built.build_id});
-    await loadDevices();
-    tell(`已发布 v${w.rev}，设备将在下次同步（${syncName(d.sync_minutes)}）更新，${UPDATE_TIP}`);
-  } finally { S.push = ''; render(); }
-}
-
-async function push() {
-  if (!S.config.dev_mode || !usb.device && device()?.wifi) return publish();
-  if (S.error) throw Error('当前预览有错误，请先修复再写入');
-  if (!usb.device) await connect();
-  const setPush = m => { S.push = m; renderLive(); };
-  setPush('正在编译...');
-  const w = S.work, built = await api(`/works/${w.id}/build`, 'POST', {base_rev: w.rev});
-  const op = await api(`/devices/${encodeURIComponent(usb.device.id)}/install`, 'POST', {build_id: built.build_id});
-  const file = await fetch(built.artifact_url); if (!file.ok) throw Error('安装包下载失败');
-  try {
-    if (w.spec?.js?.voice?.mode && w.spec.js.voice.mode !== 'off') {
+    if (S.work?.spec?.js?.voice?.mode && S.work.spec.js.voice.mode !== 'off') {
       await syncVoiceCredOverUsb(usb).catch(() => {});
     }
-    const state = await usb.upload(new Uint8Array(await file.arrayBuffer()), {buildId: built.build_id, commandId: op.command_id, onProgress: p => setPush(p < 1 ? `写入 ${Math.round(p * 100)}%` : '等待确认')});
-    await api('/usb/observed', 'POST', {device_id: usb.device.id, command_id: op.command_id, status: state});
-    const on = recall('written') ?? {}; on[w.id] = w.rev; remember('written', on);
-    setPush(''); tell('已写入设备并开始运行'); render();
+    if (!isCurrent() || usb.device?.id !== device_id) throw Error('USB 设备或作品已切换');
+    const state = await usb.upload(data, {buildId: manifest.build_id, commandId: command_id, ...(!legacy ? {deviceId: device_id, manifest} : {})});
+    await api('/usb/observed', 'POST', {device_id, command_id, status: state});
+    return state;
   } catch (e) {
-    setPush('');
-    await api('/usb/observed', 'POST', {device_id: usb.device.id, command_id: op.command_id, error: e.message}).catch(() => {});
+    if (!publish.transfer?.resumable) await api('/usb/observed', 'POST', {device_id, command_id, error: e.message}).catch(() => {});
     throw e;
   }
 }
+async function legacyDeviceInstall(target, isCurrent) {
+  if (!isCurrent() || sourceDirty() || S.error || S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)) return;
+  S.push = '正在提交旧版写入…'; renderLive();
+  try {
+    const built = await api(`/works/${encodeURIComponent(target.work_id)}/build`, 'POST', {base_rev: target.rev});
+    if (!isCurrent() || sourceDirty() || target.transport === 'usb' && usb.device?.id !== target.device_id) return;
+    const op = await api(`/devices/${encodeURIComponent(target.device_id)}/install`, 'POST', {build_id: built.build_id});
+    if (target.transport === 'usb') {
+      await transferDevicePackage({device_id: target.device_id, command_id: op.command_id, artifact_url: built.artifact_url,
+        manifest: {build_id: built.build_id}}, isCurrent, true);
+      if (isCurrent()) tell('旧版设备已确认运行');
+    } else if (isCurrent()) tell(`旧版写入已排队，${UPDATE_TIP}`);
+  } finally {
+    if (S.work?.id === target.work_id && S.work.rev === target.rev) { S.push = ''; renderLive(); }
+  }
+}
+async function publish() {
+  devicePublisher ||= createDevicePublisher({api: (...args) => api(...args), openModal, connect, settings: deviceDialog,
+    legacy: legacyDeviceInstall, transfer: transferDevicePackage,
+    changed: async () => { await loadDevices(); renderTopbar(); renderLive(); },
+    getContext: () => ({view: S.view, userId: S.user?.id, work: S.work, deviceId: device()?.id, devices: S.devices,
+      usbDeviceId: usb.device?.id, usbReady: !!usb.port, canUsb: !!navigator.serial,
+      dirty: sourceDirty(), error: S.error, busy: !!S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)})});
+  return devicePublisher.open();
+}
+async function push() { return publish(); }
 usb.addEventListener('disconnected', () => { usb.device = null; render(); });
 
 // ---- Dithered Photos ----
@@ -2369,20 +2387,20 @@ function renderLive() {
   const writtenEl = $('#written');
   if (writtenEl) {
     writtenEl.textContent = S.config.dev_mode && (usb.device || !dv?.wifi)
-      ? (on === S.work.rev ? `设备已装 v${on}` : on ? `设备是 v${on}` : '未写入设备')
+      ? (on ? `浏览器写入记录 v${on}` : '未确认设备版本')
       : !dv?.wifi
         ? '未绑定设备'
         : !pub
           ? '未发布'
           : ['failed', 'cancelled'].includes(pub.state)
             ? `v${pub.rev} 发布失败`
-            : ['running', 'completed', 'stopped', 'duplicate'].includes(pub.state)
-              ? `设备运行 v${pub.rev}`
-              : `v${pub.rev} 等待同步`;
+            : pub.state === 'running' ? `设备已确认运行 v${pub.rev}`
+              : ['completed', 'stopped', 'duplicate'].includes(pub.state) ? `v${pub.rev} ${pub.state === 'stopped' ? '已停止' : '处理已结束'}`
+              : ['staged', 'activating'].includes(pub.state) ? `v${pub.rev} 已写入 · 待运行确认`
+              : `v${pub.rev} 等待设备回执`;
   }
   for (const b of [$('#pushBtn'), $('#previewPushBtn')].filter(Boolean)) {
-    b.textContent = S.push || (aiBusy ? 'AI 制作中...' : S.config.dev_mode && usb.device ? '写入设备' :
-      dv?.wifi ? '发布到设备' : S.config.dev_mode ? '连接并写入' : '绑定并发布');
+    b.textContent = S.push || (aiBusy ? 'AI 制作中...' : '发布到设备');
     b.disabled = !!S.push || !!S.error || aiBusy;
   }
 }

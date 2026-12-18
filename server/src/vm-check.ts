@@ -7,7 +7,7 @@ import {ensureVoiceComponentSource, buildFontPreamble} from './compiler';
 import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual-project.mjs';
 import {appendPreflightHints} from '../../shared/unified-app/eink-preflight.mjs';
 import {lockedRegressionCases, playtestSteps, type PlaytestStep} from './playtest';
-import {auditEinkFrame, lintEinkContrast, measureEinkFrame, summarizeEink} from './playtest-eink';
+import {auditEinkFrame, lintEinkContrast, measureEinkFrame, refreshBudget, summarizeEink} from './playtest-eink';
 import {interactionCases, type AppLayout} from './app-layout';
 import {APP_UI_SOURCE, type APP_ICONS} from './app-ui';
 import {existsSync, readFileSync} from 'node:fs';
@@ -139,6 +139,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[], mockNet?: MockNetM
   let network: Extract<PlaytestStep, {type: 'net_mock'}> | undefined;
   let initial;
   const mode = spec.js.refresh ?? 'fast';
+  const refresh = refreshBudget(mode);
   const contrastFrames: ReturnType<typeof lintEinkContrast>[] = [];
   const invoke = (where: string, fn: () => number) => {
     v.clearLog();
@@ -181,7 +182,9 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[], mockNet?: MockNetM
     const eink = previous ? measureEinkFrame(previous, pixels, presented) : undefined;
     const changed = eink ? eink.changedPixelRatio > 0 : presented;
     if (!pixels) throw Error('Blank Playtest frame');
-    const audit = presented ? auditEinkFrame(pixels, v.takeClear() ? 'clear' : mode) : undefined;
+    const clear = presented && v.takeClear();
+    const waveform = presented ? refresh.present(clear, v.tickMs(), changed) : 'idle';
+    const audit = presented ? auditEinkFrame(pixels, clear ? 'clear' : mode) : undefined;
     if (audit?.error) throw Error(audit.error.startsWith('Blank screen') ? 'Blank Playtest frame: ' + audit.error : audit.error);
     const contrast = presented ? lintEinkContrast(pixels) : contrastFrames.at(-1);
     if (presented && contrast) contrastFrames.push(contrast);
@@ -198,7 +201,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[], mockNet?: MockNetM
     }
     inspectFrame?.(pixels, state?.screen);
     return {
-      elapsed_ms, changed, non_blank, frame_ms, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
+      elapsed_ms, changed, non_blank, frame_ms, waveform, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
       memory: v.playtestMemory(), contrast, ...(json ? {state} : {}), ...(eink ? {eink} : {}),
       ...(audit?.hints.length ? {visual_hints: audit.hints} : {}),
       ...((step?.sketch ?? (!step || step.type === 'key' || step.type === 'touch')) ? {sketch: sketch(pixels)} : {}),
@@ -206,7 +209,8 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[], mockNet?: MockNetM
   };
 
   const evidence: ({index: number; type: PlaytestStep['type']} & ReturnType<typeof frame>)[] = [];
-  const summary = () => summarizeEink(evidence.flatMap(step => step.eink ? [step.eink] : []), contrastFrames);
+  const summary = () => ({...summarizeEink(evidence.flatMap(step => step.eink ? [step.eink] : []), contrastFrames),
+    waveformBudget: refresh.summary()});
   try {
     v.setClock(PLAYTEST_EPOCH_MS);
     invoke('on_start', () => v.start(src, {}, mode, spec.js.asset ? 64 : (spec.js.photos?.length ?? 0)));
@@ -434,8 +438,16 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   const layoutErrors: string[] = [];
   const layoutHints: string[] = [];
   const mode = spec.js.refresh ?? 'fast';
+  const refresh = refreshBudget(mode);
+  let previousFrame: Uint8Array | undefined;
   const mergeLayout = (label: string, pixels = v.pixels(false)) => {
-    const audit = auditEinkFrame(pixels, v.takeClear() ? 'clear' : mode);
+    const clear = v.takeClear();
+    if (label === 'on_start' || label.startsWith('key:')) {
+      const previous = previousFrame;
+      refresh.present(clear, v.tickMs(), !previous || pixels.some((gray, i) => gray !== previous[i]));
+      previousFrame = pixels;
+    }
+    const audit = auditEinkFrame(pixels, clear ? 'clear' : mode);
     for (const [target, notes] of [[layoutErrors, audit.error ? [audit.error] : []], [layoutHints, audit.hints]]) {
       for (const note of notes) {
         const msg = `[${label}] ${note}`;
@@ -542,6 +554,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   }
 
   const regressionCases: string[] = [];
+  const refreshHints = new Set(refresh.summary().hints);
   const verifiedActions: string[] = [];
   const verifiedIcons = new Set<string>();
   const iconHints = new Set<string>();
@@ -589,6 +602,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     };
     for (const action of interactionCases(layout)) {
       const result = replay(v, spec, action.steps, mockNet, slots.size ? inspectFrame : undefined);
+      for (const hint of result.einkSummary.waveformBudget.hints) refreshHints.add(hint);
       if (result.initial && result.initial.state?.screen !== root) {
         layoutErrors.push(`Interaction: on_start must render screen "${root}" and on_playtest_state() must return its actual ID as screen.`);
         break;
@@ -597,6 +611,12 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
         const step = Math.max(0, result.failed_step - 1);
         const expected = action.steps[step - 1]?.expect?.state?.screen ?? root;
         layoutErrors.push(`Interaction ${action.label}: replay step ${step} from "${expected}" failed: ${result.error}. Match the declared action and target screen.`);
+        break;
+      }
+      const failedEdge = action.edgeSteps.find(steps => !replay(v, spec, steps, mockNet).ok);
+      if (failedEdge) {
+        const point = failedEdge.at(-1);
+        if (point?.type === 'touch') layoutErrors.push(`Interaction ${action.label}: tap at (${point.x},${point.y}) did not verify. Implement the whole declared touch target, not just its center.`);
         break;
       }
       verifiedActions.push(action.label);
@@ -608,6 +628,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     if (!result.ok) throw finishError('Playtest regression ' + test.id + ' failed at step ' + result.failed_step + ': ' + result.error,
       ...(result.fix_hints ?? []));
     regressionCases.push(test.id);
+    for (const hint of result.einkSummary.waveformBudget.hints) refreshHints.add(hint);
     if (!einkSummary || result.einkSummary.einkScore < einkSummary.einkScore) einkSummary = result.einkSummary;
   }
 
@@ -626,7 +647,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     ...(verifiedIcons.size ? {verified_icons: [...verifiedIcons]} : {}),
     ...(einkSummary ? {einkSummary} : {}),
     ...(layoutErrors.length ? {layout_errors: layoutErrors} : {}),
-    ...(layoutHints.length || iconHints.size ? {layout_hints: [...layoutHints, ...iconHints]} : {}),
+    ...(layoutHints.length || iconHints.size || refreshHints.size ? {layout_hints: [...layoutHints, ...iconHints, ...refreshHints]} : {}),
     store_keys: Object.keys(store).length,
     store_bytes: Object.values(store).reduce((n, s) => n + new TextEncoder().encode(s).length, 0),
     first_screen_sketch: first,

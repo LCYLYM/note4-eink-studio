@@ -14,6 +14,9 @@ const suites = [
   'v27-preflight-suite',
   'v31-app-quality',
   'v33-studio-review',
+  'v34-offline-green-ring',
+  'v34-device-sync',
+  'v34-studio-device',
 ];
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const results = suites.map(name => {

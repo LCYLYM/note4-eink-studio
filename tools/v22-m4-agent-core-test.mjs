@@ -339,6 +339,7 @@ try {
       inputs.push(structuredClone(input));
       const next = turns.shift();
       assert.ok(next, 'Unexpected model call');
+      if (next instanceof Error) throw next;
       const message = {role: 'assistant', content: typeof next === 'string' ? next : '',
         ...(typeof next === 'string' ? {} : {tool_calls: [{id: taskId + '-' + inputs.length, type: 'function',
           function: {name: next.name, arguments: JSON.stringify(next.args)}}]})};
@@ -402,6 +403,44 @@ try {
   const [boundsHint] = JSON.parse(autoRepair.inputs[2].messages.at(-1).content).fix_hints;
   assert.deepEqual([boundsHint.code, boundsHint.x, boundsHint.y], ['SCREEN_BOUNDS', 400, 24]);
   console.log('ok Agent repair: a legacy single-file draft cannot finish with off-screen artwork and receives actionable repair feedback');
+
+  const starter = platform.save(auth.id, defaults('js'));
+  const [start, key] = starter.spec.js.source.trimEnd().split('\n');
+  const splitWrite = await runRound('split-starter-write', [
+    tool('layout_spec', {screens: [{id: 'main', components: [{kind: 'board', region: 'main',
+      x: 16, y: 48, w: 368, h: 204, purpose: 'Counter'}], actions: [{input: 'ok', target: 'main', primary: true}]}]}),
+    Object.assign(Error('MODEL_TRUNCATED'), {code: 'MODEL_TRUNCATED', known_tokens: 4096, request_attempts: 1}),
+    tool('edit_source', {work_id: starter.id, base_rev: starter.rev, edits: [{old_text: start,
+      new_text: 'var n=0;function on_start(){ui.clear(15);ui.rect(16+n,48,60,30,0);ui.present();}'}]}),
+    tool('edit_source', {work_id: starter.id, base_rev: starter.rev + 1, edits: [{old_text: key,
+      new_text: 'function on_key(k){if(k==="ok"){n++;on_start();}}function on_playtest_state(){return JSON.stringify({screen:"main"});}'}]}),
+    '完成。',
+  ], undefined, undefined, starter);
+  assert.equal(splitWrite.task.state, 'completed', splitWrite.task.error);
+  assert.equal(splitWrite.task.check.js.finish_gate_passed, true);
+  assert.deepEqual(splitWrite.task.check.js.verified_actions, ['main ok → main']);
+  assert.equal(splitWrite.task.http_requests, 5);
+  assert.ok(splitWrite.inputs[2].tools.some(t => t.function.name === 'edit_source'));
+  assert.ok(!splitWrite.inputs[2].tools.some(t => t.function.name === 'patch_fields'));
+  assert.match(JSON.stringify(splitWrite.inputs[2].messages), /short replacement of the starter on_start/);
+  console.log('ok Agent recovery: a truncated starter write is replaced by two small edits and passes WASM replay');
+
+  const planned = platform.save(auth.id, sample);
+  const savedRev = planned.rev + 1;
+  const resumedPlan = await runRound('verify-after-truncation', [
+    tool('plan', {steps}), tool('plan_step', {action: 'start', id: 'logic', base_rev: planned.rev}),
+    tool('apply_changeset', {work_id: planned.id, base_rev: planned.rev,
+      changes: [{path: 'logic.js', action: 'edit', old: 'data.multiplier', new: '3'}]}),
+    Object.assign(Error('MODEL_TRUNCATED'), {code: 'MODEL_TRUNCATED', known_tokens: 4096, request_attempts: 1}),
+    tool('plan_step', {action: 'verify', id: 'logic', base_rev: savedRev}), '完成。',
+  ], undefined, undefined, planned);
+  assert.ok(resumedPlan.inputs[4].tools.some(t => t.function.name === 'plan_step'));
+  assert.match(JSON.stringify(resumedPlan.inputs[4].messages), /use plan_step to verify it at the current revision/);
+  assert.equal(resumedPlan.task.state, 'completed', resumedPlan.task.error);
+  assert.equal(resumedPlan.task.plan[0].status, 'done');
+  assert.equal(platform.work(auth.id, planned.id).rev, savedRev);
+  assert.equal(platform.work(auth.id, planned.id).last_green_rev, savedRev);
+  console.log('ok Agent recovery: after truncation, the saved edit can be verified without another write');
 
   const restoredRev = current().rev;
   platform.checkWork = async () => ({ok: false, js: {finish_gate_passed: false, layout_errors: ['overlapping text']}});
