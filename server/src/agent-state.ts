@@ -1,3 +1,13 @@
+import type {PlanStep} from './project-agent';
+
+export type AgentWiki = {
+  revision: number;
+  purpose: string;
+  notes: string;
+  files: {path: string; role: string; bytes: number; hash: string; last_changed_round?: number}[];
+  last_green_rev?: number;
+};
+
 export type AgentChangeset = {
   base_rev: number;
   revision?: number;
@@ -17,6 +27,8 @@ export type AgentState = {
   round: number;
   context?: {used: number; limit: number; compactions: number};
   wiki?: {revision: number; files: number; has_notes: boolean};
+  project_wiki?: AgentWiki;
+  plan?: (PlanStep & {acceptance?: string})[];
   changeset?: AgentChangeset;
   checkpoint?: {revision: number; at: number};
   recovery: AgentRecoveryEvent[];
