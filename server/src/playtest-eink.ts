@@ -45,7 +45,9 @@ export function summarizeEink(frames: ReturnType<typeof measureEinkFrame>[]) {
   };
 }
 
-export function deriveSmartSuggestions(summary?: ReturnType<typeof summarizeEink>, game = false) {
+export type EinkSuggestionBudget = Pick<ReturnType<typeof summarizeEink>, 'fullCount' | 'sparseFullCount' | 'ghostingRisk'>;
+
+export function deriveSmartSuggestions(summary?: EinkSuggestionBudget, game = false) {
   const suggestions: string[] = [];
   if (summary && (summary.fullCount >= 3 || summary.sparseFullCount > 0)) suggestions.push('缩小重绘区域');
   if (summary?.ghostingRisk) suggestions.push('调整清屏节奏');

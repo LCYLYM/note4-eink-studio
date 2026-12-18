@@ -130,8 +130,24 @@ try {
   const receipt = completed.steps.find(step => step.tool === 'run_playtest').result;
   assert.equal(receipt.einkSummary.partialCount + receipt.einkSummary.fullCount + receipt.einkSummary.idleCount, 3);
   assert.deepEqual(platform.get('revision_gate', work.id + ':' + (work.rev + 1) + ':green').next_suggestions,
-    deriveSmartSuggestions(receipt.einkSummary, true));
+    deriveSmartSuggestions(gate.js.einkSummary, true));
   console.log('ok Agent: Playtest receipt exposes budget and omitted suggestions have a revision-bound fallback');
+
+  const planFiles = {...files, 'tests/playtest.json': JSON.stringify({cases: [
+    {...cases[0], id: 'budget-stress', regression: false},
+  ]})};
+  const planWork = platform.save(auth.id, {...manifest, js: {...manifest.js, files: planFiles}});
+  assert.equal((await platform.checkWork(auth.id, planWork.id, planWork.rev)).js.einkSummary, undefined);
+  const stage = action => ({name: 'plan_step', args: {id: 'budget', action, base_rev: planWork.rev}});
+  turns.push({name: 'plan', args: {steps: [{id: 'budget', title: '检查墨水屏', verify_case: 'budget-stress'}]}},
+    stage('start'), stage('verify'), '已验证。');
+  const planTask = {...task, id: 'eink-plan', work_id: planWork.id, base_rev: planWork.rev, state: 'queued', steps: []};
+  platform.put('task', planTask);
+  await runAgent(platform, planTask, auth);
+  assert.equal(planTask.state, 'completed', planTask.error);
+  assert.deepEqual(platform.get('revision_gate', planWork.id + ':' + planWork.rev + ':green').next_suggestions,
+    ['缩小重绘区域', '调整清屏节奏', '新增一关']);
+  console.log('ok Agent plan: a named non-regression case contributes refresh warnings without a separate tool call');
 
   const studio = await readFile(join(root, 'web/studio.js'), 'utf8');
   const document = {body: {insertAdjacentHTML() {}}, querySelector: () => null, addEventListener() {}};
