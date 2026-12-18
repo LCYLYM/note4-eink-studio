@@ -428,10 +428,10 @@ function draw(){
  }
  if(!dark){
   ui.grad(0,0,400,300,14,8,2);
-  ui.circle(64,56,74,4);ui.circle(344,236,90,5);ui.circle(316,58,48,15);ui.circle(110,260,44,12);
+  ui.circle(66,66,66,4);ui.circle(327,227,72,5);ui.circle(316,58,48,15);ui.circle(110,255,44,12);
  }else{
   ui.grad(0,0,400,300,15,10,2);
-  ui.circle(86,70,78,6);ui.circle(324,218,86,4);ui.circle(290,64,46,12);
+  ui.circle(86,78,78,6);ui.circle(320,218,79,4);ui.circle(290,64,46,12);
  }
  ui.glass(22,20,356,162,22,dark?2:14,7);
  var fg=dark?15:0,sub=dark?12:4;
@@ -486,7 +486,7 @@ function draw(){
  var p=S.p;
  if(p===0){
   ui.grad(0,0,400,300,14,7,2);
-  ui.circle(68,64,72,3);ui.circle(336,226,88,4);ui.circle(312,56,42,11);ui.circle(96,246,42,13);
+  ui.circle(68,68,68,3);ui.circle(326,226,73,4);ui.circle(312,56,42,11);ui.circle(96,246,42,13);
   ui.glass(20,20,218,166,20,14,7);
   ui.glass(250,20,130,166,20,1,7);
   ui.font('serif');ui.text(38,34,'液态玻璃',1,0);
@@ -588,7 +588,7 @@ function draw(){
  var cur=d?d.cur:c[3],wc=d?d.wc:c[6],wd=d?d.wd:c[7],hm2=d?d.hm:c[8];
  var f3=d?d.f3:[['明天',c[6],c[4],c[5]],['后天',Math.min(3,c[6]+1),c[4]-1,c[5]-1],['大后天',0,c[4]+1,c[5]+2]];
  ui.grad(0,0,400,300,14,8,2);
- ui.circle(72,56,66,4);ui.circle(344,228,82,5);ui.circle(310,58,42,15);
+ ui.circle(72,66,66,4);ui.circle(328,228,71,5);ui.circle(310,58,42,15);
  ui.glass(20,20,360,152,22,14,7);
  ui.font('serif');ui.text(38,34,c[0]+' · '+wname(wc),1,0);
  ui.font('sans');var tag=d?'实时气象':'示例天气',tgw=ui.measure(tag)+22;

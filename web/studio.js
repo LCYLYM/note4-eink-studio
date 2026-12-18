@@ -307,7 +307,7 @@ function usesRelayCode(src) {
 async function engine() {
   if (vm) return vm;
   const [w, f, af] = await Promise.all([
-    fetch('vendor/note4_vm.wasm?v=28'),
+    fetch('vendor/note4_vm.wasm?v=29'),
     fetch('vendor/font16.bin'),
     fetch('vendor/fonts_aa.bin?v=30').catch(() => null),
   ]);
@@ -375,7 +375,7 @@ function afterRun(code, where) {
   S.error = code !== 0
     ? `${where}出错：` + vm.log().trim().slice(0, 600)
     : off.count
-      ? `画面超出 400x300 边界（约 x=${off.x}, y=${off.y}，共 ${off.count} 像素），点右侧「让 AI 修复」即可`
+      ? `画面超出 400x300 边界（约 x=${off.x}, y=${off.y}），点右侧「让 AI 修复」即可`
       : '';
   if (!S.recording?.active && !S.recording?.stopping) S.store = vm.store();
   paint();
