@@ -259,10 +259,13 @@ export class Platform {
   const w=this.work(uid,wid,scope);if(w.rev!==rev)fail('Revision conflict (current_rev='+w.rev+')',409);
   return this.checkWorkCandidate(w,w.spec,mockNet);
  }
+ lockedPlaytest(w:any):string|undefined{
+  const green=w.last_green_rev?this.get('revision',w.id+':'+w.last_green_rev):undefined;
+  return green?.spec.js?.files?.['tests/playtest.json'];
+ }
  async checkWorkCandidate(w:any,spec:any,mockNet?:Record<string,{status?:number;body?:unknown}>){
   const c=compile(spec,'check');
-  const green=w.last_green_rev?this.get('revision',w.id+':'+w.last_green_rev):undefined;
-  const lockedPlaytest=green?.spec.js?.files?.['tests/playtest.json'];
+  const lockedPlaytest=this.lockedPlaytest(w);
   if(spec.kind!=='js')lockedRegressionCases(undefined,lockedPlaytest);
   const js=spec.kind==='js'?await checkJs(spec,mockNet,{lockedPlaytest}):undefined;
   return {ok:js?js.finish_gate_passed!==false:true,revision:w.rev,checks:c.checks,...(js?{js}:{}),byte_length:c.bytes.length,hardware:'UNVERIFIED'};

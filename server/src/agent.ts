@@ -8,7 +8,7 @@ import {prepareChangeset} from './agent-changeset';
 import {appendAgentRecovery, type AgentState} from './agent-state';
 import {newFollowUp} from './agent-follow-up';
 import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
-import {parsePlaytestSuite} from './playtest';
+import {lockedRegressionCases, parsePlaytestSuite} from './playtest';
 import {runPlaytest} from './vm-check';
 import {deriveSmartSuggestions, type EinkSuggestionBudget} from './playtest-eink';
 import {STARTER_JS} from './compiler';
@@ -503,9 +503,16 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   agentState.changeset = candidate.manifest;
                 }
                 checkpoint();
-                const report = await s.checkWorkCandidate(current, spec);
+                if (rollback) {
+                  const locked = s.lockedPlaytest(current);
+                  if (parsePlaytestSuite(locked).some(test => test.regression)) {
+                    lockedRegressionCases(spec.js.files['tests/playtest.json'], locked);
+                  }
+                } else {
+                  const report = await s.checkWorkCandidate(current, spec);
+                  if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
+                }
                 live();
-                if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
                 const manifest: NonNullable<AgentState['changeset']> = {...agentState.changeset!,
                   status: rollback ? 'rolled_back' : 'applied', revision: current.rev + 1};
                 const updated = s.save(auth.id, spec, current.id, current.rev, auth.works, {task_id: task.id, manifest});
