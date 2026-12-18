@@ -10,7 +10,7 @@ import {taskSkills} from './skills';
 import {Hosted,SERVICE_TEMPLATES} from './hosted';
 import {CAPABILITIES} from './capabilities';
 import {checkJs,runPlaytest} from './vm-check';
-import {lockedRegressionCases,playtestCaseId} from './playtest';
+import {lockedRegressionCases,parsePlaytestSuite,playtestCaseId} from './playtest';
 import {ModelRouter,AGENT_LIMITS} from './model-router';
 import {RelayHub} from './relay';
 import {runAgent} from './agent';
@@ -113,6 +113,13 @@ export class Platform {
  if(p[3]==='unarchive'&&method==='POST'){if(auth.works)fail('Owner action required',403);return json(archiveWork(this,uid,w.id,true));}
  if(p[3]==='cleanup'&&method==='POST'){if(auth.works)fail('Owner action required',403);const b=await body();return json(cleanupWork(this,uid,w.id,b.base_rev??w.rev,b.confirm===true));}
  if(p[3]==='context'&&p[4]==='reset'&&method==='POST'){if(auth.works)fail('Owner action required',403);this.ctx.storage.sql.exec("DELETE FROM records WHERE type='work_context' AND id=?",w.id);return json({ok:true,reset:true,work_id:w.id});}
+ if(p.length===4&&p[3]==='playtest'&&method==='POST'){
+  const b=await body();
+  if(w.rev!==b?.base_rev)fail('Revision conflict (current_rev='+w.rev+')',409);
+  const test=parsePlaytestSuite(w.spec.js?.files?.['tests/playtest.json']).find(test=>test.id===b.case_id);
+  if(!test)return fail('找不到回放用例',404);
+  return json({...await runPlaytest(w.spec,test.steps),revision:w.rev,case_id:test.id});
+ }
  if(p[3]==='revisions'&&method==='GET'){
   const gates=this.owned('revision_gate',uid).filter(x=>x.work_id===w.id);
   const byRev=new Map(gates.sort((a,b)=>Number(a.gate_status==='green')-Number(b.gate_status==='green')).map(g=>[g.rev,g]));
@@ -210,7 +217,7 @@ export class Platform {
  case'run_playtest':{
   const w=this.work(auth.id,a.work_id,auth.works);
   if(w.rev!==a.base_rev)fail('Revision conflict (current_rev='+w.rev+')',409);
-  return runPlaytest(w.spec,a.steps);
+  return {...await runPlaytest(w.spec,a.steps),revision:w.rev};
  }
  case'build_work':return this.build(auth.id,a.work_id,a.base_rev,auth.works);
  case'draft_service':if(auth.works)fail('No service permission',403);return this.hosted.draft(auth.id,{...a.spec,work_id:auth.task_work_id??a.spec.work_id},undefined,undefined);

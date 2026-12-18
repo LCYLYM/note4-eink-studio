@@ -4,6 +4,7 @@ import {fontData} from './font';
 import {ensureVoiceComponentSource, buildFontPreamble} from './compiler';
 import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual-project.mjs';
 import {lockedRegressionCases, playtestSteps, type PlaytestStep} from './playtest';
+import {measureEinkFrame, summarizeEink} from './playtest-eink';
 import {existsSync, readFileSync} from 'node:fs';
 
 // wasm takes about 8 ms on the benchmark the device runs in 292 ms.
@@ -98,7 +99,8 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   const frame = (step?: PlaytestStep) => {
     const presented = v.dirty();
     const pixels = presented ? v.pixels(false) : previous;
-    const changed = !!presented && (!previous || pixels.some((pixel, i) => pixel !== previous[i]));
+    const eink = previous ? measureEinkFrame(previous, pixels, presented) : undefined;
+    const changed = eink ? eink.changedPixelRatio > 0 : presented;
     if (!pixels || !pixels.some(pixel => pixel !== pixels[0])) throw Error('Blank Playtest frame');
     const expectedChange = step?.expect?.changed ?? (step?.type === 'net_mock' ? undefined : true);
     if (expectedChange !== undefined && changed !== expectedChange) {
@@ -121,7 +123,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     }
     return {
       elapsed_ms, changed, non_blank: true, frame_ms, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
-      memory: v.playtestMemory(), ...(json ? {state} : {}),
+      memory: v.playtestMemory(), ...(json ? {state} : {}), ...(eink ? {eink} : {}),
       ...((step?.sketch ?? (!step || step.type === 'key' || step.type === 'touch')) ? {sketch: sketch(pixels)} : {}),
     };
   };
@@ -156,9 +158,10 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
       } else if (v.netQueue.length > 8) throw Error('Playtest network queue exceeds eight pending requests');
       evidence.push({index: index + 1, type: step.type, ...frame(step)});
     }
-    return {ok: true as const, initial, steps: evidence};
+    return {ok: true as const, initial, steps: evidence, einkSummary: summarizeEink(evidence.flatMap(step => step.eink ? [step.eink] : []))};
   } catch (e) {
-    return {ok: false as const, initial, steps: evidence, failed_step: index + 1, error: (e as Error).message};
+    return {ok: false as const, initial, steps: evidence, einkSummary: summarizeEink(evidence.flatMap(step => step.eink ? [step.eink] : [])),
+      failed_step: index + 1, error: (e as Error).message};
   } finally {
     v.setClock(undefined);
   }
@@ -446,10 +449,12 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   }
 
   const regressionCases: string[] = [];
+  let einkSummary: ReturnType<typeof summarizeEink> | undefined;
   for (const test of regressions) {
     const result = replay(v, spec, test.steps);
     if (!result.ok) throw Error('Playtest regression ' + test.id + ' failed at step ' + result.failed_step + ': ' + result.error);
     regressionCases.push(test.id);
+    if (!einkSummary || result.einkSummary.einkScore < einkSummary.einkScore) einkSummary = result.einkSummary;
   }
 
   return {
@@ -462,6 +467,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     oob_pixels: 0,
     finish_gate_passed: layoutErrors.length === 0,
     ...(regressionCases.length ? {regression_cases: regressionCases} : {}),
+    ...(einkSummary ? {einkSummary} : {}),
     ...(layoutErrors.length ? {layout_errors: layoutErrors} : {}),
     ...(layoutHints.length ? {layout_hints: layoutHints} : {}),
     store_keys: Object.keys(store).length,

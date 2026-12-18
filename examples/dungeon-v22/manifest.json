@@ -1,0 +1,8 @@
+{
+  "runtime": "game@1",
+  "schema_version": 1,
+  "kind": "js",
+  "title": "迷你地牢",
+  "template": {"id": "js", "version": "1.0.0", "abi": 3},
+  "js": {"app_id": "dungeo23", "refresh": "fast"}
+}

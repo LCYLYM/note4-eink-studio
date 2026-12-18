@@ -6,6 +6,7 @@ import {modelWork, toolReceipt, compactContext, sanitizeMessages, redactReply, t
 import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
 import {parsePlaytestSuite} from './playtest';
 import {runPlaytest} from './vm-check';
+import {deriveSmartSuggestions, summarizeEink} from './playtest-eink';
 
 const enc = new TextEncoder();
 const estimate = (v: any) => Math.ceil(enc.encode(JSON.stringify(v)).length / 2) + 128;
@@ -106,6 +107,11 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let sameErrCount = 0;
   let lastStreamEmit = 0;
   let projectFailure = task.project_failure;
+  let playtestEvidence: {workId: string; revision: number; summary: ReturnType<typeof summarizeEink>} | undefined;
+  const fallbackSuggestions = (work: any, report: any) => deriveSmartSuggestions(
+    playtestEvidence && playtestEvidence.workId === work.id && playtestEvidence.revision === work.rev
+      ? playtestEvidence.summary : report.js?.einkSummary,
+    work.spec.js?.files?.['manifest.json'] ? work.spec.js.files['levels.json'] !== undefined : false);
 
   const live = () => {
     const t = s.get('task', task.id);
@@ -345,7 +351,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           if (changedNow && latest.spec.js?.files && checked?.ok === true) {
             task.steps.push({tool: 'platform_final_check', result: toolReceipt(checked), at: Date.now()});
             const green = await s.recordProjectGate(auth.id, latest.id, latest.rev, auth.works, 'green',
-              task.message, finishGateSummary(checked), task.next_suggestions);
+              task.message, finishGateSummary(checked), task.next_suggestions ?? fallbackSuggestions(latest, checked));
             task.last_green_rev = green.rev;
           }
           task.state = 'completed';
@@ -418,7 +424,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   live();
                   const named = current.spec.js?.files ? 'Playtest verify_case passed: ' + step.verify_case + '; ' : '';
                   const green = await s.recordProjectGate(auth.id, current.id, current.rev, auth.works, 'green',
-                    step.title, named + finishGateSummary(report), suggestions);
+                    step.title, named + finishGateSummary(report), suggestions ?? (current.spec.js?.files ? fallbackSuggestions(current, report) : undefined));
                   task.last_green_rev = green.rev;
                   delete task.project_failure;
                   projectFailure = undefined;
@@ -428,6 +434,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
               }
             } else {
               result = await s.callTool(call.function.name, args, {...auth, task_work_id: task.work_id, origin: task.origin}, control.signal);
+              if (call.function.name === 'run_playtest' && result.ok && result.einkSummary) {
+                playtestEvidence = {workId: args.work_id, revision: result.revision, summary: result.einkSummary};
+              }
               if (call.function.name === 'check_work') {
                 if (result.ok === false && (task.plan || s.work(auth.id, task.work_id, auth.works).spec.js?.files)) {
                   throw Error('Finish Gate failed: ' + (result.js?.layout_errors ?? []).slice(0, 4).join(' | '));

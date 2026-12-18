@@ -1558,12 +1558,76 @@ function greenRestoreHtml() {
   return `<button type="button" class="btn sm soft" data-act="restore" data-rev="last_green">恢复已验证版本 v${rev}</button>`;
 }
 
+function playtestCaseIds(work) {
+  try {
+    const {cases} = JSON.parse(work?.spec?.js?.files?.['tests/playtest.json']);
+    return Array.isArray(cases) ? [...new Set(cases.map(test => test?.id)
+      .filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(id)))].slice(0, 8) : [];
+  } catch { return []; }
+}
+
+function playtestDirtyStyle(rect) {
+  if (!rect) return '';
+  const {x, y, w, h} = rect;
+  if (![x, y, w, h].every(Number.isInteger) || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 400 || y + h > 300) return '';
+  return `left:${x / 4}%;top:${y / 3}%;width:${w / 4}%;height:${h / 3}%`;
+}
+
+function currentPlaytest() {
+  const replay = S.playtest;
+  return replay?.workId === S.work?.id && replay?.revision === S.work?.rev ? replay : null;
+}
+
+function playtestResultsHtml(replay) {
+  if (!replay) return '';
+  if (replay.pending) return '<p>正在回放…</p>';
+  if (replay.error) return `<p role="alert">${esc(replay.error)}</p>`;
+  const {steps, einkSummary: ink, failed_step, ok, error} = replay.result;
+  const classes = {idle: '无变化', partial: '局刷候选', full: '全刷候选'};
+  return `<p>${ok ? '回放通过' : `第 ${failed_step} 步失败：${esc(error)}`}</p>
+    <p>局刷 ${ink.partialCount} · 全刷 ${ink.fullCount} · 残影风险：${ink.ghostingRisk ? '偏高' : '低'} · 墨水屏评分 ${ink.einkScore}/100</p>
+    <p class="small">基于帧差估算；标框为回放坐标，不是当前预览帧的实机刷新区域。</p>
+    ${ink.coachingHints.length ? `<p>优化提示：${ink.coachingHints.map(esc).join(' ')}</p>` : ''}
+    <ol class="playtest-steps">${steps.map((step, index) => `<li><button type="button" class="btn sm" data-act="playtestStep" data-index="${index}" aria-pressed="${replay.selected === index}">${esc(classes[step.eink?.refreshClass] ?? '通过')} · ${Number((100 * (step.eink?.changedPixelRatio ?? 0)).toFixed(1))}%</button></li>`).join('')}</ol>`;
+}
+
+function drawPlaytest() {
+  const replay = currentPlaytest();
+  const panel = $('#playtestResults'), overlay = $('#playtestDirty'), run = $('#playtestRun');
+  if (panel) panel.innerHTML = playtestResultsHtml(replay);
+  if (run) run.disabled = !!replay?.pending;
+  if (overlay) {
+    overlay.style.cssText = playtestDirtyStyle(replay?.result?.steps[replay.selected]?.eink?.dirtyRect);
+    overlay.hidden = !overlay.style.cssText;
+  }
+}
+
+async function replayPlaytest() {
+  const work = S.work, caseId = $('#playtestCase')?.value;
+  if (!work || currentPlaytest()?.pending || !playtestCaseIds(work).includes(caseId)) return;
+  const replay = S.playtest = {workId: work.id, revision: work.rev, caseId, pending: true};
+  drawPlaytest();
+  try {
+    const result = await api(`/works/${encodeURIComponent(work.id)}/playtest`, 'POST', {base_rev: work.rev, case_id: caseId});
+    if (result.revision !== replay.revision) throw Error('回放版本已更新，请重新运行');
+    replay.result = result;
+    replay.selected = result.steps.findIndex(step => step.eink?.dirtyRect);
+  } catch (error) {
+    replay.error = error.message;
+  } finally {
+    replay.pending = false;
+    if (currentPlaytest() === replay) drawPlaytest();
+  }
+}
+
 function appHtml() {
   const w = S.work, j = w.spec.js, busy = ACTIVE.includes(S.task?.state);
   const tpl = templateMeta(j.gallery);
   const isRelay = S.relay?.enabled || resolveConnMode(j, tpl) === 'relay';
   const chips = smartFollowupChips();
   const suggestions = nextSuggestions();
+  const playtests = playtestCaseIds(w), replay = currentPlaytest();
+  const dirtyStyle = playtestDirtyStyle(replay?.result?.steps[replay.selected]?.eink?.dirtyRect);
 
   return `<main class="shell">
     ${topbarHtml()}
@@ -1604,7 +1668,10 @@ function appHtml() {
       <div class="ws-right">
         <div class="bezel">
           <div class="screen-well">
-            <canvas id="screen" class="eink" width="400" height="300" aria-label="设备实时预览"></canvas>
+            <div class="playtest-surface">
+              <canvas id="screen" class="eink" width="400" height="300" aria-label="设备实时预览"></canvas>
+              <div id="playtestDirty" class="playtest-dirty" aria-hidden="true" ${dirtyStyle ? `style="${dirtyStyle}"` : 'hidden'}></div>
+            </div>
           </div>
           <div class="hw-bar">
             <span id="simLed" class="sim-led" data-mode="off" title="状态灯：待机熄灭"></span>
@@ -1635,6 +1702,13 @@ function appHtml() {
         </div>
 
         <div class="quiet-panel">
+          ${playtests.length ? `<details${replay ? ' open' : ''}>
+            <summary>回放 Playtest</summary>
+            <div class="quiet-body">
+              <select id="playtestCase" aria-label="回放用例">${playtests.map(id => `<option${replay?.caseId === id ? ' selected' : ''}>${esc(id)}</option>`).join('')}</select>
+              <button type="button" id="playtestRun" class="btn sm" data-act="replayPlaytest"${replay?.pending ? ' disabled' : ''}>运行</button>
+              <div id="playtestResults" aria-live="polite">${playtestResultsHtml(replay)}</div>
+            </div></details>` : ''}
           <details id="detSettings"${S.openDet.settings ? ' open' : ''}>
             <summary>应用设置</summary>
             <div class="quiet-body">
@@ -1817,6 +1891,13 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
+  replayPlaytest,
+  playtestStep: button => {
+    const replay = currentPlaytest(), index = Number(button.dataset.index);
+    if (!replay?.result?.steps[index]) return;
+    replay.selected = index;
+    drawPlaytest();
+  },
   connect,
   disconnect: async () => { await usb.disconnect(); renderTopbar(); renderLive(); if ($('#dialog')?.open) deviceDialog(); tell('已断开 USB 连接'); },
   push,
