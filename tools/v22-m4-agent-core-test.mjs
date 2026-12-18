@@ -107,6 +107,16 @@ try {
   assert.deepEqual(anchor.recent_results.map(x => x.result.rev), [1, 2, 3, 4]);
   assert.equal(anchor.last_error_or_regression.result.error, 'render regression');
   assert.doesNotMatch(compacted[1].content, /discard|function on_start/);
+  assert.deepEqual(anchor.pinned_requirements, []);
+  const multi = compactContext(staticSystem, {requirements: [
+    ...Array.from({length: 12}, (_, i) => ({text: '约束 ' + i})),
+    {text: '保留 三键操作\n' + '字'.repeat(400)}, {text: '增加胜利画面\n保留换行'},
+  ]}, current(), [], results);
+  const followupCheckpoint = JSON.parse(multi[1].content);
+  assert.equal(followupCheckpoint.request, '增加胜利画面\n保留换行');
+  assert.equal(followupCheckpoint.pinned_requirements.length, 11);
+  assert.equal(followupCheckpoint.pinned_requirements[0], '约束 2');
+  assert.equal(followupCheckpoint.pinned_requirements.at(-1), '保留 三键操作 ' + '字'.repeat(312));
   console.log('ok compaction: byte-stable system, current project.md/tree, four receipts and last regression only');
 
   const steps = [{id: 'logic', title: '关卡逻辑', verify_case: 'cold-start'}];
@@ -128,7 +138,7 @@ try {
   assert.throws(() => validateSuggestions(['一', '二', '三', '四']), /at most 3/);
 
   const tool = (name, args) => ({name, args});
-  async function runRound(taskId, turns, parent_id) {
+  async function runRound(taskId, turns, parent_id, requirements) {
     const inputs = [];
     platform.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
     platform.router.complete = async (_id, input) => {
@@ -141,7 +151,7 @@ try {
       return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
     };
     const task = {id: taskId, owner: auth.id, work_id: work.id, base_rev: current().rev, state: 'queued',
-      message: '继续复杂应用', parent_id, steps: [], context: parent_id ? platform.get('task', parent_id).context : undefined};
+      message: '继续复杂应用', parent_id, requirements, steps: [], context: parent_id ? platform.get('task', parent_id).context : undefined};
     platform.put('task', task);
     await runAgent(platform, task, auth);
     assert.equal(turns.length, 0, platform.get('task', taskId).error);
@@ -164,11 +174,13 @@ try {
   const draft = await runRound('draft-task', [
     tool('edit_file', {work_id: work.id, base_rev: greenRev, path: 'ui.js', old: 'ui.rect(', new: 'missingFunction('}),
     '完成。', '完成。', '完成。',
-  ], 'green-task');
+  ], 'green-task', [{text: '必须保留三键和本地存档'}, {text: '继续复杂应用'}]);
   assert.equal(draft.task.state, 'paused', draft.task.error);
   assert.match(draft.inputs[3].messages.at(-1).content, /Switch strategy or shrink/);
   assert.equal(draft.inputs[0].messages.length, 2);
   assert.deepEqual(draft.inputs[0].messages[0], checkpoint.inputs[0].messages[0]);
+  assert.deepEqual(JSON.parse(draft.inputs[0].messages[1].content).pinned_requirements, ['必须保留三键和本地存档']);
+  console.log('ok follow-up context: earlier user constraints reach the model without restoring old tool payloads');
   assert.equal(platform.get('revision_gate', work.id + ':' + current().rev + ':draft').gate_status, 'draft');
   assert.equal(current().last_green_rev, greenRev);
   assert.deepEqual(platform.get('revision_gate', green.id), green);

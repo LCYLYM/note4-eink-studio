@@ -177,6 +177,9 @@ export function compactContext(
   oldMessages: any[] = [],
   plan?: unknown
 ) {
+  const recentReqs = (canonical?.requirements ?? []).slice(-12);
+  const pinned = recentReqs.slice(0, -1).map((r: any) => String(r?.text ?? '').trim().replace(/\s+/g, ' ').slice(0, 320)).filter(Boolean);
+  const request = String(recentReqs.at(-1)?.text ?? '').trim();
   if (work.spec?.js?.files) {
     const {project} = modelWork(work).spec.js;
     const {recent, last} = projectReceipts(steps);
@@ -186,7 +189,8 @@ export function compactContext(
         source: 'project-checkpoint',
         work_id: work.id,
         rev: work.rev,
-        request: canonical?.requirements?.at(-1)?.text ?? '',
+        request,
+        pinned_requirements: pinned,
         project,
         plan,
         recent_results: recent,
@@ -194,14 +198,6 @@ export function compactContext(
       })},
     ];
   }
-  const recentReqs = (canonical?.requirements ?? []).slice(-12);
-  const reqs = recentReqs
-    .map((r: any, idx: number) => {
-      const raw = String(r?.text ?? '').trim();
-      return idx === recentReqs.length - 1 ? raw : raw.replace(/\s+/g, ' ').slice(0, 320);
-    })
-    .filter(Boolean);
-
   // Extract concise recent dialogue turns (user request text + assistant plain reply)
   const recentTurns: Array<{user: string; assistant?: string}> = [];
   for (const m of oldMessages) {
@@ -229,7 +225,7 @@ export function compactContext(
       content: JSON.stringify({
         source: 'persistent-checkpoint',
         work_id: work.id,
-        pinned_requirements: reqs,
+        pinned_requirements: request ? [...pinned, request] : pinned,
         recent_dialogue: recentTurns.slice(-3),
         current_work: modelWork(work),
         service_ids: serviceIds,
