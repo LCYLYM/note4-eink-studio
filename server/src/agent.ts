@@ -86,9 +86,12 @@ async function verifyPlanAtRevision(s: any, plan: VerifiedPlanStep[], work: any,
       }
     }
     if (evidence.checks.some(check => check.status === 'fail')) throw Error('Next acceptance is blocked by a failed replay check.');
-    const note4Evidence = targets?.['note4-nd4a']?.evidence;
+    if (next.checks_blocked) throw Error('Next acceptance is blocked by incomplete replay checks.');
+    const note4Target = targets?.['note4-nd4a'];
+    const note4Evidence = note4Target?.evidence;
     if (note4Evidence?.level === 'simulated' || note4Evidence?.level === 'native_device') {
       if (note4Evidence.checks.some(check => check.status === 'fail')) throw Error('NOTE4 acceptance is blocked by a failed replay check.');
+      if (note4Target?.checks_blocked) throw Error('NOTE4 acceptance is blocked by incomplete replay checks.');
       note4Replay = note4Evidence;
     }
     verifiedTargets = [

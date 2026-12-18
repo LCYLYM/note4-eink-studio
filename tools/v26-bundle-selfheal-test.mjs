@@ -1123,9 +1123,14 @@ try {
   assert.equal(observer.work(auth.id, unified.id).rev, unified.rev);
   const replayCase = 'daily-counter.undo';
   const inspectFixture = observer.inspectTargetState;
+  let incompleteReplay = true;
   observer.inspectTargetState = async (...args) => {
     const inspection = await inspectFixture(...args);
     inspection.evidence.checks.push({id: replayCase, status: 'pass'});
+    if (args[1] === 'next-zxa' && incompleteReplay) {
+      inspection.evidence.checks.push({id: 'daily-counter.readable-content', status: 'not_checked'});
+      inspection.reason = 'CHECKS_BLOCKED';
+    }
     return inspection;
   };
   const replayTask = {id: 'v40-replay-plan', owner: auth.id, ...unifiedRef, state: 'queued',
@@ -1134,13 +1139,21 @@ try {
   const replayTurns = [
     toolTurn('plan-replay', 'plan', {steps: [{id: 'undo', title: '核验撤销', verify_case: replayCase}]}),
     toolTurn('start-replay', 'plan_step', {id: 'undo', action: 'start', base_rev: unified.rev}),
+    toolTurn('verify-incomplete-replay', 'plan_step', {id: 'undo', action: 'verify', base_rev: unified.rev}),
     toolTurn('verify-replay', 'plan_step', {id: 'undo', action: 'verify', base_rev: unified.rev}),
     textTurn('已核对回放，未验证真机。'),
   ];
-  observer.router.complete = async () => ({data: {choices: [{message: replayTurns.shift()}]},
-    route: {known_tokens: 0, request_attempts: 1}});
+  observer.router.complete = async () => {
+    if (replayTurns.length === 2) {
+      assert.equal(replayTask.agent_state.targets['next-zxa'].checks_blocked, true);
+      assert.equal(replayTask.plan[0].status, 'doing');
+      incompleteReplay = false;
+    }
+    return {data: {choices: [{message: replayTurns.shift()}]}, route: {known_tokens: 0, request_attempts: 1}};
+  };
   await runAgent(observer, replayTask, auth);
   assert.equal(replayTask.state, 'completed', replayTask.error);
+  assert.match(replayTask.steps[2].result.error, /incomplete replay checks/);
   assert.deepEqual(replayTask.agent_state.plan[0].verified_targets, ['note4-nd4a', 'next-zxa'].map(target =>
     ({work_id: unified.id, rev: unified.rev, target, digest: 'a'.repeat(64)})));
   console.log('ok V4.0 Agent: exact target and artifact identity, no cross-target proof, shared acceptance waits for Next execution');

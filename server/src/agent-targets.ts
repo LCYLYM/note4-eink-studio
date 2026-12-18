@@ -72,6 +72,7 @@ export async function inspectAgentTargets(work: TargetWork, inspect?: InspectTar
         continue;
       }
       result.evidence = targetEvidence(inspected, key);
+      if (result.evidence && inspected.reason === 'CHECKS_BLOCKED') result.checks_blocked = true;
       const semantic = inspected.semantic_state;
       if (work.spec.unified_project && semantic && revision(semantic.schema_version, Number.MAX_SAFE_INTEGER) && digest(semantic.digest)) {
         result.semantic_state = {schema_version: semantic.schema_version, digest: semantic.digest};

@@ -15,6 +15,7 @@ export type AgentTargetState = AgentTargetKey & {
   capability?: {target: AgentTarget; supported: boolean; sdk_version: string;
     reason?: 'TOOLCHAIN_UNAVAILABLE' | 'TOOLCHAIN_MISMATCH' | 'TARGET_DISABLED'};
   evidence?: AgentTargetEvidence;
+  checks_blocked?: true;
   semantic_state?: {schema_version: number; digest: string};
   last_green_rev?: number;
   migration?: {source_rev: number; from_abi: number; to_abi: number; diagnostics_digest: string};

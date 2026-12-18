@@ -137,8 +137,10 @@ Their one plan uses the exact same named acceptance case on both targets,
 including namespaced replay IDs such as `daily-counter.undo`. The NOTE4
 Finish Gate still runs. NOTE4 can prove a case through a local Playtest or
 an exact-artifact execution replay. Next must prove it through execution,
-and both reports must agree on the semantic-state identity. A failed replay
-check blocks acceptance; static/package checks do not satisfy it. Verified
+and both reports must agree on the semantic-state identity. The inspector's
+`CHECKS_BLOCKED` appears as `checks_blocked: true` next to matching evidence:
+a failed or incomplete required replay blocks acceptance even if the plan's
+named case passed. Static/package checks do not satisfy it. Verified
 unified plan steps add `verified_targets` (up to two exact target keys);
 each target verified through replay includes its artifact `digest`.
 If the artifact changes at the same revision, the old proof is historical,
