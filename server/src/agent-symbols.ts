@@ -10,7 +10,7 @@ function inspect(text: string) {
   try {
     const program = parse(text, {ecmaVersion: 5, locations: true});
     const globals = new Set<string>();
-    const locals = new Map<Node, Set<string>>();
+    const locals = new Map<Node, Map<string, string | undefined>>();
     const refs: (Use & {scopes: Node[]; called: boolean})[] = [];
     const paths: Use[] = [];
     const stores: StoreUse[] = [];
@@ -22,20 +22,26 @@ function inspect(text: string) {
     const recordWrite = (node: Node & {name?: string}, parents: Node[]) => {
       if (node.type === 'Identifier' && node.name) writes.push({name: node.name, scopes: scopes(parents)});
     };
-    const declare = (scope: Node | undefined, id?: SymbolNode | null) => {
+    const declare = (scope: Node | undefined, id?: SymbolNode | null, value?: string) => {
       if (!id?.name) return;
-      if (!scope) globals.add(id.name);
-      else {
-        let names = locals.get(scope);
-        if (!names) locals.set(scope, names = new Set());
-        names.add(id.name);
+      let bindings = constants;
+      if (scope) {
+        const local = locals.get(scope) ?? new Map();
+        locals.set(scope, local);
+        bindings = local;
+      } else {
+        globals.add(id.name);
       }
+      bindings.set(id.name, bindings.has(id.name) ? undefined : value);
+    };
+    const localBinding = (name: string, scopes: Node[]) => {
+      const scope = scopes.slice().reverse().find(scope => locals.get(scope)?.has(name));
+      return scope && locals.get(scope);
     };
     ancestor(program, {
       FunctionDeclaration(node, _state, parents) {
         const scope = scopes(parents.slice(0, -1)).at(-1);
         declare(scope, node.id);
-        if (!scope && node.id) constants.set(node.id.name, undefined);
         for (const param of node.params) declare(node, param);
       },
       FunctionExpression(node) {
@@ -45,11 +51,8 @@ function inspect(text: string) {
       CatchClause(node) { declare(node, node.param); },
       VariableDeclarator(node, _state, parents) {
         const scope = scopes(parents).filter(scope => scope.type !== 'CatchClause').at(-1);
-        declare(scope, node.id);
-        if (!scope && node.id.type === 'Identifier') {
-          const value = node.init?.type === 'Literal' ? node.init.value : undefined;
-          constants.set(node.id.name, !constants.has(node.id.name) && typeof value === 'string' ? value : undefined);
-        }
+        const value = node.init?.type === 'Literal' ? node.init.value : undefined;
+        declare(scope, node.id, typeof value === 'string' ? value : undefined);
       },
       AssignmentExpression(node, _state, parents) { recordWrite(node.left, parents); },
       UpdateExpression(node, _state, parents) { recordWrite(node.argument, parents); },
@@ -79,12 +82,13 @@ function inspect(text: string) {
       },
     });
     for (const write of writes) {
-      if (!write.scopes.some(scope => locals.get(scope)?.has(write.name))) constants.set(write.name, undefined);
+      (localBinding(write.name, write.scopes) ?? constants).set(write.name, undefined);
     }
     for (const {arg, scopes, line, write} of storeCalls) {
-      const name = arg?.type === 'Literal' ? arg.value : arg?.type === 'Identifier' &&
-        !scopes.some(scope => locals.get(scope)?.has(arg.name)) ? arg.name : undefined;
-      if (typeof name === 'string') stores.push({name, line, write, constant: arg.type === 'Identifier'});
+      const local = arg?.type === 'Identifier' ? localBinding(arg.name, scopes) : undefined;
+      const name = arg?.type === 'Literal' ? arg.value :
+        arg?.type === 'Identifier' ? local ? local.get(arg.name) : arg.name : undefined;
+      if (typeof name === 'string') stores.push({name, line, write, constant: arg.type === 'Identifier' && !local});
     }
     return {globals, refs: refs.filter(ref => !ref.scopes.some(scope => locals.get(scope)?.has(ref.name))), paths, stores, constants};
   } catch { return undefined; }

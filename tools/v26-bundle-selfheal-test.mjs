@@ -390,6 +390,15 @@ try {
   const mutable = {...storeBefore, 'setup.js': 'function setup(){SCORE_KEY = "alternate";}'};
   assert.doesNotThrow(() => checkProjectContracts(mutable, {...storeAfter, 'setup.js': mutable['setup.js']}));
   console.log('ok review: Store contracts resolve shared keys across files but not shadowed or mutable bindings');
+  const localWriter = {...storeBefore, 'logic.js': 'function saveScore(){var KEY="score";store.set(KEY, 1);}'};
+  assert.doesNotThrow(() => checkProjectContracts(storeBefore, localWriter));
+  const localReader = {...localWriter, 'ui.js': 'function display(){var KEY="score";return (function(){return store.get(KEY);})();}'};
+  assert.throws(() => checkProjectContracts(localReader, {...localReader, 'logic.js': storeAfter['logic.js']}),
+    /ui\.js:1: reads a store key no longer written by logic\.js/);
+  assert.doesNotThrow(() => checkProjectContracts(localReader, {...localReader,
+    'logic.js': storeAfter['logic.js'], 'ui.js': 'function display(next){var KEY="score";KEY=next;return store.get(KEY);}',
+  }));
+  console.log('ok review: moving Store keys into function scope preserves valid reader and writer contracts');
 
   const before = coordinated.rev;
   const changeset = (id, base_rev, changes) => toolTurn(id, 'apply_changeset', {work_id: coordinated.id, base_rev, changes});
