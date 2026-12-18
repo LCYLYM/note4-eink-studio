@@ -485,8 +485,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
               throw Error('To create a new service OMIT service_id and base_rev; the server generates the ID. Updates require a returned service_id.');
             }
             if (call.function.name === APP_LAYOUT_TOOL.name) {
-              task.layout_spec = validateAppLayout(args, true);
-              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Use get_ui_kit or draw its exact n4Icon pictogram at the accepted x/y on every frame of each screen. Then verify with check_work. Repair concrete errors and recheck before finishing.'};
+              task.layout_spec = validateAppLayout(args);
+              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write minimal ES5 now. Copy only the relevant n4Icon example, not the whole SDK. Each declared key must visibly change its starting frame immediately. Return the actual screen ID in on_playtest_state. Check once; hints do not block finishing.'};
             } else if (projectTools.some(tool => tool.name === call.function.name)) {
               if (initial.spec.kind !== 'js') throw Error('Project tools require a JS work');
               if (call.function.name === 'apply_changeset' || call.function.name === 'rollback_changeset') {

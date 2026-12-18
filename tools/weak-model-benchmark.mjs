@@ -102,10 +102,16 @@ try {
     platform.put('task', task);
     let calls = 0, fault = false;
     const checks = [];
-    platform.router.complete = (...args) => {
+    const modelTurnErrors = [];
+    platform.router.complete = async (...args) => {
       if (calls >= limit.calls) throw Error('BENCHMARK_CALL_LIMIT');
       calls++;
-      return originalComplete(...args);
+      try {
+        return await originalComplete(...args);
+      } catch (e) {
+        modelTurnErrors.push({round: calls, code: safe(e.code ?? e.message), maxOutput: args[1].max_tokens});
+        throw e;
+      }
     };
     platform.save = (...args) => {
       if (category === 'recovery' && !fault && args[2] === work.id) {
@@ -148,6 +154,10 @@ try {
       interactionChecks: report?.verified_actions?.length ?? 0, lockedRegressions: report?.regression_cases?.length ?? 0,
       sdkIconSource, usable, httpRequests: done.http_requests ?? 0,
       verifiedIconSlots: report?.verified_icons?.length ?? 0,
+      ...(modelTurnErrors.length ? {modelTurnErrors} : {}),
+      ...(checks.some(check => !check.ok) ? {firstGateError: safe(checks.find(check => !check.ok).errors[0])} : {}),
+      ...(!done.changed || done.state !== 'completed' ? {toolFailures: [...new Set(done.steps.filter(step => step.result?.ok === false)
+        .map(step => safe(step.tool + ': ' + (step.result.error ?? step.result.engine_check?.layout_errors?.[0] ?? 'failed'))))].slice(-8)} : {}),
       passed: done.state === 'completed' && done.changed && usable && report?.finish_gate_passed === true && (!report?.fix_hints?.length) &&
         (category === 'create' || report?.regression_cases?.includes('navigate')) &&
         (category !== 'recovery' || fault),

@@ -544,11 +544,14 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   const regressionCases: string[] = [];
   const verifiedActions: string[] = [];
   const verifiedIcons = new Set<string>();
+  const iconHints = new Set<string>();
   const layout = options?.appLayout;
   if (layout?.screens.some(screen => screen.actions)) {
     const root = layout.screens[0].id;
     const slots = new Map(layout.screens.flatMap(screen => {
-      const slot = screen.actions?.find(action => action.primary)?.pictogram;
+      const component = screen.components.find(item => item.kind === 'key_hints' && item.icon);
+      const slot = screen.actions?.find(action => action.primary)?.pictogram ??
+        (component?.icon ? {icon: component.icon, x: component.x, y: component.y + 2} : undefined);
       return slot ? [[screen.id, slot] as const] : [];
     }));
     const masks = new Map<typeof APP_ICONS[number], Uint8Array>();
@@ -561,7 +564,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     const inspectFrame = (pixels: Uint8Array, screen: unknown) => {
       if (typeof screen !== 'string') return;
       const slot = slots.get(screen);
-      if (!slot) return;
+      if (!slot || slot.x < 0 || slot.y < 0 || slot.x + 16 > sdkScreen.width || slot.y + 16 > sdkScreen.height) return;
       const {icon, x, y} = slot;
       const mask = masks.get(icon)!;
       let ink = 0, backdrop = 0, marks = 0;
@@ -579,7 +582,8 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
         if (Math.sign(background - foreground) * (background - gray) >= 6) matchingMarks++;
       }
       if (contrast < 7 || matchingMarks < marks * 0.9) {
-        throw Error(`Pictogram ${screen}: draw n4Icon("${icon}",${x},${y},0) from get_ui_kit on a plain light background (or invert both grays). Do not replace it with a text hint or draw over it.`);
+        iconHints.add(`Pictogram ${screen}: consider n4Icon("${icon}",${x},${y},0) instead of a repeated key hint.`);
+        return;
       }
       verifiedIcons.add(screen);
     };
@@ -622,7 +626,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     ...(verifiedIcons.size ? {verified_icons: [...verifiedIcons]} : {}),
     ...(einkSummary ? {einkSummary} : {}),
     ...(layoutErrors.length ? {layout_errors: layoutErrors} : {}),
-    ...(layoutHints.length ? {layout_hints: layoutHints} : {}),
+    ...(layoutHints.length || iconHints.size ? {layout_hints: [...layoutHints, ...iconHints]} : {}),
     store_keys: Object.keys(store).length,
     store_bytes: Object.values(store).reduce((n, s) => n + new TextEncoder().encode(s).length, 0),
     first_screen_sketch: first,

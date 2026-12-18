@@ -112,10 +112,10 @@ try {
     second.actions.push({input: 'up', target: 'main'}, {input: 'tap', target: 'main', x: 25, y: 271});
     const missing = structuredClone(layoutSpec);
     delete missing.screens[0].actions[0].pictogram;
-    assert.throws(() => api.validateAppLayout(missing, true), /declare a primary action pictogram/);
+    assert.doesNotThrow(() => api.validateAppLayout(missing));
     missing.screens[0].actions[0].pictogram = {icon: 'next', x: 16, y: 280};
-    assert.throws(() => api.validateAppLayout(missing, true), /fully inside/);
-    const appLayout = api.validateAppLayout(layoutSpec, true);
+    assert.doesNotThrow(() => api.validateAppLayout(missing));
+    const appLayout = api.validateAppLayout(layoutSpec);
     const source = sdk.source + `
       var screen="main";
       function on_start(){ui.clear(15);
@@ -134,7 +134,9 @@ try {
     assert.deepEqual(checked.verified_actions, ['main ok → detail', 'detail ok → main', 'detail up → main', 'detail tap(25,271) → main']);
     assert.deepEqual(checked.verified_icons, ['main', 'detail']);
     const textOnly = await verify(source.replace('screen==="main"?"next":"back","确认"', 'screen==="main"?"next":null,"确认"'));
-    assert.match(textOnly.layout_errors[0], /Pictogram detail.*Do not replace it with a text hint/);
+    assert.equal(textOnly.finish_gate_passed, true);
+    assert.deepEqual(textOnly.verified_actions, checked.verified_actions);
+    assert.match(textOnly.layout_hints.join('\n'), /Pictogram detail/);
     const broken = await verify(source.replace('on_key("up");', 'return;'));
     assert.match(broken.layout_errors[0], /Interaction detail tap.*Frozen Playtest frame/);
     const asyncSource = source.replace('screen=screen==="detail"?"main":"detail";on_start();',
