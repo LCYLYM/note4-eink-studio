@@ -455,6 +455,20 @@ try {
   assert.equal(follow.status, 'pending');
   assert.deepEqual(follow.target, {work_id: initial.id, revision: brokenRev + 1, evidence: 'wasm', require_green: true});
   assert.ok(follow.next_check_at < follow.observe_until);
+  restarted.router.complete = async () => ({
+    data: {choices: [{message: textTurn('这个应用可以离线使用。')}]}, route: {known_tokens: 0, request_attempts: 1},
+  });
+  const question = await restarted.fetch(new Request('http://localhost/api/ai/tasks', {method: 'POST',
+    headers: {'content-type': 'application/json'}, body: JSON.stringify({
+      work_id: initial.id, base_rev: follow.target.revision, message: '这个应用可以离线使用吗？',
+    })}));
+  assert.equal(question.status, 202);
+  const questionTask = await question.json();
+  await Promise.all(storage.pending);
+  const answered = restarted.get('task', questionTask.id);
+  assert.equal(answered.state, 'completed', answered.error);
+  assert.equal(restarted.work(auth.id, initial.id).rev, follow.target.revision);
+  assert.deepEqual(restarted.get('task', third.id).agent_state.follow_up, follow);
   const alarmAt = () => Number(storage.db.prepare("SELECT value FROM host_meta WHERE key='alarm'").get()?.value);
   const serviceTime = Date.now() + 20000;
   restarted.put('service', {id: 'alarm-coexist-test', owner: auth.id, state: 'published', next_run_at: serviceTime});
@@ -512,6 +526,10 @@ try {
   const cancelled = await request('/ai/tasks/' + third.id + '/cancel', 'POST', {});
   assert.equal(cancelled.body.state, 'completed');
   assert.equal(cancelled.body.agent_state.follow_up.last_known, 'cancelled');
+  setFollowUp(third.id, {...follow});
+  observer.save(auth.id, observer.work(auth.id, initial.id).spec, initial.id, follow.target.revision);
+  assert.equal(observer.get('task', third.id).agent_state.follow_up.last_known, 'replaced');
+  console.log('ok review: read-only questions preserve pending revision verification, and saves supersede it');
   console.log('ok Persistent Mode: shared alarm, restart, bounded retry, exact-revision verification, cancel/replace, and proposal without replay or writes');
 
   const longWork = observer.save(auth.id, {...coordinated.spec, js: {...coordinated.spec.js, files: {
