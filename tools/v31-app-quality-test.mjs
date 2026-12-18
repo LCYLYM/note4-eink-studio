@@ -7,7 +7,8 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {encode} from '../server/node_modules/fast-png/lib/index.js';
 import sdk from '../web/note4-sdk.json' with {type: 'json'};
-import {qualityProject, resolveNamedRows, checkQualityViews, legacyQualitySource, resolveRoomGrid} from '../shared/unified-app/quality-project.mjs';
+import {qualityProject, resolveNamedRows, checkQualityViews, legacyQualitySource, nextQualityData, resolveRoomGrid} from '../shared/unified-app/quality-project.mjs';
+import {displayGlyphs} from '../shared/unified-app/counter-display.mjs';
 import {fixtures, views} from './dual-quality-fixtures.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
@@ -66,6 +67,10 @@ try {
       assert.deepEqual(checkQualityViews(rows, views[name]), views[name]);
     }
     const badView = structuredClone(views.cockpit);
+    const asciiFont = readFileSync(join(here, 'firmware/main/zectrix_ascii_font_8x16.h'), 'utf8');
+    const nextData = nextQualityData(fixtures.water.rows, views.water, asciiFont, {ids: ['drop', 'plus'], paths: [[[1,1,2,2]]]});
+    assert.ok(nextData.includes(displayGlyphs['8'][1].match(/../g).map(byte => '0x' + byte).join(',')));
+    assert.match(nextData, /text_font\[\]\[16\].*\n\{0x0000,0x0000,0x4000/);
     badView[0][4] = '>';
     assert.throws(() => checkQualityViews(fixtures.cockpit.rows, badView), /SDK pictogram/);
     badView[0][4] = 'clock';

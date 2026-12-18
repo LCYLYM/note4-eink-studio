@@ -40,6 +40,7 @@ try {
   };
   const font = await read('firmware/main/js_font16.bin');
   const aa = await read('firmware/main/js_fonts_aa.bin');
+  const asciiFont = await read('firmware/main/zectrix_ascii_font_8x16.h');
   const vm = await Note4Vm.create(await read('wasm/note4_vm.wasm'), font, 300, aa);
   const keys = ['up', 'down', 'ok'];
   const state = () => {
@@ -102,7 +103,7 @@ try {
     const pack = compile(spec, 'dual-quality');
     const payloadOffset = 12 + new DataView(pack.bytes.buffer, pack.bytes.byteOffset).getUint32(4, true);
     const source = new TextDecoder().decode(pack.bytes.subarray(payloadOffset));
-    const data = nextQualityData(rows, presentation, aa, iconPaths);
+    const data = nextQualityData(rows, presentation, asciiFont.toString('utf8'), iconPaths);
     await writeFile(join(temp, 'quality-data.inc'), data);
     const wasmFile = join(temp, 'preview.wasm');
     try {
@@ -201,6 +202,8 @@ try {
         writeFile(join(output, id + '-project.json'), JSON.stringify(rows)),
         copyFile(join(root, 'device-next/quality-preview.c'), join(projectSrc, 'quality-preview.c')),
         copyFile(join(root, 'device-next/quality-sdk-entry.c'), join(projectSrc, 'quality-sdk-entry.c')),
+        copyFile(join(root, 'firmware/licenses/INTER-OFL.txt'), join(project, 'INTER-OFL.txt')),
+        copyFile(join(root, 'firmware/licenses/TRMNL_FONT_LICENSE.txt'), join(project, 'TRMNL_FONT_LICENSE.txt')),
         writeFile(join(projectSrc, 'quality-data.inc'), data),
         writeFile(join(project, 'note-app.json'), JSON.stringify({
           source_dirs: ['src'], include_dirs: ['src'], heap_bytes: 262144, wasm_stack_bytes: 32768,

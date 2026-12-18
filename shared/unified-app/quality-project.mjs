@@ -1,3 +1,5 @@
+import {displayGlyphs} from './counter-display.mjs';
+
 const keys = ['up', 'down', 'ok'];
 const maxRows = 16;
 const check = (ok, message) => { if (!ok) throw Error(message); };
@@ -139,30 +141,14 @@ function on_playtest_state(){return JSON.stringify({state:state});}
 `;
 }
 
-export function nextQualityData(rows, views, font, iconPaths) {
+export function nextQualityData(rows, views, asciiFont, iconPaths) {
   qualityProject(rows);
   checkQualityViews(rows, views);
-  const glyphs = new DataView(font.buffer, font.byteOffset, font.byteLength);
-  check(new TextDecoder().decode(font.subarray(0, 4)) === 'N4AF', 'Expected the NOTE4 AA font pack.');
-  function readFace(id, bits, w, h, characters, name) {
-    const face = Array.from({length: glyphs.getUint16(6, true)}, (_, i) => 16 + 24*i).find(i => font[i] === id);
-    check(face !== undefined && font[face+1] === bits && font[face+2] === w && font[face+3] === h,
-      'Expected the ' + h + 'px AA font face.');
-    const count = glyphs.getUint32(face+8,true), codes = glyphs.getUint32(face+12,true);
-    const adv = glyphs.getUint32(face+16,true), bitmap = glyphs.getUint32(face+20,true);
-    const ascii = new Map(Array.from({length: count}, (_, i) => [glyphs.getUint16(codes+2*i,true),i]));
-    const stride = w*h*bits/8;
-    const indices = Array.from({length: 95}, (_, i) => {
-      const ch = String.fromCharCode(i + 32);
-      return characters.has(ch) ? ascii.get(i + 32) : undefined;
-    });
-    for (const ch of characters) check(indices[ch.charCodeAt(0)-32] !== undefined
-      && font[adv+indices[ch.charCodeAt(0)-32]] > 0, 'Missing proportional glyph: ' + ch);
-    return 'static const unsigned char ' + name + '_advance[] = {' +
-      indices.map(i => i === undefined ? 0 : font[adv+i]).join(',') + '};\n' +
-      'static const unsigned char ' + name + '_font[][' + stride + '] = {' +
-      indices.map(i => '{' + (i === undefined ? '0' : [...font.subarray(bitmap+i*stride,bitmap+(i+1)*stride)]) + '}').join(',\n') + '};\n';
-  }
+  const bitmaps = asciiFont.match(/kZectrixAsciiFont8x16\[95\]\[16\] = \{([\s\S]*?)\};/)?.[1]
+    .match(/\{[^}]+\}/g)?.map(row => row.match(/0x[\da-f]{4}/gi));
+  const widths = asciiFont.match(/kZectrixAsciiFontWidths\[95\] = \{([\s\S]*?)\};/)?.[1].match(/\d+/g);
+  check(bitmaps?.length === 95 && bitmaps.every(row => row?.length === 16) && widths?.length === 95,
+    'Expected the licensed TRMNL16 ASCII font table.');
   const data = rows.map(([title, value, up, down, ok], i) => {
     const destinations = '{' + [up, down, ok].join(',') + '}';
     if (views[i][0] === 'grid' && typeof views[i][4] === 'boolean') {
@@ -175,11 +161,17 @@ export function nextQualityData(rows, views, font, iconPaths) {
     return '{' + [title, value, label, unit, note, ''].map(JSON.stringify).concat(
       [amount, max, iconPaths.ids.indexOf(icon), iconPaths.ids.indexOf(action), 0, 0, destinations]).join(',') + '}';
   }).join(',\n');
-  const sans = new Set(rows.flatMap((row,i) => [...row[0]+views[i][5]+
-    (views[i][0] === 'grid' && typeof views[i][4] === 'boolean' ? '' : views[i][0]+views[i][1])]));
   const numerals = new Set(rows.flatMap((row,i) => typeof views[i][4] !== 'boolean' && views[i][3] ? [...row[1]] : []));
+  const display = Array.from({length: 95}, (_, i) => {
+    const ch = String.fromCharCode(i + 32);
+    return numerals.has(ch) ? displayGlyphs[ch] : undefined;
+  });
   return 'static const Row rows[] = {\n' + data + '\n};\n' +
-    readFace(1, 2, 20, 20, sans, 'sans') + readFace(4, 4, 34, 48, numerals, 'display') +
+    'static const unsigned char text_advance[] = {' + widths.join(',') + '};\n' +
+    'static const unsigned short text_font[][16] = {' + bitmaps.map(row => '{' + row.join(',') + '}').join(',\n') + '};\n' +
+    'static const unsigned char display_advance[] = {' + display.map(glyph => glyph?.[0] ?? 0).join(',') + '};\n' +
+    'static const unsigned char display_font[][816] = {' +
+    display.map(glyph => '{' + (glyph ? glyph[1].match(/../g).map(byte => '0x' + byte).join(',') : '0') + '}').join(',\n') + '};\n' +
     'static const Segment icons[][' + (1 + Math.max(...iconPaths.paths.map(lines => lines.length))) + '] = {' +
       iconPaths.paths.map(lines => '{' + lines.map(line => '{' + line.join(',') + '}').join(',') + ',{-1,0,0,0}}').join(',') + '};\n';
 }

@@ -22,17 +22,17 @@ static void rect(int x, int y, int w, int h) {
     }
 }
 
-static int text(int x, int y, int scale, const char *str) {
-    for (; *str; ++str) {
-        int c = *str - 32;
-        for (int j = 0; j < 20; ++j) {
-            for (int i = 0; i < 20; ++i) {
-                int p = j * 20 + i;
-                if ((sans_font[c][p / 4] >> ((3 - p % 4) * 2) & 3) >= 2) rect(x + i * scale, y + j * scale, scale, scale);
-            }
+static int text_glyph(int x, int y, int scale, int c) {
+    for (int j = 0; j < 16; ++j) {
+        for (int i = 0; i < text_advance[c]; ++i) {
+            if (text_font[c][j] & (0x8000u >> i)) rect(x + i * scale, y + j * scale, scale, scale);
         }
-        x += sans_advance[c] * scale;
     }
+    return x + text_advance[c] * scale;
+}
+
+static int text(int x, int y, int scale, const char *str) {
+    for (; *str; ++str) x = text_glyph(x, y, scale, *str - 32);
     return x;
 }
 
@@ -45,6 +45,10 @@ static int coverage(const unsigned char *glyph, int x, int y) {
 static int number(int x, int y, const char *str) {
     for (; *str; ++str) {
         int c = *str - 32;
+        if (!display_advance[c]) {
+            x = text_glyph(x, y+15, 5, c);
+            continue;
+        }
         if (x < 0 || y < 0 || x + 68 > WIDTH || y + 96 > HEIGHT) { fault = 1; return x; }
         const unsigned char *glyph = display_font[c];
         for (int j = 0; j < 96; ++j) for (int i = 0; i < 68; ++i) {
