@@ -20,26 +20,29 @@ const elfSha = hash('fixture ELF metadata');
 const wasmSha = hash('fixture Wasm metadata');
 const packed = new Uint8Array(120 * 800).fill(0b00011011);
 let available = false, wrongReplayDigest = false;
-let failedCase = false;
-const checkIds = ['daily-counter.cold-start', 'daily-counter.increment', 'daily-counter.undo'];
+let failedCase = false, oldReplay = false;
+let generatorRevision = hash('fixture generator v1');
+const checkIds = ['daily-counter.cold-start', 'daily-counter.increment', 'daily-counter.undo',
+  'daily-counter.readable-content', 'daily-counter.visible-count-change'];
 
 try {
   const outfile = join(temp, 'platform.mjs');
   await build({
-    stdin: {contents: "export {Platform} from './server/src/index.ts'; export {defaults} from './server/src/compiler.ts'; export {nextPins, inspectTargetState} from './server/src/target-state.ts';", resolveDir: root},
+    stdin: {contents: "export {Platform} from './server/src/index.ts'; export {compile, defaults} from './server/src/compiler.ts'; export {nextPins, inspectTargetState} from './server/src/target-state.ts'; export {note4TargetFrame} from './server/src/vm-check.ts';", resolveDir: root},
     outfile, bundle: true, platform: 'node', format: 'esm', target: 'node24', loader: {'.wasm': 'binary'},
   });
-  const {Platform, defaults, nextPins, inspectTargetState} = await import(pathToFileURL(outfile));
+  const {Platform, compile, defaults, nextPins, inspectTargetState, note4TargetFrame} = await import(pathToFileURL(outfile));
   const binding = {async fetch(request) {
     if (!available) return new Response(null, {status: 503});
     switch (new URL(request.url).pathname) {
       case '/capabilities':
-        return Response.json({supported: true, sdk_version: '0.5.1', toolchain: nextPins});
+        return Response.json({supported: true, sdk_version: '0.5.1', toolchain: nextPins, generator_revision: generatorRevision});
       case '/build': {
         const body = await request.json();
         assert.equal(body.target, 'next-zxa');
+        assert.equal(body.generator_revision, generatorRevision);
         assert.equal(body.definition.id, waterV1.id);
-        return new Response(packageFixture, {headers: {'x-source-sha256': body.source_digest}});
+        return new Response(packageFixture, {headers: {'x-source-sha256': body.source_digest, 'x-generator-revision': generatorRevision}});
       }
       case '/verify': {
         if (hash(new Uint8Array(await request.arrayBuffer())) !== pkgSha) return new Response(null, {status: 400});
@@ -48,7 +51,8 @@ try {
       case '/replay': {
         assert.equal(hash(new Uint8Array(await request.arrayBuffer())), pkgSha);
         return new Response(packed, {headers: {'x-package-sha256': wrongReplayDigest ? elfSha : pkgSha, 'x-wasm-sha256': wasmSha,
-          'x-replay-checks': JSON.stringify(checkIds.map(id => ({id, status: failedCase && id.endsWith('.undo') ? 'fail' : 'pass'})))}});
+          'x-replay-checks': JSON.stringify(checkIds.slice(0, oldReplay ? 3 : undefined)
+            .map(id => ({id, status: failedCase && id === checkIds.at(-1) ? 'fail' : 'pass'})))}});
       }
       default: throw Error('Unexpected private binding call');
     }
@@ -84,6 +88,10 @@ try {
   assert.equal(rev, initial.rev + 1);
   assert.notEqual(unified.spec.js.source, initial.spec.js.source);
   assert.equal(unified.spec.js.app_id, initial.spec.js.app_id);
+  const withoutText = {...unified.spec, js: {...unified.spec.js,
+    source: 'function omitText(){}\n' + unified.spec.js.source.replaceAll('ui.text(', 'omitText(')}};
+  const noGlyphs = await note4TargetFrame(compile(withoutText, 'blocking-visual-test').bytes.buffer, starter.unified_project.definition);
+  assert.deepEqual(noGlyphs.checks, checkIds.map((id, i) => ({id, status: i < 3 ? 'pass' : 'fail'})));
   assert.deepEqual((await json(call(rootPath))).spec.unified_project, starter.unified_project);
   assert.equal((await json(patch(initial.spec, rev), 400)).code, 'INVALID_REQUEST');
   assert.equal((await json(patch({...unified.spec, js: {...unified.spec.js, source: 'not generated'}}, rev), 400)).code, 'INVALID_REQUEST');
@@ -127,6 +135,11 @@ try {
   assert.equal(failure.reason, 'CHECKS_BLOCKED');
   assert.deepEqual(failure.evidence.checks.at(-1), {id: checkIds.at(-1), status: 'fail'});
   failedCase = false;
+  oldReplay = true;
+  const oldEvidence = await preview(next, newBuild.build.build_id);
+  assert.equal(oldEvidence.reason, 'CHECKS_BLOCKED');
+  assert.deepEqual(oldEvidence.evidence.checks.slice(-2), checkIds.slice(-2).map(id => ({id, status: 'not_checked'})));
+  oldReplay = false;
   assert.equal((await preview(next, newBuild.build.build_id)).reason, 'NO_NATIVE_EVIDENCE');
   for (const [target, record, renderer, level, width, height] of [
     [legacy, oldBuild, 'note4_vm', 'simulated', 400, 300], [next, newBuild, 'next_browser_wasm', 'browser_wasm', 480, 800]
@@ -147,6 +160,20 @@ try {
     assert.equal(inspection.deliverable, false);
     assert.equal(inspection.last_green_rev, undefined);
   }
+  const oldGeneratorToken = (await preflight(next, rev)).build_token;
+  generatorRevision = hash('fixture generator v2');
+  const staleBuild = await preflight(next, rev);
+  assert.equal(staleBuild.reason, 'BUILD_STALE');
+  assert.equal(staleBuild.build, null);
+  assert.equal(staleBuild.evidence, null);
+  assert.equal((await preview(next, newBuild.build.build_id, 409)).code, 'PREVIEW_STALE');
+  assert.equal((await executeBuild(next, oldGeneratorToken, 409)).code, 'BUILD_STALE');
+  const rebuilt = await executeBuild(next, staleBuild.build_token);
+  assert.notEqual(rebuilt.build.build_id, newBuild.build.build_id);
+  assert.equal(rebuilt.build.source_digest, newBuild.build.source_digest);
+  assert.equal(rebuilt.build.generator_revision, generatorRevision);
+  assert.equal(rebuilt.evidence.level, 'static');
+  assert.equal((await preview(next, rebuilt.build.build_id)).evidence.level, 'browser_wasm');
   const stale = (await preflight(next, rev)).build_token;
   const updated = await json(patch({...unified.spec, unified_project: {...starter.unified_project, definition: waterV2}}, rev));
   assert.equal((await executeBuild(next, stale, 409, updated.rev)).code, 'BUILD_STALE');

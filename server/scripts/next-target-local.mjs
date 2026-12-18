@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join, relative, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
-import {prepareSdkProject} from '../../tools/m3-run-host.mjs';
+import {nextGeneratorRevision, prepareSdkProject} from '../../tools/m3-run-host.mjs';
 
 const exec = promisify(execFile);
 const repo = fileURLToPath(new URL('../../', import.meta.url));
@@ -39,6 +39,7 @@ export async function createNextTargetBinding({sdkRoot, chrome} = {}) {
     } catch { return false; }
   };
   const supported = await toolsReady();
+  const generator_revision = nextGeneratorRevision();
   const canReplay = !!chrome && await access(chrome).then(() => true, () => false);
   let busy = false;
   const pending = new Map();
@@ -65,7 +66,7 @@ export async function createNextTargetBinding({sdkRoot, chrome} = {}) {
         '--gray-levels', '4', '--orientation', 'portrait', '--output', pkg], dir, signal);
       const bytes = await readFile(pkg);
       if (bytes.length > maxPackage) return new Response(null, {status: 413});
-      return new Response(bytes, {headers: {'x-source-sha256': source_digest}});
+      return new Response(bytes, {headers: {'x-source-sha256': source_digest, 'x-generator-revision': generator_revision}});
     } catch (error) {
       console.error('NOTE Next build failed:', String(error.stderr || error.message).slice(-3000));
       return new Response(null, {status: 503});
@@ -76,16 +77,17 @@ export async function createNextTargetBinding({sdkRoot, chrome} = {}) {
 
   return {async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (path === '/capabilities') return Response.json({supported, verifier, sdk_version, toolchain});
+    if (path === '/capabilities') return Response.json({supported, verifier, sdk_version, toolchain, generator_revision});
     if (path === '/build') {
       if (!supported) return new Response(null, {status: 503});
       const input = await request.json();
       if (input.target !== 'next-zxa' || !Number.isSafeInteger(input.rev) || input.rev < 1 ||
           typeof input.work_id !== 'string' || !/^[a-f0-9]{64}$/.test(input.source_digest) ||
-          input.sdk_version !== sdk_version || Object.entries(toolchain).some(([key, value]) => input[key] !== value)) {
+          input.sdk_version !== sdk_version || input.generator_revision !== generator_revision ||
+          Object.entries(toolchain).some(([key, value]) => input[key] !== value)) {
         return new Response(null, {status: 400});
       }
-      const key = JSON.stringify([input.work_id, input.rev, input.source_digest]);
+      const key = JSON.stringify([input.work_id, input.rev, input.source_digest, generator_revision]);
       if (pending.has(key)) return (await pending.get(key)).clone();
       if (busy) return new Response(null, {status: 503});
       busy = true;

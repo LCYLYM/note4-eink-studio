@@ -37,18 +37,23 @@ export class NextTarget {
   async capabilities(): Promise<TargetCapability> {
     const info = await this.report();
     if (!info) return nextUnavailable;
-    if (info.sdk_version !== nextUnavailable.sdk_version || canonical(info.toolchain) !== canonical(nextPins)) {
+    if (info.sdk_version !== nextUnavailable.sdk_version || canonical(info.toolchain) !== canonical(nextPins) ||
+        (info.supported === true && (typeof info.generator_revision !== 'string' || !sha256.test(info.generator_revision)))) {
       return {...nextUnavailable, reason: 'TOOLCHAIN_MISMATCH'};
     }
-    return info.supported === true ? {...nextUnavailable, supported: true, reason: undefined} : nextUnavailable;
+    return info.supported === true ?
+      {...nextUnavailable, supported: true, reason: undefined, generator_revision: info.generator_revision} : nextUnavailable;
   }
 
-  async build(key: TargetKey, definition: unknown, source_digest: string) {
+  async build(key: TargetKey, definition: unknown, source_digest: string, generator_revision: string) {
     const response = await this.request('/build', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({...key, source_digest, ...nextPins, sdk_version: nextUnavailable.sdk_version, definition}),
+      body: JSON.stringify({...key, source_digest, generator_revision, ...nextPins, sdk_version: nextUnavailable.sdk_version, definition}),
     });
     if (!response?.ok) studioError(422, 'UNSUPPORTED', 'Pinned NOTE Next builder unavailable');
+    if (response.headers.get('x-generator-revision') !== generator_revision) {
+      studioError(409, 'BUILD_STALE', 'Builder generator changed');
+    }
     const bytes = await boundedBody(response, MAX_ZXA_BYTES, 'decoded');
     if (!bytes?.length || response.headers.get('x-source-sha256') !== source_digest) {
       studioError(422, 'UNSUPPORTED', 'Builder did not return a package for the requested source');
