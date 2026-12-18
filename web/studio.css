@@ -734,7 +734,7 @@ canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
   gap: 14px;
   min-width: 0;
 }
-.workspace-switch { display: none; }
+.workspace-switch, .mobile-preview-head { display: none; }
 
 .app-head {
   display: flex;
@@ -1209,6 +1209,9 @@ body.nav .tpl-card, body.nav .work-card { pointer-events: none; }
   .workspace-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; padding: 8px 0; position: sticky; top: 0; z-index: 5; background: var(--bg); }
   .workspace-switch .seg button { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; min-width: 88px; justify-content: center; }
   .workspace[data-mobile-pane="create"] .ws-right, .workspace[data-mobile-pane="preview"] .ws-left { display: none; }
+  .mobile-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .mobile-preview-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; font-weight: 500; }
+  .mobile-preview-head .btn { flex-shrink: 0; }
   .workspace { gap: 20px; }
 }
 @media (max-width: 600px) {

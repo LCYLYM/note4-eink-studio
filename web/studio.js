@@ -1473,13 +1473,15 @@ function agentWorkspaceHtml() {
     body = `<div class="agent-facts"><span>v${w.rev}</span><span>${paths.length ? paths.length + ' 个文件' : '单文件应用'}</span><span>${kb(bytes(w.spec.js.source))} KB</span></div>
       <div class="agent-files">${(paths.length ? paths : ['应用源码']).map(path => {
         const meta = wiki?.revision === w.rev && Array.isArray(wiki.files) ? wiki.files.find(f => f.path === path) : null;
-        const roles = {code: '代码', source: '代码', script: '代码', notes: '笔记', wiki: 'Wiki', document: '文档', data: '数据', tests: '测试', playtest: '剧本'};
-        return `<button type="button" class="agent-file" data-act="agentFile" data-path="${esc(paths.length ? path : '')}">${studioIcon('file')}<span>${esc(path)}${meta ? `<small>${esc(roles[meta.role] || meta.role)}${nonnegativeInt(meta.last_changed_round) ? ' · 第 ' + meta.last_changed_round + ' 轮修改' : ''}</small>` : ''}</span><small class="num">${kb(bytes(paths.length ? files[path] : w.spec.js.source))} KB</small>${studioIcon('chevron')}</button>`;
+        const roles = {code: '代码', source: '代码', script: '代码', notes: '笔记', wiki: 'Wiki', document: '文档', data: '数据', tests: '测试', playtest: '剧本',
+          'project notes': '项目笔记', 'runtime manifest': '运行清单', 'behavior regressions': '交互回归', documentation: '文档',
+          'rendering and interaction': '界面与交互', 'shared state': '共享状态', 'runtime logic': '应用逻辑'};
+        return `<button type="button" id="agentFile-${esc(encodeURIComponent(path))}" class="agent-file" data-act="agentFile" data-path="${esc(paths.length ? path : '')}">${studioIcon('file')}<span>${esc(path)}${meta ? `<small>${esc(roles[meta.role] || meta.role)}${nonnegativeInt(meta.last_changed_round) ? ' · 第 ' + meta.last_changed_round + ' 轮修改' : ''}</small>` : ''}</span><small class="num">${kb(bytes(paths.length ? files[path] : w.spec.js.source))} KB</small>${studioIcon('chevron')}</button>`;
       }).join('')}</div>${agentChangesHtml(snapshot?.changeset)}`;
   } else if (S.agentTab === 'wiki') {
     const docs = Array.isArray(wiki?.documents) ? wiki.documents.filter(d => typeof d?.path === 'string').slice(0, 12) : [];
     body = `${wiki ? `<div class="agent-wiki-head">${studioIcon('wiki')}<div><b>${esc(wiki.purpose || w.spec.title)}</b><small>Wiki · v${esc(wiki.revision)}${wiki.revision !== w.rev ? ' · 历史快照' : ''}</small></div></div>
-      ${docs.length ? `<div class="agent-documents">${docs.map(d => `<button type="button" class="agent-file" data-act="agentFile" data-path="${esc(d.path)}"${!Object.hasOwn(files || {}, d.path) ? ' disabled' : ''}>${studioIcon('file')}<span>${esc(d.path)}</span>${studioIcon('chevron')}</button>`).join('')}</div>` : '<p class="small agent-note">暂无项目笔记</p>'}` : `<div class="agent-empty">${studioIcon('wiki')}<span>尚无 Wiki 快照</span></div>`}
+      ${docs.length ? `<div class="agent-documents">${docs.map(d => `<button type="button" id="agentFile-${esc(encodeURIComponent(d.path))}" class="agent-file" data-act="agentFile" data-path="${esc(d.path)}"${!Object.hasOwn(files || {}, d.path) ? ' disabled' : ''}>${studioIcon('file')}<span>${esc(d.path)}</span>${studioIcon('chevron')}</button>`).join('')}</div>` : '<p class="small agent-note">暂无项目笔记</p>'}` : `<div class="agent-empty">${studioIcon('wiki')}<span>尚无 Wiki 快照</span></div>`}
       ${agentContextHtml(snapshot, busy)}`;
   } else if (S.agentTab === 'recovery') {
     body = `<div class="agent-checkpoint">${studioIcon('recovery')}<div><b>${w.last_green_rev ? '已验证版本 v' + w.last_green_rev : '还没有已验证版本'}</b><small>${green ? '当前版本已通过核验' : w.last_green_rev ? '当前草稿 v' + w.rev : '完成制作后保留恢复点'}</small></div></div>
@@ -1493,7 +1495,7 @@ function agentWorkspaceHtml() {
   const steps = Array.isArray(plan) ? plan.filter(s => typeof s?.title === 'string' && typeof s.verify_case === 'string' && ['pending', 'doing', 'done'].includes(s.status)).slice(0, 6) : [];
   const count = steps.length ? steps.filter(s => s.status === 'done').length + '/' + steps.length : '';
   return `<section class="agent-workspace" aria-label="Agent 制作记录">
-    <button type="button" class="agent-toggle" data-act="toggleAgent" aria-expanded="${S.agentOpen}" aria-controls="agentWorkspaceBody">
+    <button type="button" id="agentToggle" class="agent-toggle" data-act="toggleAgent" aria-expanded="${S.agentOpen}" aria-controls="agentWorkspaceBody">
       ${studioIcon('project')}<b>制作记录</b><span class="agent-state ${tone}"><i aria-hidden="true"></i>${state}</span><span class="agent-summary num">${nonnegativeInt(snapshot?.round) ? '第 ' + snapshot.round + ' 轮 · ' : ''}${count ? '计划 ' + count : 'v' + w.rev}</span>${studioIcon('chevron')}
     </button>
     <div id="agentWorkspaceBody"${S.agentOpen ? '' : ' hidden'}>
@@ -1955,6 +1957,7 @@ function appHtml() {
       </div>
 
       <div class="ws-right" id="previewPane" role="region" aria-label="设备预览">
+        <div class="mobile-preview-head"><b>${esc(w.spec.title)}</b><button type="button" class="btn solid" id="previewPushBtn" data-act="push">发布到设备</button></div>
         <div class="bezel">
           <div class="screen-well">
             <div class="playtest-surface">
@@ -2090,8 +2093,7 @@ function renderLive() {
               ? `设备运行 v${pub.rev}`
               : `v${pub.rev} 等待同步`;
   }
-  const b = $('#pushBtn');
-  if (b) {
+  for (const b of [$('#pushBtn'), $('#previewPushBtn')].filter(Boolean)) {
     b.textContent = S.push || (aiBusy ? 'AI 制作中...' : S.config.dev_mode ? (usb.device ? '写入设备' : '连接并写入') : dv?.wifi ? '发布到设备' : '绑定并发布');
     b.disabled = !!S.push || !!S.error || aiBusy;
   }
@@ -2187,6 +2189,8 @@ const ACTS = {
     if (!['plan', 'project', 'wiki', 'recovery'].includes(b.dataset.tab)) return;
     S.agentTab = b.dataset.tab;
     renderAgentWorkspace();
+    const panel = $('#agentPanel');
+    if (panel) panel.scrollTop = 0;
     document.getElementById('agentTab-' + S.agentTab)?.focus({preventScroll: true});
   },
   agentFile: b => {
