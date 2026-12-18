@@ -17,6 +17,7 @@ const suites = [
   'v34-offline-green-ring',
   'v34-device-sync',
   'v34-studio-device',
+  'v35-studio-ecosystem',
 ];
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const results = suites.map(name => {

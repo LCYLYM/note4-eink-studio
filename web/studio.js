@@ -2,11 +2,12 @@
 import {Note4Vm} from './vm.js?v=27';
 import {Note4USB} from './usb.js?v=24';
 import {showFlasher, flashApp, pickPort} from './flasher.js?v=23';
-import {CLIPBOARD_IMPORT, watchShareClipboard} from './share-reference.js';
+import {CLIPBOARD_IMPORT, typedShareReference, watchShareClipboard} from './share-reference.js';
 import {adapterSdkStatus, sdkPreamble} from './sdk-compat.js';
-import {lineageHtml} from './lineage.js';
+import {lineageHtml} from './lineage.js?v=2';
 import {createApiAdapter} from './api-adapter.js';
 import {createDevicePublisher} from './device-publish.js?v=2';
+import {createStudioEcosystem} from './studio-ecosystem.js';
 import {verifyPublishArtifact} from './device-transfer.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 
@@ -115,6 +116,7 @@ const S = {
   openDet: {settings: false, code: false},
   simTextOpen: false,
   netLogs: [],
+  adapterResults: {},
   task: null,
   pendingMsg: '',
   cancelling: false,
@@ -165,7 +167,7 @@ async function api(path, method = 'GET', body) {
     throw Object.assign(Error(timedOut ? '请求超时，服务暂时没有响应，请稍后重试' : '无法连接创作台服务，请检查网络或确认本地服务仍在运行'), {status: 0, code: timedOut ? 'CLIENT_TIMEOUT' : 'NETWORK_ERROR'});
   }
   const data = await r.json().catch(() => ({error: 'HTTP ' + r.status}));
-  if (!r.ok) throw Object.assign(Error(data.error || data.message || data.detail || 'HTTP ' + r.status), {status: r.status, code: data.code, preflight: data.preflight, snapshot: data.snapshot});
+  if (!r.ok) throw Object.assign(Error(data.error || data.message || data.detail || 'HTTP ' + r.status), {status: r.status, code: data.code, preflight: data.preflight, snapshot: data.snapshot, fix_hints: data.fix_hints, current_rev: data.current_rev});
   return data;
 }
 
@@ -407,7 +409,12 @@ async function pump(q) {
   const result = await (previewRequest ??= createApiAdapter())({...q, headers, registered});
   const {status: st, body, error, stale} = result;
   if (q.gen !== vm.gen) return;
-  if (registered) S.adapterState = stale ? 'stale' : error ? 'offline' : '';
+  if (registered) {
+    S.adapterState = result.state === 'fresh' ? '' : result.state || (stale ? 'stale' : error ? 'unavailable' : '');
+    if (typeof result.adapter_id === 'string') S.adapterResults = {...S.adapterResults,
+      [result.adapter_id]: {state: result.state, last_success_at: result.last_success_at}};
+    ecosystem?.paint();
+  }
   const note = ({'too-large': '响应超过 128KB 上限', 'timeout': '接口 15 秒内未响应',
     'invalid-url': '接口地址无效', 'unregistered-api': '未注册的公开接口', 'rate-limit': '接口调用过快',
     'response-shape': '接口响应格式不符', 'network': '浏览器跨域拦截或网络不通（真机联网不受跨域影响）'})[error] ?? '';
@@ -580,6 +587,7 @@ async function openWork(id, known) {
   S.push = '';
   S.store = {};
   S.netLogs = [];
+  S.adapterResults = {};
   S.adapterState = '';
   S.error = '';
   S.revisions = [];
@@ -1168,6 +1176,21 @@ async function publish() {
   return devicePublisher.open();
 }
 async function push() { return publish(); }
+let ecosystem;
+function studioEcosystem() {
+  return ecosystem ||= createStudioEcosystem({api: (...args) => api(...args), openModal,
+    getContext: () => ({view: S.view, userId: S.user?.id, work: S.work, adapterResults: S.adapterResults,
+      dirty: sourceDirty(), busy: !!S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)}),
+    changed: async work => { await openWork(work.id, work); await loadWorks(); }});
+}
+
+function openWishImport(ref) {
+  if (sourceDirty()) return tell('请先保存源码草稿，再打开轻量作品导入');
+  if (ref) {
+    try { sessionStorage.setItem(CLIPBOARD_IMPORT, String(Date.now())); } catch {}
+    location.href = './wish.html#paste=' + encodeURIComponent(ref.link ?? ref.code);
+  } else location.href = './wish.html#import';
+}
 usb.addEventListener('disconnected', () => { usb.device = null; render(); });
 
 // ---- Dithered Photos ----
@@ -1302,7 +1325,7 @@ function topbarHtml() {
     <button type="button" class="brand-btn" data-act="home"><span class="brand-mark">N4</span><span>NOTE4 创作台</span></button>
     <div class="top-end">
       ${S.view === 'app' ? `<button type="button" class="link under" data-act="home">返回首页</button>` : ''}
-      ${S.view === 'home' ? '<a class="link" href="./wish.html#import">导入作品</a>' : ''}
+      ${S.view === 'home' ? '<button type="button" class="link" data-act="importShared">导入作品</button>' : ''}
       <button type="button" class="link" data-act="promoVideo">实机短片</button>
       <button type="button" class="link" data-act="demo">1 分钟演示</button>
       ${voiceBtn}
@@ -1950,6 +1973,7 @@ function renderInspectorBody() {
     </div>
     ${filePicker}
     <div class="project-bundle-actions">${greenDiffButtonHtml()}
+      <button type="button" class="btn sm soft" data-act="sdkCompatibility">SDK 兼容</button>
       ${files ? '<button type="button" class="btn sm soft" data-act="exportProjectBundle">导出工程</button>' : ''}
       <button type="button" class="btn sm soft" data-act="chooseProjectBundle">导入工程</button>
     </div>
@@ -2018,7 +2042,16 @@ async function importProjectBundle(input) {
   if (!input) return;
   const view = S.view, workId = S.work?.id;
   let payload;
-  if (typeof input === 'string') payload = {source: input};
+  if (typeof input === 'string') {
+    const typed = typedShareReference(input, location.origin);
+    if (typed?.kind === 'declarative') return openWishImport(typed.ref);
+    if (typed?.kind === 'project') {
+      const {bundle} = await api(new URL(typed.ref.link).pathname.slice('/api'.length));
+      if (S.view !== view || S.work?.id !== workId) return;
+      try { payload = {bundle: typeof bundle === 'string' ? JSON.parse(bundle) : bundle}; }
+      catch { throw Error('工程链接不是有效的工程文件'); }
+    } else payload = {source: input};
+  }
   else {
     const {name = '', size} = input;
     if (size > 1024 * 1024) throw Error('工程文件过大（上限 1 MB）');
@@ -2040,12 +2073,8 @@ async function importProjectBundle(input) {
       }
     }
   }
-  const work = await api('/project-bundles', 'POST', payload);
-  if (S.view === view && S.work?.id === workId &&
-      (!sourceDirty() || window.confirm('源码框中有未保存的修改，确定放弃修改切换作品吗？'))) {
-    await openWork(work.id, work);
-  }
-  tell('已导入为新作品');
+  if (S.view !== view || S.work?.id !== workId) return;
+  await studioEcosystem().open('project', payload);
 }
 
 function playtestCaseIds(work) {
@@ -2304,6 +2333,10 @@ function appHtml() {
           <details id="detSettings"${S.openDet.settings ? ' open' : ''}>
             <summary>应用设置</summary>
             <div class="quiet-body">
+              <div class="setting-row"><span>兼容与联网</span><div class="ecosystem-links">
+                <button type="button" class="btn sm soft" data-act="sdkCompatibility">SDK 兼容</button>
+                <button type="button" class="btn sm soft" data-act="adapterDiagnostics">联网接口</button>
+              </div></div>
               <div class="setting-row">
                 <span>刷新模式</span>
                 <div class="seg">
@@ -2379,7 +2412,7 @@ function renderLive() {
   const adapterState = $('#adapterState');
   if (adapterState) {
     adapterState.hidden = !S.adapterState;
-    adapterState.title = S.adapterState === 'stale' ? '离线 · 显示上次数据' : '接口不可用';
+    adapterState.title = ({stale: '显示上次成功的数据', expired: '数据已过期', denied: '接口请求被拒绝', unavailable: '暂无可用数据'})[S.adapterState] || '接口不可用';
     adapterState.setAttribute('aria-label', adapterState.title);
   }
 
@@ -2500,6 +2533,9 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
+  importShared: () => openWishImport(),
+  sdkCompatibility: () => studioEcosystem().open('sdk'),
+  adapterDiagnostics: () => studioEcosystem().open('adapters'),
   workspacePane: b => setWorkspacePane(b.dataset.pane),
   toggleAgent: () => { S.agentOpen = !S.agentOpen; renderStream(); },
   agentTab: b => {
@@ -3158,7 +3194,7 @@ document.addEventListener('change', e => {
 const importFile = file => /\.(?:nd4a|js|note4proj\.json)$/i.test(file?.name ?? '');
 const importSource = data => {
   const text = data?.getData('text/plain');
-  return /\bfunction\s+on_start\s*\(/.test(text ?? '') ? text : '';
+  return typedShareReference(text, location.origin) || /\bfunction\s+on_start\s*\(/.test(text ?? '') ? text : '';
 };
 document.addEventListener('dragover', e => {
   if (e.dataTransfer?.types.some(type => type === 'Files' || type === 'text/plain')) e.preventDefault();
@@ -3384,6 +3420,7 @@ watchShareClipboard(ref => {
   clipboardImport.textContent = '导入剪贴板作品';
   clipboardImport.addEventListener('click', event => {
     if (!event.isTrusted || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (sourceDirty()) { event.preventDefault(); tell('请先保存源码草稿，再打开轻量作品导入'); return; }
     try { sessionStorage.setItem(CLIPBOARD_IMPORT, String(Date.now())); } catch {}
   });
   document.body.append(clipboardImport);
