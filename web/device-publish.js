@@ -20,6 +20,14 @@ function matchingPublish(p, target) {
   return p?.device_id === target.device_id && p.transport === target.transport && p.manifest?.work_id === target.work_id &&
     p.manifest.rev === target.rev && typeof p.publish_id === 'string' && typeof p.command_id === 'string' && Object.hasOwn(stages, p.stage);
 }
+function supersededPublish(pub, device) {
+  if (pub.stage !== 'running' || !Number.isFinite(pub.updated_at)) return false;
+  const observed = device?.observed, active = device?.active_run;
+  const latest = (active?.reported_at ?? -1) > (observed?.at ?? -1)
+    ? {build_id: active.build_id, at: active.reported_at, state: 'running'} : observed;
+  return latest?.state === 'running' && typeof latest.build_id === 'string' && !!latest.build_id &&
+    latest.build_id !== pub.manifest.build_id && latest.at >= pub.updated_at;
+}
 function matchingSync(snapshot, target) {
   return snapshot?.device_id === target.device_id && snapshot.work_id === target.work_id && snapshot.transport === target.transport && Object.hasOwn(syncLabels, snapshot.status);
 }
@@ -141,7 +149,15 @@ export function createDevicePublisher({api, getContext, openModal, connect, sett
       state.preflight = matchingPreflight(preflight, t) ? preflight : null;
       state.sync = matchingSync(sync, t) ? sync : null;
       state.ring = safeRing(ring, t) ? ring : null;
-      if (matchingPublish(pub, t)) { state.publish = pub; if (!until) until = now() + 120000; }
+      if (matchingPublish(pub, t)) {
+        if (supersededPublish(pub, state.devices.find(d => d.id === t.device_id))) {
+          state.publish = state.publishId = state.requestId = null;
+          saveAttempt();
+        } else {
+          state.publish = pub;
+          if (!until) until = now() + 120000;
+        }
+      }
       if (results.some(r => r.status === 'rejected')) state.error = '部分设备状态暂不可用，可刷新重试';
     } catch (error) { if (current(g)) state.error = errorLabel(error); }
     finally { if (current(g)) { state.loading = false; paint(); observe(); } }

@@ -17,6 +17,7 @@ const publish = (stage = 'queued') => ({publish_id: 'pub', command_id: 'command'
 function harness() {
   const calls = [], timers = new Map(), listeners = new Map();
   let clock = 0, nextId = 0, uuid = 0, handler;
+  const saved = new Map();
   const context = {view: 'app', work: {id: 'one', rev: 8}, devices: [structuredClone(supported)], deviceId: 'paired',
     usbDeviceId: '', usbReady: false, canUsb: false, dirty: false, busy: false, error: ''};
   const nodes = new Map();
@@ -37,6 +38,7 @@ function harness() {
   const controller = createDevicePublisher({
     api: async (...args) => { calls.push(args); return handler(...args); },
     getContext: () => context, document: doc, now: () => clock, uuid: () => 'request-' + ++uuid,
+    storage: {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value)},
     openModal: () => { modal.open = true; root.isConnected = true; }, settings() {}, connect() {},
     changed() {}, legacy: async (...args) => calls.push(['legacy', ...args]), transfer: async (...args) => calls.push(['usb-transfer', ...args]),
     setTimer: (fn, delay) => { timers.set(++nextId, {fn, at: clock + delay}); return nextId; }, clearTimer: id => timers.delete(id),
@@ -113,6 +115,28 @@ assert.equal(publishStageLabel('completed'), '等待设备回执', 'legacy compl
   assert.equal(h.controller.getState().observationEnded, true);
   await h.hidden(false);
   assert.equal(h.calls.length, before, 'expired tracking never resumes automatically');
+}
+{
+  const h = harness(), defaults = h.defaultApi;
+  h.setApi((path, ...rest) => path.endsWith('/publish/pub') || path.endsWith('/publish')
+    ? {...publish('running'), updated_at: 100} : defaults(path, ...rest));
+  await h.controller.open();
+  await h.controller.act('publish');
+  const posts = () => h.calls.filter(([path]) => path.endsWith('/publish'));
+  for (const observed of [null, {state: 'running', build_id: 'other', at: 99}, {state: 'running', build_id: 'build', at: 101}]) {
+    h.context.devices[0].observed = observed;
+    h.controller.close();
+    await h.controller.open();
+    await h.controller.act('publish');
+    assert.equal(posts().length, 1, 'a running receipt stays blocking without newer evidence of a different build');
+  }
+  h.context.devices[0].active_run = {build_id: 'other', reported_at: 102};
+  h.controller.close();
+  await h.controller.open();
+  assert.doesNotMatch(h.root.innerHTML, /data-publish-action="publish"[^>]*disabled/);
+  await h.controller.act('publish');
+  assert.deepEqual(posts().map(([, , body]) => body.request_id), ['request-1', 'request-2']);
+  console.log('ok Studio publish: a superseded running receipt allows a new request for the unchanged revision');
 }
 {
   const h = harness(); await h.controller.open();
