@@ -6,6 +6,7 @@ import {toolReceipt, sanitizeMessages, redactReply, projectReceipts} from './con
 import {boundToolResult, buildAgentRound, normalizeModelMessage} from './agent-round';
 import {prepareChangeset} from './agent-changeset';
 import {appendAgentRecovery, type AgentState} from './agent-state';
+import {newFollowUp} from './agent-follow-up';
 import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
 import {parsePlaytestSuite} from './playtest';
 import {runPlaytest} from './vm-check';
@@ -146,6 +147,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let lastFailErr = '';
   let sameErrCount = 0;
   let lastStreamEmit = 0;
+  let lastStreamSnapshot = '';
   let projectFailure = task.project_failure;
   const combineBudget = (a?: EinkSuggestionBudget, b?: EinkSuggestionBudget) => a && b ? {
     fullCount: Math.max(a.fullCount, b.fullCount),
@@ -175,8 +177,11 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     task.live_reply = patch.live_reply ?? '';
     task.live_tool = patch.live_tool ?? '';
     task.live_bytes = patch.live_bytes ?? 0;
+    const snapshot = JSON.stringify([task.live_reply, task.live_tool, task.live_bytes]);
+    if (snapshot === lastStreamSnapshot) return;
     if (nowMs - lastStreamEmit < 120) return;
     lastStreamEmit = nowMs;
+    lastStreamSnapshot = snapshot;
     s.notify('task', {...task, tokens, cached_tokens: cachedTokens, tools_used: tools, model_calls: calls});
   };
 
@@ -423,7 +428,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           task.reply = cleanReply || fallbackReply;
           task.check = checked;
           task.usage_unknown = unknownUsage;
+          if (changedNow && checked?.ok === true) agentState.follow_up = newFollowUp(latest);
           checkpoint('completed');
+          if (agentState.follow_up) s.queueAlarm();
           return;
         } catch (e: any) {
           if (e?.pauseInsteadOfFail || e?.message === 'CANCELLED') throw e;

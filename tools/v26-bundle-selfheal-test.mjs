@@ -398,6 +398,124 @@ try {
   assert.equal(stallTask.state, 'paused');
   assert.equal(stallTask.agent_state.recovery.at(-1).kind, 'stalled');
   console.log('ok Agent stall guard: repeated successful reads pause without changing the work');
+
+  const setFollowUp = (id, overrides = {}) => {
+    const task = restarted.get('task', id);
+    const copy = {...task, agent_state: {...task.agent_state, follow_up: {...task.agent_state.follow_up, ...overrides}}};
+    restarted.put('task', copy);
+    return copy;
+  };
+  const minted = restarted.get('task', third.id);
+  const follow = minted.agent_state.follow_up;
+  assert.equal(follow.status, 'pending');
+  assert.deepEqual(follow.target, {work_id: initial.id, revision: brokenRev + 1, evidence: 'wasm', require_green: true});
+  assert.ok(follow.next_check_at < follow.observe_until);
+  const alarmAt = () => Number(storage.db.prepare("SELECT value FROM host_meta WHERE key='alarm'").get()?.value);
+  const serviceTime = Date.now() + 20000;
+  restarted.put('service', {id: 'alarm-coexist-test', owner: auth.id, state: 'published', next_run_at: serviceTime});
+  await restarted.hosted.schedule();
+  assert.equal(alarmAt(), serviceTime);
+  restarted.put('service', {id: 'alarm-coexist-test', owner: auth.id, state: 'paused'});
+  await restarted.hosted.schedule();
+  assert.equal(alarmAt(), restarted.followUps.nextCheck());
+
+  const due = Date.now() - 1;
+  setFollowUp(third.id, {next_check_at: due});
+  const checkWork = restarted.checkWork.bind(restarted);
+  let busy = 0;
+  restarted.checkWork = async (...args) => {
+    if (args[1] === initial.id && ++busy === 1) throw Object.assign(Error('engine busy'), {code: 'CHECK_BUSY', status: 429});
+    return checkWork(...args);
+  };
+  await restarted.alarm();
+  const deferred = restarted.get('task', third.id).agent_state.follow_up;
+  assert.equal(deferred.status, 'pending');
+  assert.equal(deferred.last_known, 'engine_busy');
+  assert.ok(deferred.next_check_at > due);
+  const earliest = restarted.followUps.nextCheck();
+  await restarted.ctx.storage.deleteAlarm();
+  const observer = new Platform(storage.ctx, {DEV_MODE: 'true'});
+  await Promise.all(storage.pending);
+  assert.equal(alarmAt(), earliest);
+
+  setFollowUp(third.id, {next_check_at: due});
+  setFollowUp(first.id, {next_check_at: due});
+  await observer.alarm();
+  const verifiedFollowUpTask = observer.get('task', third.id);
+  assert.equal(verifiedFollowUpTask.agent_state.follow_up.status, 'verified');
+  assert.equal(verifiedFollowUpTask.agent_state.follow_up.next_check_at, undefined);
+  assert.equal(verifiedFollowUpTask.reply, minted.reply);
+  assert.deepEqual(verifiedFollowUpTask.steps, minted.steps);
+  assert.equal(observer.get('task', first.id).agent_state.follow_up.last_known, 'replaced');
+  assert.equal(observer.work(auth.id, initial.id).rev, brokenRev + 1);
+  await observer.alarm();
+  assert.deepEqual(observer.get('task', third.id), verifiedFollowUpTask);
+
+  setFollowUp(third.id, {status: 'pending', next_check_at: due, observe_until: due});
+  await observer.alarm();
+  assert.equal(observer.get('task', third.id).agent_state.follow_up.last_known, 'verification_unavailable');
+  setFollowUp(third.id, {status: 'pending', next_check_at: due, observe_until: follow.observe_until});
+  const observerCheck = observer.checkWork.bind(observer);
+  observer.checkWork = async () => ({ok: false});
+  await observer.alarm();
+  observer.checkWork = observerCheck;
+  const blocked = observer.get('task', third.id).agent_state.follow_up;
+  assert.equal(blocked.last_known, 'gate_failed');
+  assert.deepEqual(blocked.proposal, {action: 'review_repair', requires_approval: true});
+  assert.equal(observer.work(auth.id, initial.id).rev, brokenRev + 1);
+  setFollowUp(third.id, {status: 'pending', next_check_at: due});
+  const cancelled = await request('/ai/tasks/' + third.id + '/cancel', 'POST', {});
+  assert.equal(cancelled.body.state, 'completed');
+  assert.equal(cancelled.body.agent_state.follow_up.last_known, 'cancelled');
+  console.log('ok Persistent Mode: shared alarm, restart, bounded retry, exact-revision verification, cancel/replace, and proposal without replay or writes');
+
+  const longWork = observer.save(auth.id, {...coordinated.spec, js: {...coordinated.spec.js, files: {
+    ...coordinated.spec.js.files, 'docs/log.md': Array.from({length: 100}, (_, i) => i + ':' + 'x'.repeat(142)).join('\n'),
+  }}});
+  observer.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
+  let previous;
+  let rounds = 0;
+  let compactions = 0;
+  for (let turn = 0; turn < 2; turn++) {
+    let index = 0;
+    const taskId = 'long-context-' + turn;
+    observer.router.complete = async (_scope, payload) => {
+      const anchor = JSON.parse(payload.messages[1].content);
+      const i = index++;
+      const changed = turn > 0 || i >= 6;
+      rounds++;
+      assert.match(anchor.project.project_md, changed ? /Preserve the shared painting API/ : /Keep painting/);
+      assert.deepEqual(anchor.project.files.find(file => file.path === 'logic.js').symbols, ['paint']);
+      for (let j = 0; j < payload.messages.length; j++) {
+        for (const [k, call] of (payload.messages[j].tool_calls ?? []).entries()) {
+          assert.equal(payload.messages[j + k + 1].tool_call_id, call.id);
+        }
+      }
+      const rev = longWork.rev + Number(changed);
+      const message = i === 20 ? textTurn('已核实。') : !turn && i === 5
+        ? toolTurn(taskId + i, 'edit_file', {work_id: longWork.id, base_rev: rev, path: 'project.md',
+          old: 'Keep painting the same area.', new: 'Preserve the shared painting API.'})
+        : toolTurn(taskId + i, 'read_file', {work_id: longWork.id, base_rev: rev, path: 'docs/log.md', start: i + 1});
+      return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
+    };
+    const task = {id: taskId, owner: auth.id, work_id: longWork.id, base_rev: longWork.rev + turn, state: 'queued',
+      message: '检查项目约定', steps: [], parent_id: previous?.id, context: previous?.context};
+    observer.put('task', task);
+    await runAgent(observer, task, auth);
+    assert.equal(task.state, 'completed', task.error);
+    const state = task.agent_state;
+    assert.ok(state.context.pinned && state.context.used_tokens <= state.context.budget_tokens);
+    assert.ok(state.recovery.length <= 12);
+    assert.equal(state.project_wiki.files.find(file => file.path === 'project.md').last_changed_round, 6);
+    assert.equal(state.project_wiki.files.find(file => file.path === 'logic.js').last_changed_round, undefined);
+    assert.equal(state.project_wiki.revision, longWork.rev + 1);
+    assert.ok(task.context.summary.length <= 8);
+    compactions += state.context.compactions;
+    previous = task;
+  }
+  assert.equal(rounds, 42);
+  assert.ok(compactions >= 20, 'expected many compactions; got ' + compactions);
+  console.log('ok Agent long session: 42 rounds across tasks, at least 20 compactions; fresh wiki and file attribution stay pinned');
   console.log('V2.6 PASS: virtual project bundles, Studio import/export and Agent self-healing.');
 } finally {
   storage.close();
