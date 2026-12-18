@@ -1630,7 +1630,10 @@ async function importProjectBundle(file) {
   try { bundle = JSON.parse(raw); }
   catch { throw Error('工程文件不是有效的 JSON'); }
   const work = await api('/project-bundles', 'POST', {bundle});
-  if (S.view === view && S.work?.id === workId) await openWork(work.id, work);
+  if (S.view === view && S.work?.id === workId &&
+      (!sourceDirty() || window.confirm('源码框中有未保存的修改，确定放弃修改切换作品吗？'))) {
+    await openWork(work.id, work);
+  }
   tell('已导入为新作品');
 }
 

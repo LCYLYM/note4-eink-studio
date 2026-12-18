@@ -78,15 +78,16 @@ try {
   console.log('ok API: imports are independent new works, exports match owner snapshots, invalid bundles create nothing');
 
   const browserCode = await readFile(join(root, 'web/studio.js'), 'utf8');
-  const downloads = [], toasts = [], opened = [];
-  let downloadedBlob, revoked;
+  const downloads = [], toasts = [], opened = [], confirmations = [];
+  let downloadedBlob, revoked, editor, confirmSwitch = false;
   const browser = runInNewContext(browserCode.slice(0, browserCode.indexOf('\nboot().catch(')).replace(/^import .*;$/gm, '') + `
     ({S, exportProjectBundle, importProjectBundle, ACTS,
       wire(request, open, notify) { api = request; openWork = open; tell = notify; }});
   `, {
-    document: {body: {insertAdjacentHTML() {}}, querySelector: () => null, addEventListener() {},
+    document: {body: {insertAdjacentHTML() {}}, querySelector: selector => selector === '#source' ? editor : null, addEventListener() {},
       createElement: () => ({click() { downloads.push({href: this.href, filename: this.download}); }})},
-    window: {addEventListener() {}}, Note4USB: EventTarget, createSimHardwareVoice: () => ({}), Blob,
+    window: {addEventListener() {}, confirm(message) { confirmations.push(message); return confirmSwitch; }},
+    Note4USB: EventTarget, createSimHardwareVoice: () => ({}), Blob,
     setTimeout: callback => callback(),
     URL: {createObjectURL(blob) { downloadedBlob = blob; return 'blob:project'; }, revokeObjectURL(url) { revoked = url; }},
   });
@@ -118,9 +119,29 @@ try {
   assert.deepEqual(opened[0].work.spec.js.files, packages[0].files);
   assert.notEqual(opened[0].id, imported[2].id);
   assert.deepEqual(toasts, ['已导入为新作品']);
+  assert.equal(confirmations.length, 0);
   console.log('ok Studio: download, canceled and oversized picks, invalid import preserves recording, valid import opens new work');
 
   const initial = platform.save(auth.id, defaults('js'));
+  browser.S.work = initial;
+  browser.S.recording = null;
+  editor = {readOnly: false, value: initial.spec.js.source};
+  const file = {size: packages[0].raw.length, text: async () => packages[0].raw};
+  const draft = editor.value + '\n// unsaved draft';
+  const importing = browser.importProjectBundle(file);
+  editor.value = draft;
+  await importing;
+  assert.deepEqual(confirmations, ['源码框中有未保存的修改，确定放弃修改切换作品吗？']);
+  assert.equal(opened.length, 1);
+  assert.equal(browser.S.work, initial);
+  assert.equal(editor.value, draft);
+  confirmSwitch = true;
+  await browser.importProjectBundle(file);
+  assert.equal(confirmations.length, 2);
+  assert.equal(opened.length, 2);
+  assert.deepEqual(opened[1].work.spec.js.files, packages[0].files);
+  console.log('ok review: import prompts for unsaved source before switching, preserves the draft on cancel, and switches on confirmation');
+
   const clean = 'score = 2; ui.clear(15); ui.rect(80,10,20,20,0);';
   const broken = 'score = 1; ui.clear(0); ui.rect(80,10,20,20,15);';
   const steps = [{type: 'key', key: 'ok', expect: {state: {score: 2}}}];
