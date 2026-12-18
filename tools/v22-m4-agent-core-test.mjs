@@ -59,6 +59,25 @@ assert.equal(editProjectFile(windowsFiles, 'logic.js', selected.replace('\n', '\
 assert.throws(() => editProjectFile({'logic.js': 'a\r\nb\na\nb'}, 'logic.js', 'a\nb', 'c'), /exactly once/);
 assert.throws(() => editProjectFile(windowsFiles, 'logic.js', 'missing\nscore++;', 'c'), /exactly once/);
 console.log('ok line endings: LF read slices edit CRLF files without rewriting untouched bytes; mixed duplicates rejected');
+for (const eol of ['\n', '\r\n', '\r']) {
+  const jsonFiles = {...files, 'data.json': ['{', '  "separator": "before"', '}'].join(eol)};
+  const payload = '前\u2028中\u2029后';
+  const withSeparators = editProjectFile(jsonFiles, 'data.json', '"before"', JSON.stringify(payload));
+  assert.equal(withSeparators['data.json'], jsonFiles['data.json'].replace('before', payload));
+  assert.equal(vm.runInNewContext(bundleProject({files: withSeparators}).source + '\ndata.separator;'), payload);
+  const excerpt = readProjectFile(withSeparators, 'data.json', 2, 2);
+  assert.equal(excerpt.total_lines, 3);
+  assert.equal(excerpt.text, '  "separator": ' + JSON.stringify(payload));
+  const removed = editProjectFile(withSeparators, 'data.json', excerpt.text, '  "separator": "again"');
+  assert.deepEqual(JSON.parse(removed['data.json']), {separator: 'again'});
+  assert.throws(() => editProjectFile(withSeparators, 'data.json', '前\n中\n后', 'incorrect match'), /exactly once/);
+}
+const jsSeparator = {'logic.js': 'var a=1;\u2028var b=2;\u2029'};
+const jsRead = readProjectFile(jsSeparator, 'logic.js', 1, 2);
+assert.equal(jsRead.total_lines, 3);
+assert.equal(jsRead.text, 'var a=1;\u2028var b=2;');
+assert.equal(editProjectFile(jsSeparator, 'logic.js', jsRead.text, 'var a=3;\u2028var b=2;')['logic.js'], 'var a=3;\u2028var b=2;\u2029');
+console.log('ok Unicode separators: targeted JSON edits preserve literal U+2028/U+2029 under LF, CRLF and CR');
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), 'note-v22-m4-'));

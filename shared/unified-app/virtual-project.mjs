@@ -9,6 +9,7 @@ const validPath = path => typeof path === 'string' && path.length <= 100 &&
   path.split('/').every(part => /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(part) && !['constructor', 'prototype'].includes(part));
 const quote = text => JSON.stringify(text).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 const lines = text => text.split(/\r\n|[\r\n\u2028\u2029]/u);
+const physicalLines = text => text.split(/\r\n|[\r\n]/);
 
 export function projectTree(files) {
   if (!files || typeof files !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(files))) {
@@ -53,7 +54,7 @@ export function bundleProject(js) {
   for (const path of paths) {
     const text = runtime && path === 'game-runtime.js' ? GAME_RUNTIME_SOURCE : files[path];
     const isData = Object.hasOwn(dataNames, path);
-    const raw = isData ? text.split(/\r\n|[\r\n]/) : lines(text);
+    const raw = isData ? physicalLines(text) : lines(text);
     output.push('// @virtual-file ' + path + ':1');
     const start = output.length + 1;
     if (isData) {
@@ -88,13 +89,14 @@ export function resolveBundleLine(bundled, line) {
 export function readProjectFile(files, path, start = 1, end) {
   projectTree(files);
   if (!validPath(path) || !Object.hasOwn(files, path)) throw new Error('Unknown virtual file');
-  const content = lines(files[path]);
-  end ??= Math.min(content.length, start + 199);
+  const content = files[path].replace(/\r\n?/g, '\n').split(path.endsWith('.js') ? /([\n\u2028\u2029])/u : /(\n)/);
+  const totalLines = (content.length + 1) / 2;
+  end ??= Math.min(totalLines, start + 199);
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start ||
-    end > content.length || end - start >= 200) throw new Error('Invalid file line range (max 200 lines)');
-  const text = content.slice(start - 1, end).join('\n');
+    end > totalLines || end - start >= 200) throw new Error('Invalid file line range (max 200 lines)');
+  const text = content.slice(2 * (start - 1), 2 * end - 1).join('');
   if (bytes(text) > 16384) throw new Error('File read exceeds 16 KiB; request fewer lines');
-  return {path, start, end, total_lines: content.length, text};
+  return {path, start, end, total_lines: totalLines, text};
 }
 
 export function editProjectFile(files, path, oldText, newText) {
@@ -103,17 +105,17 @@ export function editProjectFile(files, path, oldText, newText) {
   if (typeof oldText !== 'string' || !oldText || typeof newText !== 'string' ||
     bytes(oldText) > 16384 || bytes(newText) > 16384 || oldText === newText) throw new Error('Expected a targeted edit of at most 16 KiB');
   const text = files[path], crlf = [];
-  const normalized = text.replace(/\r\n|[\r\u2028\u2029]/gu, (ending, index) => {
+  const normalized = text.replace(/\r\n?/g, (ending, index) => {
     if (ending === '\r\n') crlf.push(index - crlf.length);
     return '\n';
   });
-  const needle = lines(oldText).join('\n'), at = normalized.indexOf(needle);
+  const needle = physicalLines(oldText).join('\n'), at = normalized.indexOf(needle);
   if (at < 0 || normalized.indexOf(needle, at + 1) !== -1) throw new Error('Edit text must match exactly once');
   const rawOffset = offset => offset + crlf.filter(index => index < offset).length;
   const start = rawOffset(at), end = rawOffset(at + needle.length);
-  const lineEnding = value => value.match(/\r\n|[\r\n\u2028\u2029]/u)?.[0];
+  const lineEnding = value => value.match(/\r\n|[\r\n]/)?.[0];
   const eol = lineEnding(text.slice(start, end)) ?? lineEnding(text) ?? '\n';
-  const edited = {...files, [path]: text.slice(0, start) + lines(newText).join(eol) + text.slice(end)};
+  const edited = {...files, [path]: text.slice(0, start) + physicalLines(newText).join(eol) + text.slice(end)};
   projectTree(edited);
   return edited;
 }
