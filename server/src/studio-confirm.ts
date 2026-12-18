@@ -21,11 +21,11 @@ export class StudioConfirm {
     return {token, expires_at};
   }
 
-  take<T>(owner: string, purpose: string, token: string, prefix: 'IMPORT' | 'MIGRATION'): T {
+  take<T>(owner: string, purpose: string, token: string, prefix: 'IMPORT' | 'MIGRATION' | 'BUILD' | 'PUBLISH', consume = true): T {
     const row = this.sql.exec('SELECT expires,payload FROM studio_confirm WHERE token=? AND owner=? AND purpose=?', token, owner, purpose).toArray()[0];
     if (!row) studioError(409, prefix + '_STALE', 'Preview is stale; generate a new one');
     if (row.expires <= Date.now()) studioError(409, prefix + '_EXPIRED', 'Preview expired; generate a new one');
-    this.sql.exec('DELETE FROM studio_confirm WHERE token=?', token);
+    if (consume) this.sql.exec('DELETE FROM studio_confirm WHERE token=?', token);
     return JSON.parse(row.payload);
   }
 }

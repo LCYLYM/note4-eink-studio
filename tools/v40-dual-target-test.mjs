@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
+import {build} from '../server/node_modules/esbuild/lib/main.js';
+import {decode} from '../server/node_modules/fast-png/lib/index.js';
+import {createStorage} from '../server/scripts/storage.mjs';
+import waterV1 from '../shared/unified-app/water-tracker-v1.json' with {type: 'json'};
+import waterV2 from '../shared/unified-app/water-tracker-v2.json' with {type: 'json'};
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const temp = await mkdtemp(join(tmpdir(), 'note4-v40-'));
+const storage = createStorage(':memory:');
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const packageFixture = new TextEncoder().encode('fixture: pinned verifier boundary, not a real ZXA');
+const pkgSha = hash(packageFixture);
+const elfSha = hash('fixture ELF metadata');
+const wasmSha = hash('fixture Wasm metadata');
+const packed = new Uint8Array(120 * 800).fill(0b00011011);
+let available = false, wrongReplayDigest = false;
+
+try {
+  const outfile = join(temp, 'platform.mjs');
+  await build({
+    stdin: {contents: "export {Platform} from './server/src/index.ts'; export {defaults} from './server/src/compiler.ts'; export {nextPins, inspectTargetState} from './server/src/target-state.ts';", resolveDir: root},
+    outfile, bundle: true, platform: 'node', format: 'esm', target: 'node24', loader: {'.wasm': 'binary'},
+  });
+  const {Platform, defaults, nextPins, inspectTargetState} = await import(pathToFileURL(outfile));
+  const binding = {async fetch(request) {
+    if (!available) return new Response(null, {status: 503});
+    switch (new URL(request.url).pathname) {
+      case '/capabilities':
+        return Response.json({supported: true, sdk_version: '0.5.1', toolchain: nextPins});
+      case '/build': {
+        const body = await request.json();
+        assert.equal(body.target, 'next-zxa');
+        assert.equal(body.definition.id, waterV1.id);
+        return new Response(packageFixture, {headers: {'x-source-sha256': body.source_digest}});
+      }
+      case '/verify': {
+        if (hash(new Uint8Array(await request.arrayBuffer())) !== pkgSha) return new Response(null, {status: 400});
+        return Response.json({package_abi: 'note-app-4', digest: pkgSha, elf_sha256: elfSha, wasm_sha256: wasmSha});
+      }
+      case '/replay': {
+        assert.equal(hash(new Uint8Array(await request.arrayBuffer())), pkgSha);
+        return new Response(packed, {headers: {'x-package-sha256': wrongReplayDigest ? elfSha : pkgSha, 'x-wasm-sha256': wasmSha}});
+      }
+      default: throw Error('Unexpected private binding call');
+    }
+  }};
+  const platform = new Platform(storage.ctx, {DEV_MODE: 'true', NEXT_TARGET: binding});
+  const call = (path, body, method = body === undefined ? 'GET' : 'POST', headers = {}) =>
+    platform.fetch(new Request('http://localhost/api' + path, {method, headers,
+      ...(body === undefined ? {} : {body: body instanceof Uint8Array ? body : JSON.stringify(body)})}));
+  const json = async (promise, status = 200) => {
+    const response = await promise, data = await response.json();
+    assert.equal(response.status, status, JSON.stringify(data).slice(0, 400));
+    return data;
+  };
+  const legacy = 'note4-nd4a', next = 'next-zxa';
+  assert.equal((await json(call('/capabilities'))).v40.targets.find(x => x.target === next).reason, 'TOOLCHAIN_UNAVAILABLE');
+  const {dual_target_starters: [starter]} = await json(call('/benchmarks'));
+  assert.equal(starter.id, 'water-tracker-dual');
+  assert.deepEqual(starter.unified_project.definition, waterV1);
+  assert.deepEqual(await json(call('/benchmarks/' + starter.id)), starter);
+  assert.deepEqual(Object.keys(starter).sort(), ['id', 'title', 'unified_project']);
+  const initial = await json(call('/works', {kind: 'js'}), 201);
+  const rootPath = '/works/' + initial.id;
+  const targetPath = (target, suffix = '') => rootPath + '/targets/' + target + suffix;
+  const preflight = (target, rev) => json(call(targetPath(target, '/build/preflight'), {rev}));
+  const legacyOnly = await preflight(next, initial.rev);
+  assert.equal(legacyOnly.reason, 'WORK_TARGET_UNAVAILABLE');
+  assert.equal(legacyOnly.build_token, undefined);
+  const spec = {...initial.spec, unified_project: starter.unified_project};
+  const patch = (spec, base_rev, confirm_unified) => call(rootPath, {spec, base_rev, confirm_unified}, 'PATCH');
+  assert.equal((await json(patch(spec, initial.rev), 409)).code, 'UNIFIED_CONFIRM_REQUIRED');
+  const unified = await json(patch(spec, initial.rev, true));
+  const {rev} = unified;
+  assert.equal(rev, initial.rev + 1);
+  assert.notEqual(unified.spec.js.source, initial.spec.js.source);
+  assert.equal(unified.spec.js.app_id, initial.spec.js.app_id);
+  assert.deepEqual((await json(call(rootPath))).spec.unified_project, starter.unified_project);
+  assert.equal((await json(patch(initial.spec, rev), 400)).code, 'INVALID_REQUEST');
+  assert.equal((await json(patch({...unified.spec, js: {...unified.spec.js, source: 'not generated'}}, rev), 400)).code, 'INVALID_REQUEST');
+  for (const profile of ['game/v1', 'cockpit/v1']) {
+    const candidate = {...spec, unified_project: {...starter.unified_project, profile}};
+    assert.equal((await json(call('/works', {spec: candidate}), 422)).code, 'UNSUPPORTED_PROFILE');
+  }
+  assert.equal((await preflight(next, rev)).build_token, undefined);
+  assert.equal((await json(call('/target-imports/preview?target=' + next, packageFixture), 422)).code, 'UNSUPPORTED');
+  available = true;
+  const toolDiscovery = await platform.callTool('discover_capabilities', {}, {id: 'dev-user', works: null});
+  assert.equal(toolDiscovery.v40.targets[1].supported, true);
+  const legacyToken = (await preflight(legacy, rev)).build_token;
+  const nextToken = (await preflight(next, rev)).build_token;
+  const executeBuild = (target, build_token, status = 201, revToBuild = rev) =>
+    json(call(targetPath(target, '/build'), {rev: revToBuild, build_token}), status);
+  const wrongTarget = await executeBuild(next, legacyToken, 409);
+  assert.equal(wrongTarget.code, 'BUILD_STALE');
+  assert.equal(wrongTarget.snapshot.target, next);
+  const oldBuild = await executeBuild(legacy, legacyToken);
+  const newBuild = await executeBuild(next, nextToken);
+  assert.equal((await executeBuild(next, nextToken, 409)).code, 'BUILD_STALE');
+  assert.equal((await executeBuild(next, (await preflight(next, rev)).build_token, 200)).build.build_id, newBuild.build.build_id);
+  assert.notEqual(oldBuild.build.build_id, newBuild.build.build_id);
+  assert.equal(oldBuild.build.artifact.format, 'nd4a');
+  assert.deepEqual(newBuild.build.artifact.payloads, {elf_sha256: elfSha, wasm_sha256: wasmSha});
+  for (const record of [oldBuild, newBuild]) {
+    const response = await call(record.build.artifact.artifact_url.slice(4));
+    assert.equal(response.status, 200);
+    assert.equal(hash(new Uint8Array(await response.arrayBuffer())), record.evidence.digest);
+    assert.equal(record.evidence.level, 'static');
+    assert.equal(record.deliverable, false);
+  }
+  const preview = (target, build_id, status) => json(call(targetPath(target, '/preview'), {rev, build_id}), status);
+  assert.equal((await preview(next, oldBuild.build.build_id, 409)).code, 'PREVIEW_STALE');
+  wrongReplayDigest = true;
+  assert.equal((await preview(next, newBuild.build.build_id)).preview.reason, 'REPLAY_FAILED');
+  wrongReplayDigest = false;
+  for (const [target, record, renderer, level, width, height] of [
+    [legacy, oldBuild, 'note4_vm', 'simulated', 400, 300], [next, newBuild, 'next_browser_wasm', 'browser_wasm', 480, 800]
+  ]) {
+    const result = await preview(target, record.build.build_id);
+    assert.equal(result.preview.renderer, renderer, JSON.stringify(result.preview).slice(0, 160));
+    const png = decode(Buffer.from(result.preview.image.split(',')[1], 'base64'));
+    assert.deepEqual([png.width, png.height], [width, height]);
+    if (target === next) assert.deepEqual([...png.data.slice(0, 4)], [0, 85, 170, 255]);
+    assert.equal(result.evidence.level, level);
+    assert.equal(result.evidence.digest, record.evidence.digest);
+    const inspection = await inspectTargetState(platform.work('dev-user', initial.id), target);
+    assert.equal(inspection.evidence.level, level);
+    assert.deepEqual(await platform.inspectTargetState({id: unified.id, rev, spec: unified.spec}, target), inspection);
+    assert.equal(inspection.deliverable, false);
+    assert.equal(inspection.last_green_rev, undefined);
+  }
+  const stale = (await preflight(next, rev)).build_token;
+  const updated = await json(patch({...unified.spec, unified_project: {...starter.unified_project, definition: waterV2}}, rev));
+  assert.equal((await executeBuild(next, stale, 409, updated.rev)).code, 'BUILD_STALE');
+  assert.equal((await json(call(targetPath(next, '?rev=' + updated.rev)))).evidence, null);
+  assert.equal((await json(call(targetPath(next, '?rev=' + rev)))).evidence.level, 'browser_wasm');
+  await platform.recordProjectGate('dev-user', initial.id, updated.rev, null, 'green', 'local', 'simulated');
+  assert.equal((await inspectTargetState(platform.work('dev-user', initial.id), legacy)).last_green_rev, updated.rev);
+  assert.equal((await inspectTargetState(platform.work('dev-user', initial.id), next)).last_green_rev, undefined);
+  console.log('ok dual target: canonical water starter, reserved profiles, target/revision tokens, digest-bound artifacts, bounded PNGs and isolated evidence');
+
+  const hello = await json(call('/device/hello', {boot_id: 'v40', simulated: true, capabilities: ['v34-atomic-publish']},
+    'POST', {Authorization: 'Bearer dev-device:fixture-v40'}));
+  await json(call('/devices/claim', {code: hello.pair_code}));
+  const publishPath = '/devices/fixture-v40/target-publish';
+  const target = {work_id: initial.id, rev, target: next, transport: 'wifi', action: 'rollback'};
+  const blocked = await json(call(publishPath + '/preflight', target));
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.publish_token, undefined);
+  assert.equal(blocked.evidence.level, 'browser_wasm');
+  const rejected = await json(call(publishPath, {...target, publish_token: crypto.randomUUID(), request_id: crypto.randomUUID()}), 409);
+  assert.equal(rejected.code, 'PREFLIGHT_BLOCKED');
+  assert.equal(rejected.preflight.deliverable, false);
+  assert.deepEqual(platform.all('operation'), []);
+  console.log('ok native gate: browser replay and simulator capability cannot enqueue rollback');
+
+  const malformed = await json(call('/target-imports/preview?target=' + next, new Uint8Array([0, 1])), 400);
+  assert.equal(malformed.code, 'INVALID_REQUEST');
+  const pkgPreview = await json(call('/target-imports/preview?target=' + next, packageFixture));
+  const confirm = (target, status) => json(call('/target-imports', {target, preview_token: pkgPreview.preview_token}), status);
+  assert.equal((await confirm(legacy, 409)).code, 'IMPORT_STALE');
+  const pkg = await confirm(next, 201);
+  assert.equal(pkg.work_id, null);
+  assert.equal(pkg.evidence, null);
+  assert.equal((await confirm(next, 409)).code, 'IMPORT_STALE');
+  assert.equal(hash(new Uint8Array(await (await call(pkg.artifact_url.slice(4))).arrayBuffer())), pkgSha);
+  const zip = new Uint8Array(await (await call(rootPath + '/export')).arrayBuffer());
+  const zipPreview = await json(call('/import/preview', zip));
+  assert.deepEqual(zipPreview.targets, [legacy, next]);
+  const copy = await json(call('/import', {preview_token: zipPreview.preview_token}), 201);
+  assert.notEqual(copy.id, initial.id);
+  assert.deepEqual(copy.spec.unified_project.definition, waterV2);
+  assert.equal((await inspectTargetState(platform.work('dev-user', copy.id), next)).evidence, null);
+  const standalone = await json(call('/works', {spec: defaults('js')}), 201);
+  const oldZip = new Uint8Array(await (await call('/works/' + standalone.id + '/export')).arrayBuffer());
+  assert.deepEqual((await json(call('/import/preview', oldZip))).targets, [legacy]);
+  console.log('ok import: package-only confirmation binds target and bytes; unified ZIP round-trips without evidence; legacy ZIP remains NOTE4-only');
+} finally {
+  storage.close();
+  await rm(temp, {recursive: true, force: true});
+}

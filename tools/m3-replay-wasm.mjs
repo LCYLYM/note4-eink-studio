@@ -6,10 +6,12 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-async function replay() {
+async function replay(snapshot) {
   const {readZxa} = await import('/sdk/zxa.js');
   const abi = await import('/sdk/app-abi.js');
-  const {ids, startTime, scenario, expected} = await (await fetch('/fixture')).json();
+  const {ids, startTime, scenario, expected} = snapshot
+    ? {startTime: Date.UTC(2026, 11, 17, 15, 59)}
+    : await (await fetch('/fixture')).json();
   const {CALL_OFFSETS: off, RESOURCE_OPS, ABI_VERSION, CALL_SIZE, RX_BYTES, TX_BYTES, PIXEL_BYTES, PIXEL_BLOCKS} = abi;
   const events = {start: 0, close: 3, tick: 4, reply: 5, key: 7};
   const keys = {up: 1, down: 2, ok: 3};
@@ -146,6 +148,18 @@ async function replay() {
     };
   }
 
+  if (snapshot) {
+    const response = await fetch('/packages/snapshot');
+    check(response.ok, 'Package not found');
+    const bytes = await response.arrayBuffer();
+    const pkg = await readZxa(new File([bytes], 'snapshot.zxa'));
+    now = startTime;
+    const pixels = session(await WebAssembly.instantiate(pkg.module), pkg).drive('start');
+    let binary = '';
+    for (let i = 0; i < pixels.length; i += 8192) binary += String.fromCharCode(...pixels.subarray(i, i + 8192));
+    return {digest: await hash(bytes), packed_frame: btoa(binary)};
+  }
+
   for (const [variant, id] of Object.entries(ids)) {
     const packages = {};
     for (const version of [1, 2]) {
@@ -201,9 +215,9 @@ async function replay() {
   return report;
 }
 
-const [sdk, artifacts, chrome] = process.argv.slice(2);
-if (!sdk || !artifacts || !chrome) throw new Error('Usage: node tools/m3-replay-wasm.mjs SDK_ROOT ARTIFACT_ROOT CHROME_BIN');
-const fixture = execFileSync(process.execPath, [fileURLToPath(new URL('./m3-run-host.mjs', import.meta.url)),
+const [sdk, artifacts, chrome, snapshot] = process.argv.slice(2);
+if (!sdk || !artifacts || !chrome) throw new Error('Usage: node tools/m3-replay-wasm.mjs SDK_ROOT ARTIFACT_ROOT CHROME_BIN [SNAPSHOT_ZXA]');
+const fixture = snapshot ? null : execFileSync(process.execPath, [fileURLToPath(new URL('./m3-run-host.mjs', import.meta.url)),
   '--wasm-fixture']);
 const paths = new Map(['zxa.js', 'app-abi.js', 'app-preview-wasm.js'].map(name =>
   ['/sdk/' + name, [join(sdk, 'docs/note/simulator', name), 'text/javascript']]));
@@ -211,9 +225,10 @@ for (const variant of ['A', 'B', 'C']) for (const version of [1, 2]) {
   const dir = variant + '-v' + version;
   paths.set('/packages/' + dir, [join(artifacts, dir, 'build/note_app.zxa'), 'application/octet-stream']);
 }
+if (snapshot) paths.set('/packages/snapshot', [snapshot, 'application/octet-stream']);
 const server = createServer(async (request, response) => {
   if (request.url === '/') return response.writeHead(200, {'Content-Type': 'text/html'}).end('<meta charset="utf-8">');
-  if (request.url === '/fixture') return response.writeHead(200, {'Content-Type': 'application/json'}).end(fixture);
+  if (request.url === '/fixture' && fixture) return response.writeHead(200, {'Content-Type': 'application/json'}).end(fixture);
   if (!paths.has(request.url)) return response.writeHead(404).end();
   const [path, type] = paths.get(request.url);
   try {
@@ -265,9 +280,9 @@ try {
   onLoad = loaded.resolve;
   await send('Page.navigate', {url: 'http://127.0.0.1:' + server.address().port});
   await loaded.promise;
-  const result = await send('Runtime.evaluate', {expression: '(' + replay + ')()', awaitPromise: true, returnByValue: true});
+  const result = await send('Runtime.evaluate', {expression: '(' + replay + ')(' + Boolean(snapshot) + ')', awaitPromise: true, returnByValue: true});
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception.description);
-  console.log(result.result.value.join('\n'));
+  console.log(snapshot ? JSON.stringify(result.result.value) : result.result.value.join('\n'));
 } finally {
   socket?.close();
   server.close();

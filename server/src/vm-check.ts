@@ -18,6 +18,32 @@ import {finishError, finishHints} from './finish-diagnostic';
 import {adapterResponseMatches, publicAdapter} from '../../web/public-adapters.js';
 const sdkScreen = sdk.screen;
 
+export function grayscalePng(width: number, height: number, data: Uint8Array) {
+  const png = encodePng({width, height, data, channels: 1});
+  let binary = '';
+  for (let i = 0; i < png.length; i += 8192) binary += String.fromCharCode(...png.subarray(i, i + 8192));
+  return 'data:image/png;base64,' + btoa(binary);
+}
+
+export async function note4TargetFrame(bytes: ArrayBuffer) {
+  const view = new DataView(bytes);
+  const manifestEnd = 12 + view.getUint32(4, true);
+  const decoder = new TextDecoder();
+  const manifest = JSON.parse(decoder.decode(bytes.slice(12, manifestEnd)));
+  if (manifest.template !== 'js') throw Error('JS preview is required');
+  const v = await load();
+  const source = decoder.decode(bytes.slice(manifestEnd, bytes.byteLength - (manifest.asset_bytes ?? 0)));
+  v.setClock(0);
+  try {
+    if (v.start(source, {}, manifest.refresh, manifest.frames ?? 0) !== 0 || !v.dirty() || v.oob().count) {
+      throw Error('The NOTE4 VM did not produce an in-bounds frame');
+    }
+    return grayscalePng(sdkScreen.width, sdkScreen.height, v.pixels(false).map(gray => gray * 17));
+  } finally {
+    v.setClock(undefined);
+  }
+}
+
 // wasm takes about 8 ms on the benchmark the device runs in 292 ms.
 export const DEVICE_SLOWDOWN = 36;
 const DEVICE_LIMIT_MS = 1000, NET_LIMIT_MS = 3000, TICK_LIMIT = 300;
@@ -42,12 +68,7 @@ export async function shareSnapshot(definition: unknown) {
   if (v.start(declarationFrameSource(definition), {}, 'clear') !== 0 || !v.dirty() || v.oob().count) {
     throw Error('Declaration cannot render in the simulator');
   }
-  const {width, height} = sdkScreen;
-  const data = v.pixels(false).map(gray => gray * 17);
-  const png = encodePng({width, height, data, channels: 1});
-  let binary = '';
-  for (let i = 0; i < png.length; i += 8192) binary += String.fromCharCode(...png.subarray(i, i + 8192));
-  return 'data:image/png;base64,' + btoa(binary);
+  return grayscalePng(sdkScreen.width, sdkScreen.height, v.pixels(false).map(gray => gray * 17));
 }
 
 function checkPublicRequest(request: Note4Vm['netQueue'][number], spec: any) {
