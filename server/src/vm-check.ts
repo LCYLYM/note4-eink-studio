@@ -5,7 +5,7 @@ import {ensureVoiceComponentSource, buildFontPreamble} from './compiler';
 import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual-project.mjs';
 import {appendPreflightHints} from '../../shared/unified-app/eink-preflight.mjs';
 import {lockedRegressionCases, playtestSteps, type PlaytestStep} from './playtest';
-import {lintEinkContrast, measureEinkFrame, summarizeEink} from './playtest-eink';
+import {auditEinkFrame, lintEinkContrast, measureEinkFrame, summarizeEink} from './playtest-eink';
 import {existsSync, readFileSync} from 'node:fs';
 
 // wasm takes about 8 ms on the benchmark the device runs in 292 ms.
@@ -91,6 +91,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   let elapsed_ms = 0, callbackMs = 0, previous: Uint8Array, index = -1;
   let network: Extract<PlaytestStep, {type: 'net_mock'}> | undefined;
   let initial;
+  const mode = spec.js.refresh ?? 'fast';
   const contrastFrames: ReturnType<typeof lintEinkContrast>[] = [];
   const invoke = (where: string, fn: () => number) => {
     v.clearLog();
@@ -109,6 +110,8 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     const eink = previous ? measureEinkFrame(previous, pixels, presented) : undefined;
     const changed = eink ? eink.changedPixelRatio > 0 : presented;
     if (!pixels) throw Error('Blank Playtest frame');
+    const audit = presented ? auditEinkFrame(pixels, v.takeClear() ? 'clear' : mode) : undefined;
+    if (audit?.error) throw Error(audit.error.startsWith('Blank screen') ? 'Blank Playtest frame: ' + audit.error : audit.error);
     const contrast = presented ? lintEinkContrast(pixels) : contrastFrames.at(-1);
     if (presented && contrast) contrastFrames.push(contrast);
     const non_blank = pixels.some(pixel => pixel !== pixels[0]);
@@ -125,6 +128,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     return {
       elapsed_ms, changed, non_blank, frame_ms, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
       memory: v.playtestMemory(), contrast, ...(json ? {state} : {}), ...(eink ? {eink} : {}),
+      ...(audit?.hints.length ? {visual_hints: audit.hints} : {}),
       ...((step?.sketch ?? (!step || step.type === 'key' || step.type === 'touch')) ? {sketch: sketch(pixels)} : {}),
     };
   };
@@ -133,7 +137,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   const summary = () => summarizeEink(evidence.flatMap(step => step.eink ? [step.eink] : []), contrastFrames);
   try {
     v.setClock(PLAYTEST_EPOCH_MS);
-    invoke('on_start', () => v.start(src, {}, spec.js.refresh ?? 'fast', spec.js.asset ? 64 : (spec.js.photos?.length ?? 0)));
+    invoke('on_start', () => v.start(src, {}, mode, spec.js.asset ? 64 : (spec.js.photos?.length ?? 0)));
     initial = frame();
     if (!initial.non_blank) throw Error('Blank Playtest frame');
     for (const step of steps) {
@@ -362,7 +366,15 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   };
   const layoutErrors: string[] = [];
   const layoutHints: string[] = [];
-  const mergeLayout = (label?: string) => {
+  const mode = spec.js.refresh ?? 'fast';
+  const mergeLayout = (label: string, pixels = v.pixels(false)) => {
+    const audit = auditEinkFrame(pixels, v.takeClear() ? 'clear' : mode);
+    for (const [target, notes] of [[layoutErrors, audit.error ? [audit.error] : []], [layoutHints, audit.hints]]) {
+      for (const note of notes) {
+        const msg = `[${label}] ${note}`;
+        if (target.length < 8 && !target.includes(msg)) target.push(msg);
+      }
+    }
     const m = v.layout?.() ?? null;
     if (!m || m.maxX < 0 || !m.issues?.length) return;
     for (const it of m.issues) {
@@ -376,12 +388,11 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   };
 
   // 1. Offline + interactive check
-  const mode = spec.js.refresh ?? 'fast';
   timed(() => v.start(jsSrc, {}, mode, frames), 'on_start', true);
   if (!v.dirty()) throw Error('on_start must draw the first screen and call ui.present()');
-  mergeLayout('on_start');
-  const first = sketch(v.pixels(false));
-  if (!/[#.]/.test(first)) throw Error('The first screen is blank');
+  const firstPixels = v.pixels(false);
+  mergeLayout('on_start', firstPixels);
+  const first = sketch(firstPixels);
   const responses: string[] = [];
   for (const k of keys) {
     timed(() => v.key(k), `on_key('${k}')`);

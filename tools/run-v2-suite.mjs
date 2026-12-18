@@ -12,6 +12,7 @@ const suites = [
   'v25-diff-pomodoro',
   'v26-bundle-selfheal',
   'v27-preflight-suite',
+  'v31-app-quality',
 ];
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const results = suites.map(name => {

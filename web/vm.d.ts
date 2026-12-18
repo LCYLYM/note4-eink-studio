@@ -29,6 +29,7 @@ export declare class Note4Vm {
   oob(): {count: number; x: number; y: number};
   layout(): {minX: number; minY: number; maxX: number; maxY: number; issues: {code: number; x: number; y: number; detail: number}[]} | null;
   dirty(): boolean;
+  takeClear(): boolean;
   pixels(fast: boolean): Uint8Array;
   store(): Record<string, string>;
   ticks(): number;

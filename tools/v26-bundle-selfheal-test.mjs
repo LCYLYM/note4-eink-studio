@@ -181,6 +181,9 @@ try {
   const replay = revision => ({name: 'run_playtest', args: {...ref(revision), steps}});
   const edit = (revision, old, replacement) => ({name: 'edit_file', args: {...ref(revision), path: 'ui.js', old, new: replacement}});
   const first = await round('v26-create', '把这个作品做成有回归剧本的虚拟工程', [
+    {name: 'layout_spec', args: {screens: [{id: 'score', components: [
+      {region: 'main', kind: 'board', x: 16, y: 48, w: 368, h: 204, purpose: '显示分数状态'},
+    ]}]}},
     {name: 'patch_work', args: {...ref(initial.rev), spec: {...initial.spec, js: {...initial.spec.js, refresh: 'clear', files}}}},
     replay(firstRev), '已验证。']);
   assert.equal(first.state, 'completed', first.error);

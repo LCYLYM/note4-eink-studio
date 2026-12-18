@@ -132,9 +132,10 @@ export function boundToolResult(result: any, maxBytes = 16384) {
   return safe;
 }
 
-export function buildAgentRound({system, work, wiki, transcript, summary, requirements, originalRequest, hints, plan, services, budget, tools, restart}:
+export function buildAgentRound({system, work, wiki, transcript, summary, requirements, originalRequest, hints, layoutSpec, generationStage, plan, services, budget, tools, restart}:
   {system: string; work: any; wiki?: AgentWiki; transcript: any[]; summary?: Summary; requirements: any[];
-    originalRequest?: string; hints: Record<string, unknown>; plan?: unknown; services: string[]; budget: number; tools: any[]; restart?: boolean}) {
+    originalRequest?: string; hints: Record<string, unknown>; layoutSpec?: unknown; generationStage?: string;
+    plan?: unknown; services: string[]; budget: number; tools: any[]; restart?: boolean}) {
   const blocks = groups(transcript);
   let memory = summary;
   if (restart) memory = summarize(blocks.splice(0), memory);
@@ -149,7 +150,7 @@ export function buildAgentRound({system, work, wiki, transcript, summary, requir
     work_id: work.id, rev: work.rev, request: originalRequest ?? latestRequest,
     ...(originalRequest === undefined ? {} : {resume_instruction: latestRequest}),
     pinned_requirements: pinned, current_work: current,
-    project: frame, service_ids: services, plan};
+    project: frame, service_ids: services, plan, layout_spec: layoutSpec, generation_stage: generationStage};
   const payload = (extra: Record<string, unknown>, snapshot: object) => [
     {role: 'system', content: system},
     {role: 'user', content: JSON.stringify({...prefix, ...extra, current_work: snapshot, earlier_history: memory})},

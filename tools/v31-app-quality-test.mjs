@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import {existsSync, readFileSync} from 'node:fs';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {build} from '../server/node_modules/esbuild/lib/main.js';
+import {encode} from '../server/node_modules/fast-png/lib/index.js';
+
+const here = fileURLToPath(new URL('../', import.meta.url));
+const args = process.argv.slice(2);
+const option = name => args.find(x => x.startsWith(name + '='))?.slice(name.length + 1);
+const repo = resolve(option('--repo') ?? here);
+const out = option('--output');
+const live = args.includes('--live');
+const stage = existsSync(join(repo, 'server/src/app-layout.ts'));
+const modelKeys = ['MODEL_NAME', 'MODEL_BASE_URL', 'MODEL_API_KEY'];
+if (live && modelKeys.some(key => !process.env[key])) {
+  throw Error('Live evaluation requires MODEL_NAME, MODEL_BASE_URL and MODEL_API_KEY.');
+}
+if (out && !existsSync(out)) throw Error('--output must be an existing directory');
+
+const briefs = [
+  ['timer', '做一个十分钟专注计时器，确认键开始或暂停。', '专注', '10:00', '09:59'],
+  ['weather', '做一个天气桌面卡，清楚标注示例数据，确认键切换今天和明天。', '示例天气', '24 C', '22 C'],
+  ['words', '做一张极简背词闪卡，确认键看释义。', '闪卡', 'focus', '专注'],
+  ['water', '做一个饮水记录，确认键增加一杯。', '今日饮水', '0 / 8', '1 / 8'],
+  ['score', '做一个双队记分牌，用确认键给当前队加一分。', '比赛记分', '0 : 0', '1 : 0'],
+];
+const temp = await mkdtemp(join(tmpdir(), 'note-v31-app-quality-'));
+let storage;
+try {
+  const core = join(temp, 'core.mjs');
+  await build({stdin: {resolveDir: repo, contents: [
+    "export {Platform} from './server/src/index.ts';",
+    "export {defaults, buildFontPreamble, ensureVoiceComponentSource} from './server/src/compiler.ts';",
+    "export {runAgent} from './server/src/agent.ts';",
+    "export {compactContext} from './server/src/context.ts';",
+    "export {runCheckDirect} from './server/src/vm-check.ts';",
+    "export {JS_LAYOUT_RECIPES} from './server/src/js-templates.ts';",
+    "export {Note4Vm} from './web/vm.js';",
+    ...(stage ? ["export {validateAppLayout} from './server/src/app-layout.ts';"] : []),
+  ].join('\n')}, outfile: core, bundle: true, platform: 'node', format: 'esm', target: 'node24',
+  loader: {'.wasm': 'binary'}, nodePaths: [join(here, 'server/node_modules')]});
+  const api = await import(pathToFileURL(core));
+  const {createStorage} = await import(pathToFileURL(join(repo, 'server/scripts/storage.mjs')));
+  storage = createStorage(':memory:');
+  const env = {DEV_MODE: 'true', ...(live ? Object.fromEntries(modelKeys.map(key => [key, process.env[key]])) : {})};
+  const platform = new api.Platform(storage.ctx, env);
+  const auth = {id: 'dev-user', works: null};
+  const vm = await api.Note4Vm.create(readFileSync(join(repo, 'wasm/note4_vm.wasm')),
+    readFileSync(join(repo, 'firmware/main/js_font16.bin')), 300, readFileSync(join(repo, 'firmware/main/js_fonts_aa.bin')));
+  const helpers = api.JS_LAYOUT_RECIPES.split('\n').filter(line => line.startsWith('function ')).join('\n');
+  const box = (region, kind, y, h, purpose, chars, font) =>
+    ({region, kind, x: 16, y, w: 368, h, purpose, text: {font, chars, lines: 1}});
+  const layout = (title, font) => ({screens: [{id: 'main', components: [
+    box('header', 'title', 16, 26, title, 8, 'serif'),
+    box('main', 'metric', 88, 76, '显示当前内容', 10, font),
+    box('footer', 'action', 260, 24, '确认操作', 8, 'sans'),
+  ]}]});
+  const code = (spec, title, first, second) => {
+    const [heading, primary, action] = spec.screens[0].components;
+    const label = ({x, y, w, text}, value, center) => `ui.font('${text.font}');label(${x},${y},${w},${value},0,${center});`;
+    return helpers + '\nvar n=0;function on_start(){ui.clear(15);' + label(heading, JSON.stringify(title), false)
+      + label(primary, `n?${JSON.stringify(second)}:${JSON.stringify(first)}`, true)
+      + label(action, '"确认切换"', true) + 'ui.present();}\nfunction on_key(k){if(k==="ok"){n=1-n;on_start();}}';
+  };
+  const blank = 'function on_start(){ui.clear(0);ui.present();}function on_key(){on_start();}';
+
+  if (stage && !live) {
+    const valid = layout('计时', 'display_lg');
+    for (const [edit, error] of [
+      [spec => { spec.screens[0].components[1].w = 390; }, /fit x=16..384/],
+      [spec => { spec.screens[0].components[1].y = 89; }, /2px grid/],
+      [spec => { spec.screens[0].components[1].text.lines = 3; }, /does not fit/],
+      [spec => { spec.screens[0].components.push({...spec.screens[0].components[1]}); }, /overlaps/],
+      [spec => { spec.screens.push(spec.screens[0]); }, /duplicate screen id/],
+    ]) {
+      const spec = structuredClone(valid);
+      edit(spec);
+      assert.throws(() => api.validateAppLayout(spec), error);
+    }
+    const check = async (source, refresh = 'clear') => api.runCheckDirect({js: {source, refresh}});
+    const barelyVisible = 'function on_start(){ui.clear(11);ui.rect(16,16,80,24,8);ui.present();}function on_key(){on_start();}';
+    assert.equal((await check(barelyVisible)).finish_gate_passed, true);
+    assert.match((await check(barelyVisible, 'tuned')).layout_errors[0], /tones 8\.\.11.*tuned/);
+    assert.equal((await check(barelyVisible.replace('ui.present()', 'ui.present("clear")'), 'tuned')).finish_gate_passed, true);
+    const darkOnKey = 'function on_start(){ui.clear(15);ui.rect(16,16,80,24,0);ui.present();}function on_key(k){if(k==="up"){ui.clear(0);ui.present();}else on_start();}';
+    assert.match((await check(darkOnKey)).layout_errors[0], /key:up.*Blank screen/);
+    const crowded = 'function on_start(){ui.clear(15);for(var x=0;x<400;x+=8)ui.rect(x,0,4,300,0);ui.present();}function on_key(){on_start();}';
+    const grid = crowded.replace('for(var x=0;x<400;x+=8)ui.rect(x,0,4,300,0);',
+      'for(var y=0;y<300;y+=4)for(var x=(y%8?4:0);x<400;x+=8)ui.rect(x,y,4,4,0);');
+    assert.match((await check(grid)).layout_hints[0], /Crowded frame/);
+    console.log('ok validation: bounds, alignment, text budgets, overlap and IDs; dark blank frames and waveform contrast block, density advises');
+  }
+
+  const results = [];
+  for (const [id, message, title, first, second] of briefs) {
+    const work = platform.save(auth.id, api.defaults('js'));
+    const task = {id, owner: auth.id, work_id: work.id, base_rev: work.rev, message, state: 'queued', steps: []};
+    platform.put('task', task);
+    const spec = layout(title, id === 'words' ? 'sans' : 'display_lg');
+    const write = (source, rev = work.rev) => ({name: 'patch_fields', args: {work_id: work.id, base_rev: rev, changes: {title, 'js.source': source}}});
+    const good = code(spec, title, first, second);
+    if (!live) {
+      platform.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
+      const bad = structuredClone(spec); bad.screens[0].components[1].y = 282;
+      const stageCalls = stage ? [write(good), {name: 'layout_spec', args: bad},
+        [{name: 'layout_spec', args: spec}, write(good)]] : [];
+      const turns = [...stageCalls, write(id === 'timer' ? blank : good), '完成。'];
+      if (stage && id === 'timer') turns.push(write(good, work.rev + 1), '已修复。');
+      platform.router.complete = async (_key, payload) => {
+        if (stage && turns.length === (id === 'timer' ? 4 : 2)) {
+          assert.deepEqual(JSON.parse(payload.messages.at(-2).content).layout_spec, spec);
+          assert.match(JSON.parse(payload.messages.at(-1).content).error, /Wait for the accepted spec/);
+        }
+        const item = turns.shift();
+        assert.ok(item, 'Unexpected model call for ' + id);
+        const reply = typeof item === 'string' ? {content: item} :
+          {content: '', tool_calls: (Array.isArray(item) ? item : [item]).map(({name, args}, index) => ({
+            id: id + '-' + turns.length + '-' + index, type: 'function', function: {name, arguments: JSON.stringify(args)},
+          }))};
+        return {data: {choices: [{message: {role: 'assistant', ...reply}}]}, route: {known_tokens: 0, request_attempts: 1}};
+      };
+    }
+    await api.runAgent(platform, task, auth);
+    const done = platform.get('task', id);
+    if (!live) {
+      assert.equal(done.state, 'completed', done.error);
+      if (stage) {
+        assert.match(done.steps[0].result.error, /valid layout_spec/);
+        assert.match(done.steps[1].result.error, /inside the main region/);
+        assert.deepEqual(done.layout_spec, spec);
+        const compacted = api.compactContext('system', {}, work, [], done.steps, [], undefined, done.layout_spec);
+        assert.deepEqual(JSON.parse(compacted[1].content).layout_spec, spec);
+        if (id === 'timer') assert.ok(done.steps.some(step => /Blank screen/.test(step.result.error ?? '')));
+      }
+    }
+    const js = platform.work(auth.id, work.id).spec.js;
+    const ran = js && vm.start(api.buildFontPreamble(js.font) + api.ensureVoiceComponentSource(js.source), {}, js.refresh) === 0 && vm.dirty();
+    const pixels = ran ? vm.pixels(false) : null;
+    const usable = !!(pixels?.some(pixel => pixel !== pixels[0]) && !vm.oob().count);
+    if (out && pixels) {
+      await writeFile(join(out, id + '.png'), encode({width: 400, height: 300, depth: 8, channels: 1, data: pixels.map(v => v * 17)}));
+    }
+    const passed = done.state === 'completed' && done.check?.js?.finish_gate_passed === true;
+    results.push({id, passed, usable, calls: done.model_calls, staged: !!done.layout_spec});
+    if (stage && !live) assert.ok(passed && usable, id);
+    console.log(id + ': ' + JSON.stringify(results.at(-1)));
+  }
+  console.log(`${live ? 'Live' : 'Offline fixture'}: ${results.filter(r => r.passed).length}/${briefs.length} Finish Gate, ${results.filter(r => r.usable).length}/${briefs.length} nonblank in-bounds first frame`);
+  if (out) await writeFile(join(out, 'results.json'), JSON.stringify(results, null, 2));
+} finally {
+  storage?.close();
+  await rm(temp, {recursive: true, force: true});
+}

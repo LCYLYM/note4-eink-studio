@@ -13,7 +13,7 @@ export const Spec=z.object({schema_version:z.literal(1),kind:z.enum(['runner','c
 const newAppId=()=>Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>'abcdefghijklmnopqrstuvwxyz0123456789'[b%36]).join('');
 function bad(m:string):never{throw Object.assign(Error(m),{status:400});}
 const decodeB64=(s:string)=>{try{return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}catch{return bad('Invalid base64 data');}};
-const STARTER_JS="function on_start(){ui.clear(15);ui.text(20,20,'你好，NOTE4',2,0);ui.present();}\nfunction on_key(k){}\n";
+export const STARTER_JS="function on_start(){ui.clear(15);ui.text(20,20,'你好，NOTE4',2,0);ui.present();}\nfunction on_key(k){}\n";
 export const defaults=(kind='runner')=>Spec.parse({schema_version:1,kind,title:kind==='js'?'我的应用':kind==='reader'?'我的阅读':kind==='quiz'?'我的测验':kind==='runner'?'挥手跳跳':'今日卡片',template:{id:kind,version:'1.0.0',abi:kind==='js'?3:['reader','quiz'].includes(kind)?2:1},...(kind==='js'?{js:{app_id:newAppId(),source:STARTER_JS,wave:false,refresh:'fast'}}:kind==='runner'?{game:{}}:kind==='reader'?{reader:{text:'导入TXT或在对话里提供完整正文，自动分页。'}}:kind==='quiz'?{quiz:{questions:[{prompt:'Which word means 书?',choices:['book','tree','water'],answer:0,explanation:'book means 书。'}]}}:{pages:[{title:'今日计划',body:'读书\n散步\n休息',background:15}]}),inputs:{jump:['ok.short']},run_policy:{max_run_seconds:180}});
 let glyphs:Uint8Array|undefined;
 function glyph(c:number){glyphs??=Uint8Array.from(atob(fontData),c=>c.charCodeAt(0));let off=0;for(const [lo,hi] of ranges){if(c>=lo&&c<hi)return glyphs.subarray((off+c-lo)*32,(off+c-lo+1)*32);off+=hi-lo;}return null;}
