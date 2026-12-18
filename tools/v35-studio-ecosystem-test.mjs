@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {runInNewContext} from 'node:vm';
 import {importDialog, sharePreview} from '../web/wish-share.js';
 import {createStudioEcosystem, ecosystemHtml, migrationCanApply} from '../web/studio-ecosystem.js';
 import {lineageHtml, lineageModel} from '../web/lineage.js';
@@ -112,7 +114,7 @@ const cap = {v35: {version: 1, sdk_migration: true, adapter_governance: true, im
 const proposal = () => ({source_rev: 3, from_abi: 3, to_abi: 4, status: 'verified', requires_approval: true,
   files: [{path: 'src/main.js', line: 2}], compatibility: [], fix_hints: [], evidence: 'finish_gate_passed', migration_token: 'migration-1', expires_at: 1000});
 const project = () => ({preview_token: 'import-1', digest: 'a'.repeat(64), title: 'Imported', lineage: {kind: 'source', digest: 'a'.repeat(64)}, expires_at: 1000});
-function ecosystemHarness() {
+function ecosystemHarness(onChanged) {
   const h = harness(), doc = h.doc, calls = [], changes = [], timers = new Map();
   const modal = doc.createElement('dialog'); modal.id = 'dialog'; doc.body.append(modal);
   modal.scrollTop = 71;
@@ -122,7 +124,7 @@ function ecosystemHarness() {
     path === '/project-bundles/preview' ? project() : path.includes('/apply') ? {...context.work, rev: 4, spec: {kind: 'js', js: {sdk_abi: 4}}} : {id: 'new', rev: 1, spec: {kind: 'js', js: {sdk_abi: 3}}};
   const controller = createStudioEcosystem({document: doc, getContext: () => context, api: async (...args) => { calls.push(args); return handler(...args); },
     openModal: () => { const mount = doc.createElement('div'); mount.id = 'ecosystemMount'; modal.replaceChildren(mount); modal.showModal(); },
-    changed: (...args) => changes.push(args), now: () => clock,
+    changed: (...args) => { changes.push(args); return onChanged?.(...args); }, now: () => clock,
     setTimer: (fn, delay) => { timers.set(++nextTimer, {fn, delay}); return nextTimer; }, clearTimer: id => timers.delete(id)});
   return {...h, controller, context, calls, changes, modal, timers, get root() { return doc.getElementById('ecosystemMount'); },
     setApi: fn => { handler = fn; }, get defaultApi() { return handler; }, setTime: value => { clock = value; }};
@@ -168,6 +170,32 @@ for (const mutate of [p => { p.evidence = 'not_checked'; }, p => { p.source_rev+
   h.context.dirty = false; await h.controller.act('applyMigration');
   assert.deepEqual(h.calls.at(-1)[2], {migration_token: 'migration-1'});
   assert.equal(h.changes[0][0].rev, 4);
+}
+{
+  const source = await readFile(new URL('../web/studio.js', import.meta.url), 'utf8');
+  const starts = [];
+  let changed;
+  const studio = runInNewContext(source.slice(0, source.indexOf('\nboot().catch(')).replace(/^import .*;$/gm, '') + `
+    releaseVideos = stopFollow = captureAgentView = render = readAgentView = restoreAgentView =
+      paint = scrollChatBottom = history = loadRelay = loadWorks = () => {};
+    run = keepStore => starts.push(keepStore ? {...S.store} : {});
+    studioEcosystem();
+    S;
+  `, {document: {body: {insertAdjacentHTML() {}}, addEventListener() {}}, window: {addEventListener() {}},
+    location: {}, Note4USB: EventTarget, createSimHardwareVoice: () => ({}), starts,
+    createStudioEcosystem: options => { changed = options.changed; }});
+  const h = ecosystemHarness((...args) => changed(...args));
+  studio.work = h.context.work;
+  studio.store = {counter: '7'};
+  await h.controller.open('sdk');
+  await h.controller.act('previewMigration');
+  await h.controller.act('applyMigration');
+  assert.equal(studio.work.rev, 4);
+  assert.equal(studio.store.counter, '7');
+  assert.equal(starts[0].counter, '7');
+  await changed({...studio.work, id: 'other'}, 'migration');
+  assert.equal(Object.hasOwn(studio.store, 'counter'), false, 'storage cannot cross work boundaries');
+  assert.equal(Object.hasOwn(starts[1], 'counter'), false);
 }
 {
   const h = ecosystemHarness(); await h.controller.open('sdk'); await h.controller.act('previewMigration');

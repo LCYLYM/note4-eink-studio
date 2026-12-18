@@ -569,7 +569,7 @@ async function history() {
   S.tasks = t.tasks.filter(x => x.work_id === workId).sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0));
 }
 
-async function openWork(id, known) {
+async function openWork(id, known, {keepStore = false} = {}) {
   devicePublisher?.close();
   captureAgentView();
   const opening = ++workOpenGeneration;
@@ -580,12 +580,13 @@ async function openWork(id, known) {
   }
   const work = known ?? await api('/works/' + id);
   if (opening !== workOpenGeneration) return;
+  keepStore = keepStore && S.work?.id === id;
   S.pendingMsg = '';
   S.cancelling = false;
   S.work = work;
   S.view = 'app';
   S.push = '';
-  S.store = {};
+  if (!keepStore) S.store = {};
   S.netLogs = [];
   S.adapterResults = {};
   S.adapterState = '';
@@ -608,7 +609,7 @@ async function openWork(id, known) {
   }
   location.hash = id;
   render();
-  Promise.all([run(), history(), loadRelay()])
+  Promise.all([run(keepStore), history(), loadRelay()])
     .then(() => {
       if (S.work?.id === id && opening === workOpenGeneration && S.view === 'app') {
         const running = S.tasks.find(t => ACTIVE.includes(t.state));
@@ -1181,7 +1182,10 @@ function studioEcosystem() {
   return ecosystem ||= createStudioEcosystem({api: (...args) => api(...args), openModal,
     getContext: () => ({view: S.view, userId: S.user?.id, work: S.work, adapterResults: S.adapterResults,
       dirty: sourceDirty(), busy: !!S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)}),
-    changed: async work => { await openWork(work.id, work); await loadWorks(); }});
+    changed: async (work, action) => {
+      await openWork(work.id, work, {keepStore: action === 'migration'});
+      await loadWorks();
+    }});
 }
 
 function openWishImport(ref) {
