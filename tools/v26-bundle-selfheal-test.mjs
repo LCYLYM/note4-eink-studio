@@ -298,6 +298,36 @@ try {
   assert.deepEqual(JSON.parse((await stream.text()).trim().slice(6)).agent_state, atomic.agent_state);
   console.log('ok Agent changesets: reject partial/stale edits, commit one revision, roll back, and expose bounded poll/SSE state');
 
+  const lockedWork = platform.save(auth.id, coordinated.spec);
+  const lockedSuite = JSON.stringify({cases: [{id: 'locked-key', regression: true, steps: [{type: 'key', key: 'ok'}]}]});
+  const lockedRef = {work_id: lockedWork.id, base_rev: lockedWork.rev + 1};
+  const lockedTurns = [
+    toolTurn('add-test', 'apply_changeset', {...lockedRef, base_rev: lockedWork.rev,
+      changes: [{path: 'tests/playtest.json', action: 'add', new: lockedSuite}]}),
+    toolTurn('plan-test', 'plan', {steps: [{id: 'verify-key', title: '核验按键', verify_case: 'locked-key'}]}),
+    toolTurn('start-test', 'plan_step', {id: 'verify-key', action: 'start', base_rev: lockedRef.base_rev}),
+    toolTurn('verify-test', 'plan_step', {id: 'verify-key', action: 'verify', base_rev: lockedRef.base_rev}),
+    toolTurn('undo-locked', 'rollback_changeset', lockedRef),
+    textTurn('已保留已验证的回归测试。'),
+  ];
+  let lockedCalls = 0;
+  platform.router.complete = async () => ({
+    data: {choices: [{message: lockedTurns[lockedCalls++]}]}, route: {known_tokens: 0, request_attempts: 1},
+  });
+  const lockedTask = {id: 'locked-rollback-task', owner: auth.id, work_id: lockedWork.id, base_rev: lockedWork.rev,
+    message: '验证并保留按键回归', state: 'queued', steps: []};
+  platform.put('task', lockedTask);
+  await runAgent(platform, lockedTask, auth);
+  assert.equal(lockedTask.state, 'completed', lockedTask.error);
+  assert.equal(lockedCalls, lockedTurns.length);
+  assert.match(lockedTask.steps.find(step => step.tool === 'rollback_changeset').result.error,
+    /Locked Playtest regression case cannot be removed or changed: locked-key/);
+  const stillLocked = platform.work(auth.id, lockedWork.id);
+  assert.equal(stillLocked.rev, lockedRef.base_rev);
+  assert.equal(stillLocked.last_green_rev, stillLocked.rev);
+  assert.equal(stillLocked.spec.js.files['tests/playtest.json'], lockedSuite);
+  console.log('ok review: rollback cannot remove a regression locked by a verified plan step');
+
   let requests = 0;
   const originalRequest = '按顺序检查绘制。'.repeat(60) + '最后保留触控交互和离线存档。';
   const resumedPrompts = [];

@@ -468,18 +468,16 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   spec.js.files = before.spec.js.files;
                   agentState.changeset = {...applied, base_rev: current.rev, status: 'checking', revision: undefined,
                     files: applied.files.map((item: any) => ({...item, action: item.action === 'add' ? 'remove' : item.action === 'remove' ? 'add' : 'edit'}))};
-                  checkpoint();
                 } else {
                   agentState.changeset = {base_rev: current.rev, status: 'checking', files: []};
                   const candidate = prepareChangeset(spec.js.files, args.changes, current.rev);
                   spec.js.files = candidate.files;
                   agentState.changeset = candidate.manifest;
-                  checkpoint();
-                  const report = await s.checkWorkCandidate(current, spec);
-                  live();
-                  if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
                 }
+                checkpoint();
+                const report = await s.checkWorkCandidate(current, spec);
                 live();
+                if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
                 const manifest: NonNullable<AgentState['changeset']> = {...agentState.changeset!,
                   status: rollback ? 'rolled_back' : 'applied', revision: current.rev + 1};
                 const updated = s.save(auth.id, spec, current.id, current.rev, auth.works, {task_id: task.id, manifest});
