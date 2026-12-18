@@ -12,7 +12,7 @@ M2 实现的是每日计数器：显示、三键、时钟和本地存储。两�
 
 ## V4.0 双目标界面起点（有限状态界面）
 
-`quality-project.mjs` 是独立于上述每日计数器的界面起点，不扩展已发布的声明 Schema。每行 `[title, value, up, down, ok]` 表示一个状态；以第 0 行启动，数字索引指向下一状态，指向当前状态表示无操作。三个实体键在两端有相同的语义；预览不依赖触控、网络或新机独有能力。标签目前限显式支持的 ASCII 子集。400×300 与 480×800 使用不同版式，不比较两端像素是否相等。
+`quality-project.mjs` 是独立于上述每日计数器的界面起点，不扩展已发布的声明 Schema。每行 `[title, value, up, down, ok]` 表示一个状态；模型使用命名键和命名目标，编译后才转换为行索引。目标指向当前状态表示无操作。额外的每状态视图元组 `[label, unit, amount, max, icon, note, okIcon]` 记录两端共享的显示语义；`max=0` 表示状态文本而非仪表。当前基准的视图由起点提供，模型只生成状态及按键契约。三个实体键在两端有相同的语义；预览不依赖触控、网络或新机独有能力。标签目前限显式支持的 ASCII 子集。NOTE4 使用紧凑面板，NOTE Next 使用纵向仪表、独立状态区和可用动作区，不比较两端像素是否相等。
 
 先用可编译到 wasm32 的 Clang（包含 wasm-ld），并创建输出目录：
 
@@ -20,6 +20,6 @@ M2 实现的是每日计数器：显示、三键、时钟和本地存储。两�
 NOTE_WASM_CC=/path/to/clang node tools/dual-quality-benchmark.mjs --output=<existing-directory>
 ```
 
-加 `--live` 并通过进程环境提供 `MODEL_NAME`、`MODEL_API_KEY`、`MODEL_BASE_URL` 可评估弱模型生成状态表，模型不需要重写任何目标渲染器。离线回放从真正的 `.nd4a` 载荷取出 ES5 在 NOTE4 WASM 运行，第二端执行独立的 C/Wasm 帧核心；两端检查声明中的每个按键结果、画面变化、非空白和边界。另输出独立的 `*-sdk` 源码目录，供 [SDK 0.5.1 构建流程](../../docs/m3-abc-comparison.md)使用：对目录执行 SDK 的 `build --target both`、`pack`、`verify`。独立 `*-preview.wasm` 不是 SDK 包浏览器载荷，不能用于安装。
+加 `--live` 并通过进程环境提供 `MODEL_NAME`、`MODEL_API_KEY`、`MODEL_BASE_URL` 可评估弱模型生成状态表，模型不需要重写任何目标渲染器。可同时加 `--diagnose-numeric` 记录旧数字索引提示的拒绝原因。离线回放从真正的 `.nd4a` 载荷取出 ES5 在 NOTE4 WASM 运行，第二端执行独立的 C/Wasm 帧核心；两端检查声明中的每个按键结果、画面变化、非空白、边界和关键内容区是否有墨迹。另输出独立的 `*-sdk` 源码目录，供 [SDK 0.5.1 构建流程](../../docs/m3-abc-comparison.md)使用：对目录执行 SDK 的 `build --target both`、`pack`、`verify`。独立 `*-preview.wasm` 不是 SDK 包浏览器载荷，不能用于安装。
 
 这三个界面起点验证内存状态与渲染；不声称持久化、升级、断网重启或回退已通过，也不替代每日计数器的 8 场景测试。

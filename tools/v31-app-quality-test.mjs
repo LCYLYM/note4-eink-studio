@@ -7,8 +7,8 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {encode} from '../server/node_modules/fast-png/lib/index.js';
 import sdk from '../web/note4-sdk.json' with {type: 'json'};
-import {qualityProject} from '../shared/unified-app/quality-project.mjs';
-import {fixtures} from './dual-quality-fixtures.mjs';
+import {qualityProject, resolveNamedRows, checkQualityViews} from '../shared/unified-app/quality-project.mjs';
+import {fixtures, views} from './dual-quality-fixtures.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
@@ -58,6 +58,19 @@ try {
   const helpers = api.JS_LAYOUT_RECIPES.split('\n').filter(line => line.startsWith('function ')).join('\n');
   if (stage && !live && repo === resolve(here)) {
     for (const {rows} of Object.values(fixtures)) assert.deepEqual(qualityProject(rows), rows);
+    for (const [name, {rows, ids}] of Object.entries(fixtures)) {
+      const named = Object.fromEntries(rows.map(([title, value, ...keys], i) => [ids[i], [title, value, ...keys.map(k => ids[k])]]).reverse());
+      assert.deepEqual(resolveNamedRows(named, ids), rows);
+      named[ids[0]][2] = 'missing';
+      assert.throws(() => resolveNamedRows(named, ids), /name a state/);
+      assert.deepEqual(checkQualityViews(rows, views[name]), views[name]);
+    }
+    const badView = structuredClone(views.cockpit);
+    badView[0][4] = '>';
+    assert.throws(() => checkQualityViews(fixtures.cockpit.rows, badView), /SDK pictogram/);
+    badView[0][4] = 'clock';
+    badView[0][2] = 101;
+    assert.throws(() => checkQualityViews(fixtures.cockpit.rows, badView), /gauge/);
     assert.throws(() => qualityProject([['Start', '0', 0, 1, 0], ['One', '1', 1, 2, 1],
       ['Two', '2', 1, 2, 2]]), /back to state 0/);
     assert.throws(() => qualityProject([['Start', '0', 0, 1, 0], ['One', '1', 0, 1, 3]]), /existing state/);

@@ -6,25 +6,38 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {encode} from '../server/node_modules/fast-png/lib/index.js';
-import {legacyQualitySource, nextQualityData, qualityProject} from '../shared/unified-app/quality-project.mjs';
+import {legacyQualitySource, nextQualityData, qualityProject, resolveNamedRows} from '../shared/unified-app/quality-project.mjs';
 import {Note4Vm} from '../web/vm.js';
-import {fixtures} from './dual-quality-fixtures.mjs';
+import {fixtures, views} from './dual-quality-fixtures.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = path => readFile(join(root, path));
 const args = process.argv.slice(2);
 const output = args.find(arg => arg.startsWith('--output='))?.slice(9);
 const live = args.includes('--live');
+const diagnostic = args.includes('--diagnose-numeric');
 const {MODEL_NAME: model, MODEL_API_KEY: key, MODEL_BASE_URL: base} = process.env;
 if (live && (!model || !base || !key || !output)) throw Error('Live replay requires MODEL_* and --output=<existing directory>.');
 const clang = process.env.NOTE_WASM_CC ?? 'clang';
 const temp = await mkdtemp(join(tmpdir(), 'dual-quality-'));
 try {
-  const compiled = await build({stdin: {resolveDir: root, contents: "export {compile,defaults} from './server/src/compiler.ts';"},
+  const compiled = await build({stdin: {resolveDir: root, contents: "export {compile,defaults} from './server/src/compiler.ts'; export {APP_UI_SOURCE} from './server/src/app-ui.ts';"},
     bundle: true, write: false, platform: 'node', format: 'esm', loader: {'.wasm': 'binary'}});
-  const {compile, defaults} = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+  const {compile, defaults, APP_UI_SOURCE} = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+  const iconSource = APP_UI_SOURCE.slice(0, APP_UI_SOURCE.indexOf('\nfunction n4Label'));
+  const iconPaths = {
+    ids: ['up','down','check','back','next','play','plus','clock','drop'],
+    paths: [
+      [[8,4,3,11],[8,4,13,11]], [[8,12,3,5],[8,12,13,5]],
+      [[3,8,7,12],[7,12,13,4]], [[4,8,11,3],[4,8,11,13]], [[12,8,5,3],[12,8,5,13]],
+      [[4,3,12,8],[12,8,4,13],[4,13,4,3]], [[3,8,13,8],[8,3,8,13]],
+      [[4,2,12,2],[12,2,14,8],[14,8,12,14],[12,14,4,14],[4,14,2,8],[2,8,4,2],[8,5,8,8]],
+      [[8,2,3,9],[3,9,5,13],[5,13,11,13],[11,13,13,9],[13,9,8,2]],
+    ],
+  };
   const font = await read('firmware/main/js_font16.bin');
-  const vm = await Note4Vm.create(await read('wasm/note4_vm.wasm'), font, 300, await read('firmware/main/js_fonts_aa.bin'));
+  const aa = await read('firmware/main/js_fonts_aa.bin');
+  const vm = await Note4Vm.create(await read('wasm/note4_vm.wasm'), font, 300, aa);
   const keys = ['up', 'down', 'ok'];
   const state = () => {
     assert.equal(vm.playtestState(), 0, vm.log());
@@ -40,6 +53,14 @@ try {
       target + ': a state transition must redraw, and a no-op must keep the frame. Give each reachable state a distinct title or value.');
     return pixels.slice();
   };
+  function inkRegion(pixels, width, x, y, w, h, target, region) {
+    let ink = 0;
+    for (let row = y; row < y + h; row++) for (let col = x; col < x + w; col++) {
+      const i = row * width + col;
+      ink += width === 400 ? pixels[i] < 8 : (pixels[i >> 2] >> ((3 - (i & 3)) * 2) & 3) < 2;
+    }
+    assert.ok(ink >= 12, target + ': missing visible ' + region);
+  }
   async function verify(id, input, expected) {
     const rows = qualityProject(input);
     assert.deepEqual(rows.map(row => row[1]), expected.map(row => row[1]), 'Match the required values in order.');
@@ -47,11 +68,12 @@ try {
     assert.deepEqual(rows.map(row => row[0].toLowerCase()), expected.map(row => row[0].toLowerCase()),
       'Match the page titles in order: ' + expected.map(row => row[0]).join(', '));
     const spec = defaults('js');
-    spec.js.source = legacyQualitySource(rows);
+    const presentation = views[id] ?? views.game;
+    spec.js.source = legacyQualitySource(rows, presentation, iconSource);
     const pack = compile(spec, 'dual-quality');
     const payloadOffset = 12 + new DataView(pack.bytes.buffer, pack.bytes.byteOffset).getUint32(4, true);
     const source = new TextDecoder().decode(pack.bytes.subarray(payloadOffset));
-    const data = nextQualityData(rows, font);
+    const data = nextQualityData(rows, presentation, aa, iconPaths);
     await writeFile(join(temp, 'quality-data.inc'), data);
     const wasmFile = join(temp, 'preview.wasm');
     try {
@@ -81,6 +103,17 @@ try {
       assert.equal(state(), from, 'NOTE4: wrong starting state');
       const legacyBefore = frame('NOTE4', legacyPixels());
       const nextBefore = frame('NOTE Next', nextPixels());
+      if (key === 0) {
+        for (const [name, a, b] of [
+          ['title icon', [24,21,16,16], [32,42,48,48]],
+          ['metric label', [43,91,215,21], [56,176,360,40]],
+          ['value', [43,115,220,48], [56,242,330,80]],
+          ...(presentation[from][3] ? [['gauge', [43,180,210,12], [56,389,360,38]]] : []),
+        ]) {
+          inkRegion(legacyBefore, 400, ...a, 'NOTE4', name);
+          inkRegion(nextBefore, 480, ...b, 'NOTE Next', name);
+        }
+      }
       assert.equal(vm.key(keys[key]), 0, vm.log());
       assert.equal(state(), to, 'NOTE4: wrong destination');
       assert.equal(next.quality_event(key + 1), to, 'NOTE Next: wrong destination or frame out of bounds');
@@ -118,8 +151,9 @@ try {
     await assert.rejects(verify('bad', fixtures.game.rows.map((row, i) => i === 1 ? [...row.slice(0, 2), 1, 2, 3] : row), fixtures.game.rows), /Match|required/);
   }
   const results = [];
-  for (const [id, {rows, brief}] of Object.entries(fixtures)) {
+  for (const [id, {rows, brief, ids}] of Object.entries(fixtures)) {
     let repair, calls = 0;
+    const rejected = [];
     for (let round = 0; round < (live ? 14 : 1); round++) {
       try {
         let candidate = rows;
@@ -129,19 +163,23 @@ try {
           const url = endpoint.endsWith('/chat/completions') ? endpoint : endpoint + (endpoint.endsWith('/v1') ? '' : '/v1') + '/chat/completions';
           const response = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + key},
             signal: AbortSignal.timeout(120000), body: JSON.stringify({model, max_tokens: 4096, thinking: {type: 'disabled'},
-              messages: [{role: 'user', content: brief + ' Return only a JSON array of state rows [title,value,up,down,ok]. Index from zero (initial state). Use ASCII, max 20 chars for title, max 5 for numeric value. A no-op points to the same row. Both targets render these rows; do not output app code.' + (repair ? ' Repair: ' + repair : '')}]})});
+              messages: [{role: 'user', content: brief + (diagnostic
+                ? ' Return only a JSON array of state rows [title,value,up,down,ok]. Index from zero (initial state). Use ASCII, max 20 chars for title, max 5 for numeric value. A no-op points to the same row. Both targets render these rows; do not output app code.'
+                : ' Map the states in the brief, in order, to these IDs: ' + ids.join(', ') + '. Return a JSON object with these keys; each value is [exact title, numeric value as a string, up target ID, down target ID, ok target ID]. For a no-op use that state’s own ID. Use the exact titles from the brief. No code or prose.') + (repair ? ' Repair: ' + repair : '')}]})});
           if (!response.ok) throw Object.assign(Error('model HTTP ' + response.status), {fatal: true});
           const {choices} = await response.json();
           if (choices?.[0]?.finish_reason === 'length') throw Error('Output truncated: return only the short JSON array.');
           candidate = JSON.parse(choices?.[0]?.message?.content.trim().replace(/^```(?:json)?\s*|\s*```$/g, '') ?? '');
+          if (!diagnostic) candidate = resolveNamedRows(candidate, ids);
         }
         const actions = await verify(id, candidate, rows);
-        results.push({id, passed: true, firstPass: round === 0, calls, actionsPerTarget: actions});
+        results.push({id, passed: true, firstPass: round === 0, calls, actionsPerTarget: actions, rejected});
         break;
       } catch (error) {
         if (!live || error.fatal) throw error;
         repair = error instanceof SyntaxError ? 'Return valid JSON only.' : String(error.message).replaceAll(key, '[redacted]').slice(0, 450);
-        if (round === 13) results.push({id, passed: false, firstPass: false, calls, repair});
+        rejected.push(repair);
+        if (round === 13) results.push({id, passed: false, firstPass: false, calls, rejected});
       }
     }
     console.log(JSON.stringify(results.at(-1)));
