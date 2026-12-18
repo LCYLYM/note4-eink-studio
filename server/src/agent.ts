@@ -90,7 +90,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let unknownUsage = task.usage_unknown ?? false;
   const initial = s.work(auth.id, task.work_id, auth.works);
   const serviceIds: string[] = task.service_ids ?? [];
-  const staticSystem = buildStaticSystemPrompt(initial.spec.kind);
+  let promptKind = initial.spec.kind;
+  let staticSystem = buildStaticSystemPrompt(promptKind);
   let messages: any[] = sanitizeMessages(task.context?.messages ?? []);
   const touched = new Set<string>(task.changed_service_ids ?? []);
   const canonical = {
@@ -102,7 +103,6 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
   let truncatedRetries = 0;
   let pasteGuardCount = 0;
-  let fgGuardCount = 0;
   let lastFailSig = '';
   let sameSigCount = 0;
   let lastFailErr = '';
@@ -173,8 +173,6 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     task.live_bytes = 0;
     delete task.error;
 
-    // Never overwrite messages[0] when valid — preserves KV prefix cache!
-    // Only seed/upgrade if empty or missing a system message (or legacy dynamic system prompt from pre-v2).
     if (initial.spec.js?.files && task.parent_id && !task.started_from_project_checkpoint) {
       messages = compactContext(staticSystem, canonical, initial, serviceIds, task.steps, messages, task.plan);
       task.started_from_project_checkpoint = true;
@@ -202,8 +200,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       ];
     } else if (messages[0]?.role !== 'system') {
       messages.unshift({role: 'system', content: staticSystem});
-    } else if (String(messages[0].content ?? '').includes('Canonical contract:')) {
-      // One-time migration off legacy dynamic system prompt so future turns hit prefix cache cleanly
+    } else if (messages[0].content !== staticSystem) {
       messages[0] = {role: 'system', content: staticSystem};
     }
 
@@ -220,6 +217,11 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       live();
       messages = sanitizeMessages(messages);
       const work = s.work(auth.id, task.work_id, auth.works);
+      if (work.spec.kind !== promptKind) {
+        promptKind = work.spec.kind;
+        staticSystem = buildStaticSystemPrompt(promptKind);
+        messages[0] = {role: 'system', content: staticSystem};
+      }
       const backends = userRuntime
         ? [{context_tokens: 131072, max_output_tokens: 16384}]
         : s.router.backends();
@@ -296,6 +298,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
       if (!msg.tool_calls?.length) {
         messages.push(msg);
+        let checkingJsEdit = false;
         try {
           const actual = s.work(auth.id, task.work_id, auth.works);
           const editedInThisTask = actual.rev !== initial.rev;
@@ -330,13 +333,12 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           // For pure Q&A (no edit made and no code block), don't fail the conversation if the user's pre-existing manual draft had an error
           let checked: any = null;
           if (editedInThisTask || latest.rev !== initial.rev || task.plan?.length) {
+            checkingJsEdit = latest.spec.kind === 'js';
             checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works);
             if (checked?.js && checked.js.finish_gate_passed === false) {
-              fgGuardCount = (fgGuardCount ?? 0) + 1;
-              if (fgGuardCount <= 2 || latest.spec.js?.files || task.plan) {
-                throw Error('Finish Gate layout check failed: ' + (checked.js.layout_errors ?? []).slice(0, 4).join(' | '));
-              }
+              throw Error('Finish Gate layout check failed: ' + (checked.js.layout_errors ?? []).slice(0, 4).join(' | '));
             }
+            checkingJsEdit = false;
           } else {
             checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works).catch(() => null);
           }
@@ -378,7 +380,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         } catch (e: any) {
           if (e?.pauseInsteadOfFail || e?.message === 'CANCELLED') throw e;
           live();
-          if (task.plan || initial.spec.js?.files || s.work(auth.id, task.work_id, auth.works).spec.js?.files) {
+          if (checkingJsEdit || task.plan || initial.spec.js?.files || s.work(auth.id, task.work_id, auth.works).spec.js?.files) {
             projectFailure = task.project_failure = trackProjectError(projectFailure, e.message);
           }
           messages.push({
