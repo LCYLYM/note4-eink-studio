@@ -64,6 +64,18 @@ try {
       ...(body === undefined ? {} : {headers: {'content-type': 'application/json'}, body: JSON.stringify(body)})}));
     return {status: result.status, body: await result.json()};
   }
+  for (const transport of ['wifi', 'usb']) {
+    const device_id = 'offline-ring-' + transport;
+    platform.put('device', {id: device_id, owner: auth.id, transport});
+    const route = '/devices/' + device_id + '/green-ring';
+    assert.deepEqual(await request(route), {status: 200,
+      body: {source: 'device', device_id, supported: false, reason: 'firmware_unsupported'}});
+    const blocked = await request(route + '/switch', 'POST', {});
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.code, 'GREEN_RING_UNSUPPORTED');
+  }
+  assert.equal((await request('/devices/unknown/green-ring')).status, 403);
+  assert.equal(platform.all('operation').length, 0);
   const imported = [];
   for (const item of packages) {
     const result = await request('/project-bundles', 'POST', {bundle: item.raw});

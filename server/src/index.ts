@@ -24,6 +24,7 @@ import {appendAgentRecovery,type AgentChangeset} from './agent-state';
 import {modelWork,textBytes,sanitizeMessages,workWriteReceipt} from './context';
 import {cleanupWork,archiveWork} from './work-maintenance';
 import {readJSON} from './http';
+import type {GreenRingSnapshot} from '../../shared/unified-app/offline-green-ring.mjs';
 import protocol from '../../shared/protocol.json';
 import {digest,inspectImage,newer} from './ota';
 import {NoteNext,type NoteNextEnv} from './note-next';
@@ -131,6 +132,16 @@ export class Platform {
  const b=await body();const requestId=r.headers.get('Idempotency-Key')??b.request_id;if(typeof requestId!=='string'||requestId.length>128)fail('Idempotency-Key required');const run=await this.hosted.start(grant.owner,grant.service_id,b.input??{},requestId);if(r.headers.get('Prefer')==='respond-async')return json(run,202);const final=await this.hosted.wait(run,r.signal);if(final.result_pruned)return json({state:final.state,run_id:final.id,error:'已执行，结果已清理；不会重发'},410);if(final.state!=='completed')return json({run_id:final.id,state:final.state,error:final.error},final.state==='unknown'?409:422);return new Response([204,205,304].includes(final.result.status)?null:JSON.stringify(final.result.body),{status:final.result.status,headers:{'Content-Type':'application/json','X-Note4-Run':final.id,'Access-Control-Expose-Headers':'X-Note4-Run'}});}
 
  const auth=await this.principal(r);const uid=auth.id;if(typeof uid!=='string'||!uid)fail('Unauthorized',401);this.accounts.rate('api:'+uid,LIMITS.request_per_minute);this.accounts.rate('api:platform',LIMITS.request_platform_per_minute);
+ if(p[1]==='devices'&&p[3]==='green-ring'){
+  if(auth.works)fail('Device operations not in work grant',403);
+  const d=this.get('device',p[2]);if(!d||d.owner!==uid)fail('Device unavailable',403);
+  if(p.length===4&&method==='GET'){
+   const snapshot:GreenRingSnapshot={source:'device',device_id:d.id,supported:false,reason:'firmware_unsupported'};
+   return json(snapshot);
+  }
+  if(p.length===5&&p[4]==='switch'&&method==='POST')problem('Offline green ring is not supported by this firmware',409,'GREEN_RING_UNSUPPORTED');
+  fail('Not found',404);
+ }
  if(p[1]==='admin'&&p[2]==='metrics'){if(auth.role!=='admin')fail('Admin required',403);if(!this.env.hostMetrics)fail('Host metrics unavailable',501);return json({...await this.env.hostMetrics!(),model_active:this.router.active,model_queued:this.router.queue.length,subscriptions:[...this.listeners.values()].reduce((n,set)=>n+set.size,0)});}
  if(p[1]==='capabilities')return json({...CAPABILITIES,service_templates:SERVICE_TEMPLATES});
  if(p[1]==='admin'&&p[2]==='model-runtime'&&method==='POST'){if(auth.role!=='admin')fail('Admin required',403);const b=await body();if(b.clear){this.ctx.storage.sql.exec("DELETE FROM records WHERE type='model_runtime' AND id='default'");this.router.resetHealth();return json({...this.router.describe(),status:this.router.configured()?'CONFIGURED':'UNCONFIGURED'});}const base_url=String(b.base_url??'').trim().replace(/\/+$/,''),model=String(b.model??'').trim(),existing=this.get('model_runtime','default'),api_key=String(b.api_key??'').trim()||existing?.api_key||'';if(!/^https?:\/\/.+/.test(base_url)||base_url.length>256)fail('请填写有效的 Base URL（如 https://api.deepseek.com/v1）');if(base_url.startsWith('http://')&&this.env.DEV_MODE!=='true')fail('线上环境需使用 https:// 地址');if(!model||model.length>120)fail('请填写模型名称');if(!api_key||api_key.length>512)fail('请填写 API Key');if(b.probe){const endpoint=base_url.endsWith('/chat/completions')?base_url:base_url+'/chat/completions';const doFetch=base_url.startsWith('http://')?fetch:(this.env.modelFetch??fetch);const res=await doFetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+api_key,'Content-Type':'application/json','User-Agent':'NOTE4-Platform/2.0.0'},body:JSON.stringify({model,messages:[{role:'user',content:'Reply OK'}],max_tokens:16,temperature:0}),signal:AbortSignal.timeout(15000)});if(!res.ok){const err:any=await readJSON(res,8192).catch(()=>({}));fail('模型连通测试失败（HTTP '+res.status+'）：'+String(err.error?.message??err.message??'请核对地址、Key 与模型名').slice(0,200),502);}}this.put('model_runtime',{id:'default',base_url,api_key,model,updated_at:now()});this.router.resetHealth();return json({...this.router.describe(),status:this.router.configured()?'CONFIGURED':'UNCONFIGURED'});}

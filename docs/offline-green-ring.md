@@ -8,6 +8,15 @@ identifiers; Studio revision numbers and device-local revision numbers are
 separate. `last_green_rev` is the selected local revision, not a Studio
 revision. Null slots are empty. `ring_version` is the durable generation.
 
+In the simulator, install verifies the artifact before writing. It fills
+the lowest empty slot, then evicts the oldest inactive slot. Switching
+preserves slot contents. The storage adapter writes a complete generation
+to the inactive bank, then reads it back. On reopen, the newest complete,
+verified generation wins; torn writes leave the prior active slot and its
+`last_green_rev` intact. This model assumes that the inactive bank can be
+written without affecting the other bank. App-owned runtime data is not
+part of this artifact journal and is not modified by a switch.
+
 ## Studio endpoints
 
 - `GET /api/devices/:id/green-ring` is owner-scoped. Currently it returns
