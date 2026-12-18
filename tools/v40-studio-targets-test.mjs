@@ -69,6 +69,8 @@ const named = {...record, evidence: {...record.evidence, checks: ['cold-start', 
 const oldStateOnly = {...named, evidence: {...named.evidence, checks: named.evidence.checks.slice(0, 3)}};
 assert.equal(targetEvidenceModel(oldStateOnly, dailyWork, 'next-zxa').passed, false, 'state-only proof cannot accept an unreadable Next screen');
 assert.equal(targetEvidenceModel(oldStateOnly, dailyWork, 'next-zxa').missing.length, 2);
+const oldLegacy = {...oldStateOnly, target: 'note4-nd4a', build: {...oldStateOnly.build, target: 'note4-nd4a'}, evidence: {...oldStateOnly.evidence, target: 'note4-nd4a', level: 'simulated'}};
+assert.equal(targetEvidenceModel(oldLegacy, dailyWork, 'note4-nd4a').passed, false, 'the same five-case contract applies to legacy replay');
 assert.equal(targetEvidenceModel(oldStateOnly, dailyWork, 'next-zxa').checks.filter(c => c.status === 'not_checked').length, 2, 'absent visual cases are visible, not silently omitted');
 assert.equal(targetEvidenceModel(named, dailyWork, 'next-zxa').passed, true);
 assert.equal(targetEvidenceModel({...named, evidence: {...named.evidence, checks: named.evidence.checks.map((c, i) => i ? c : {...c, status: 'fail'})}}, dailyWork, 'next-zxa').passed, false);

@@ -23,8 +23,7 @@ export function targetEvidenceModel(record, work, target) {
       evidence.work_id !== undefined && evidence.work_id !== work.id || !own(LEVELS, evidence.level) ||
       !matchingTargetRecord(build, work, target) || build.artifact?.digest !== evidence.digest) return null;
   const required = work.spec?.unified_project?.profile === 'daily-counter/v1' && ['simulated', 'browser_wasm'].includes(evidence.level)
-    ? ['daily-counter.cold-start', 'daily-counter.increment', 'daily-counter.undo'] : [];
-  if (work.spec?.unified_project?.profile === 'daily-counter/v1' && target === 'next-zxa' && evidence.level === 'browser_wasm') required.push('daily-counter.readable-content', 'daily-counter.visible-count-change');
+    ? ['daily-counter.cold-start', 'daily-counter.increment', 'daily-counter.undo', 'daily-counter.readable-content', 'daily-counter.visible-count-change'] : [];
   const missing = required.filter(id => !list(evidence.checks).some(check => check?.id === id));
   return {level: evidence.level, label: LEVELS[evidence.level], checks: [...list(evidence.checks), ...missing.map(id => ({id, status: 'not_checked'}))], missing,
     passed: Array.isArray(evidence.checks) && evidence.checks.length > 0 && evidence.checks.every(check => typeof check?.id === 'string' && check.status === 'pass') && required.every(id => evidence.checks.some(check => check.id === id && check.status === 'pass')),
@@ -66,6 +65,7 @@ export function targetToolbarHtml(state, context) {
 
 function unavailableReason(reason) {
   const labels = {WORK_TARGET_UNAVAILABLE: '当前工程不支持此目标；不进行 ES5 与 C++ 互转', NO_BUILD: '尚未构建此目标的当前版本',
+    BUILD_STALE: '绘制器已更新，请重新构建当前目标',
     NO_NATIVE_EVIDENCE: '尚无该版本的实体设备验证', CHECKS_BLOCKED: '检查存在阻断项',
     TOOLCHAIN_UNAVAILABLE: '当前服务未配置目标工具链', TOOLCHAIN_MISMATCH: '工具链版本不匹配，不使用替代版本构建',
     TARGET_DISABLED: '当前服务未启用此目标', PREVIEW_RUNTIME_UNAVAILABLE: '当前服务未提供此目标的预览执行器', REPLAY_FAILED: '此目标的预览回放未通过',
