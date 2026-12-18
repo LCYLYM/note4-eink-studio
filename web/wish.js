@@ -196,26 +196,39 @@ function renderSuggestions(panel, suggestions) {
   panel.append(group);
 }
 
-function renderHistory(panel, state) {
+function renderHistory(panel, state, wish) {
   if (!state.green_revisions.length) return;
   const group = node('div');
   group.className = 'history';
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', '本机版本');
+  const note = node('p', '请先采用或清除未提交的修改。');
+  note.hidden = true;
+  group.append(note);
+  const controls = [];
   for (const {rev} of state.green_revisions) {
     const row = node('div');
     row.className = 'history-row';
     row.append(node('span', '版本 ' + rev));
     const compare = command('对比', 'COMPARE_REV', {}, {rev});
+    controls.push({button: compare, blocked: false});
     compare.setAttribute('aria-label', '对比版本 ' + rev);
     if (rev === state.last_green_rev) row.append(node('span', '当前'), compare);
     else {
       const restore = command('切换', 'SWITCH_REV', {disabled: !state.canSwitchRevision}, {rev});
+      controls.push({button: restore, blocked: !state.canSwitchRevision});
       restore.setAttribute('aria-label', '切换到版本 ' + rev);
       row.append(compare, restore);
     }
     group.append(row);
   }
+  const update = () => {
+    const dirty = !!wish && wish.value !== wish.defaultValue;
+    for (const {button, blocked} of controls) button.disabled = blocked || dirty;
+    note.hidden = !dirty;
+  };
+  wish?.addEventListener('input', update);
+  update();
   panel.append(group);
 }
 
@@ -295,16 +308,19 @@ function render(state) {
       command('改用写', 'SWITCH_TO_WRITE'), command('取消', 'CANCEL')));
   } else if (state.phase === 'draft') {
     let applyWish = () => true;
+    let wish;
     if (manual) renderManual(panel, state);
     else {
       const title = state.draft.components.find(c => c.type === 'header').text;
-      const wish = input(title);
+      wish = input(title);
+      wish.defaultValue = title;
       wish.addEventListener('keydown', event => {
         if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
         const completion = agent.completeSuggestion(wish.value === title ? '' : wish.value);
         if (completion === null || completion === wish.value) return;
         event.preventDefault();
         wish.value = completion;
+        wish.dispatchEvent(new Event('input'));
       });
       applyWish = () => wish.value === title ||
         !send('WISH', {text: wish.value}).error;
@@ -316,7 +332,7 @@ function render(state) {
     }), command('取消', 'CANCEL'), button('预览', () => {
       if (applyWish()) send('PREVIEW');
     }, {className: 'primary'})));
-    renderHistory(panel, state);
+    renderHistory(panel, state, wish);
   } else if (state.phase === 'preview') {
     renderPreview(panel, state);
   } else if (state.phase === 'saved' || state.phase === 'restored') {

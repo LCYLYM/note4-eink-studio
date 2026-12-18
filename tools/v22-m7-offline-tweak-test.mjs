@@ -163,6 +163,7 @@ try {
   const page = new Element('main');
   const find = (tag, root = page) => [...(root.tag === tag ? [root] : []),
     ...root.children.flatMap(child => child instanceof Element ? find(tag, child) : [])];
+  const versionControl = label => find('button').find(el => el.attrs.get('aria-label') === label);
   const click = (text, attribute) => {
     const el = find('button').find(button => attribute ? button.attrs.get(attribute) === text : button.children.includes(text));
     assert.ok(el && !el.disabled, text);
@@ -185,9 +186,20 @@ try {
     assert.deepEqual(find('button').map(button => button.children.at(-1)), ['说', '写']);
     click('写');
     let input = find('input')[0];
+    const compare = '对比版本 3', restore = '切换到版本 3';
+    const editWish = value => { input.value = value; input.dispatchEvent(new Event('input')); };
+    editWish('尚未提交的愿望');
+    assert.equal(versionControl(compare).disabled, true);
+    assert.equal(versionControl(restore).disabled, true);
+    assert.equal(input.value, '尚未提交的愿望');
+    assert.equal(saved, 0);
+    editWish(input.defaultValue);
+    assert.equal(versionControl(compare).disabled, false);
+    assert.equal(versionControl(restore).disabled, false);
     assert.equal(tab(input, {shiftKey: true}), false);
     assert.equal(tab(input), true);
     assert.equal(input.value, '目标加一杯');
+    assert.equal(versionControl(compare).disabled, true);
     assert.equal(tab(input), false);
     find('form')[0].dispatchEvent(new Event('submit', {cancelable: true}));
     click('目标减一杯');
