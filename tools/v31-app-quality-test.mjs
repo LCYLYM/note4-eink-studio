@@ -126,6 +126,13 @@ try {
 
   if (stage && !live) {
     const valid = layout('计时', 'display_lg');
+    if (repo === resolve(here)) {
+      const iconBudget = structuredClone(valid);
+      iconBudget.screens[0].components[2] = {...iconBudget.screens[0].components[2], kind: 'icon', icon: 'plus'};
+      assert.equal(api.validateAppLayout(iconBudget).screens[0].components[2].text, undefined);
+      iconBudget.screens[0].components[2].y = 270;
+      assert.throws(() => api.validateAppLayout(iconBudget), /inside the footer region/);
+    }
     for (const [edit, error] of [
       [spec => { spec.screens[0].components[1].w = 390; }, /fit x=16..384/],
       [spec => { spec.screens[0].components[1].y = 89; }, /2px grid/],

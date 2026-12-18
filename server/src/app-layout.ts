@@ -33,7 +33,7 @@ const schema = z.object({
 
 export const APP_LAYOUT_TOOL = {
   name: 'layout_spec',
-  description: 'Plan one main board per screen, e.g. screens:[{id:"main",components:[{kind:"board",region:"main",x:16,y:48,w:368,h:204,purpose:"Main content"}],actions:[{input:"ok",target:"main",primary:true}]}]. Use up/down/ok for round trips. Declare only visible changes. Optional tap: x/y/w/h ≥40×40. Even grid: x=16..384; header/main/footer y=16/48/252/284.',
+  description: 'Plan one main board per screen, e.g. screens:[{id:"main",components:[{kind:"board",region:"main",x:16,y:48,w:368,h:204,purpose:"Main content"}],actions:[{input:"ok",target:"main",primary:true}]}]. Draw icons inside the board later, not as separate components. Use up/down/ok for round trips. Declare only visible changes. Optional tap: x/y/w/h ≥40×40. Even grid: x=16..384; header/main/footer y=16/48/252/284.',
   parameters: {
     type: 'object', required: ['screens'], additionalProperties: false,
     properties: {
@@ -98,7 +98,7 @@ export function validateAppLayout(value: unknown): AppLayout {
       if (screen.components.slice(0, index).some(prev =>
         item.x < prev.x + prev.w && prev.x < item.x + item.w && item.y < prev.y + prev.h && prev.y < item.y + item.h
       )) throw Error(`${here}: overlaps an earlier component; split the available region`);
-      if (item.kind === 'icon' && item.text) throw Error(`${here}: use a primitive icon or declare a separate short text label`);
+      if (item.kind === 'icon') delete item.text;
       if (['title', 'metric', 'list', 'action'].includes(item.kind) && !item.text) throw Error(`${here}: supply font, chars and lines text budgets`);
       const min = kitMin[item.kind];
       if (min && (item.w < min[0] || item.h < min[1])) throw Error(`${here}: allow at least ${min[0]}×${min[1]} px for the SDK component`);
