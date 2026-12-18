@@ -10,6 +10,7 @@ adapters may omit it; keep the current UI fallback.
 | --- | --- |
 | `round` | Current model call number (0 before the first call). |
 | `context.{used_tokens,budget_tokens,compactions,pinned}` | Estimated input usage and limit in tokens for the round, cumulative compactions, and whether project memory was pinned. |
+| `context.deduped_tokens?` | Estimated tokens saved in this round's retained window by replacing older identical read receipts with short markers. The latest full receipt and all tool-call IDs remain in the model window. |
 | `wiki.{revision,files,has_notes}` | Revision represented by the pinned wiki, manifest file count, and whether project notes exist. |
 | `project_wiki` | Durable wiki snapshot: `revision`, `purpose` (work title), `documents[]` with `path,bytes`, `files[]` with `path,role,bytes,hash,last_changed_round?`, and `last_green_rev?`. For a virtual project without an active task, use `project_wiki` on `GET /api/works/:id`. |
 | `plan[]` | Same step objects as existing `task.plan`: `id,title,verify_case,status,verified_rev?`, plus optional human-readable `acceptance`. Use `verify_case` when `acceptance` is absent. |
@@ -25,6 +26,13 @@ completed and failed. See [AgentState](../server/src/agent-state.ts) for types.
 File hashes are opaque content fingerprints. An absent `last_changed_round`
 means the file change wasn't attributed to an Agent round.
 JavaScript files may include up to 12 top-level `symbols`, not their source.
+Virtual-project wikis may include up to 24 `contracts` with
+`{kind,from,to,line,symbol?}` describing cross-file ES5 globals, virtual file
+references, and store reader/writer links. Store keys and values are not
+included. Atomic changesets check for references to removed project symbols or
+files and store readers left without their previous writer before the WASM
+gate. This is static analysis of shared ES5 globals and statically identifiable
+paths and keys, not a resolver for computed references or external modules.
 The snapshot has at most 12 files/documents and 12 recovery events. It does not
 include prompts, project file bodies, tool arguments, or credentials.
 

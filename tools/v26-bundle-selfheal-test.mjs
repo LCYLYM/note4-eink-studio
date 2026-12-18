@@ -298,6 +298,75 @@ try {
   assert.deepEqual(JSON.parse((await stream.text()).trim().slice(6)).agent_state, atomic.agent_state);
   console.log('ok Agent changesets: reject partial/stale edits, commit one revision, roll back, and expose bounded poll/SSE state');
 
+  const weakWork = platform.save(auth.id, {...coordinated.spec, js: {...coordinated.spec.js, files: {
+    ...coordinated.spec.js.files,
+    'logic.js': coordinated.spec.js.files['logic.js'] + '\nfunction remember(){store.set("paint_slot", "1");}',
+    'ui.js': coordinated.spec.js.files['ui.js'] + '\nfunction restore(){return store.get("paint_slot");}',
+    'project.md': '# Purpose\nSee [reference](./guide.md).',
+    'guide.md': 'Paint the same area.',
+  }}});
+  const weakRef = {work_id: weakWork.id, base_rev: weakWork.rev};
+  const weakTool = (name, args) => ({role: 'assistant', tool_calls: {name, args}});
+  const weakChanges = (changes) => weakTool('apply_changeset', {...weakRef, changes});
+  const weakUi = weakWork.spec.js.files['ui.js'];
+  const weakTurns = [
+    weakTool('apply_changeset', '{"work_id":'),
+    weakTool('apply_changeset', {...weakRef, edits: {file: 'ui.js', op: 'edit', find: 'paint()', content: 42}}),
+    weakTool('ReadFile', '```json\n' + JSON.stringify({work: weakWork.id, rev: String(weakWork.rev), file: 'ui.js'}).replace(/}$/, ',}') + '\n```'),
+    toolTurn('again', 'read_file', {...weakRef, path: 'ui.js'}),
+    weakChanges([editPaint]),
+    weakChanges([{path: 'guide.md', action: 'remove'}]),
+    weakChanges([{path: 'logic.js', action: 'edit', old: 'store.set("paint_slot"', new: 'store.set("paint_v2"'}]),
+    weakTool('Apply-Changeset', {workId: weakWork.id, revision: String(weakWork.rev), operations: [
+      {file: 'logic.js', op: 'edit', find: weakWork.spec.js.files['logic.js'],
+        content: weakWork.spec.js.files['logic.js'].replace('function paint()', 'function draw()')},
+      {file: 'ui.js', op: 'edit', find: weakUi, content: weakUi.replaceAll('paint()', 'draw()')},
+    ]}),
+    textTurn('已同步并验证。'),
+  ];
+  let weakCalls = 0;
+  const weakProvider = new Platform(storage.ctx, {DEV_MODE: 'true', MODEL_NAME: 'weak-model',
+    MODEL_BASE_URL: 'https://example.test/v1', MODEL_API_KEY: 'test-only-key', modelFetch: async (_url, init) => {
+      const i = weakCalls++;
+      const payload = JSON.parse(init.body);
+      const conversation = payload.messages.map(message => message.content).join('\n');
+      assert.equal(weakProvider.work(auth.id, weakWork.id).rev, weakWork.rev + Number(i === 8));
+      if (i === 1) assert.match(conversation, /apply_changeset contains invalid or incomplete JSON/);
+      if (i === 2) {
+        assert.match(conversation, /apply_changeset.changes\[0\].new must be string/);
+        assert.deepEqual(payload.tools.map(tool => tool.function.name), ['read_file', 'check_work', 'apply_changeset']);
+      }
+      if (i === 4) {
+        const reads = payload.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content));
+        assert.equal(reads.filter(receipt => receipt.duplicate).length, 1);
+        assert.equal(reads.filter(receipt => receipt.text === weakUi).length, 1);
+        assert.ok(weakProvider.get('task', 'weak-provider').agent_state.context.deduped_tokens > 0);
+      }
+      if (i === 5) assert.match(conversation, /ui\.js:1: still calls removed project symbol paint from logic\.js/);
+      if (i === 6) assert.match(conversation, /project\.md:2: still references removed project file guide\.md/);
+      if (i === 7) {
+        assert.match(conversation, /ui\.js:4: reads a store key no longer written by logic\.js/);
+        const {name, args} = weakTurns[i].tool_calls;
+        const frame = {choices: [{delta: {tool_calls: [{index: 0, function: {name, arguments: args}}]}, finish_reason: 'tool_calls'}],
+          usage: {total_tokens: 90}};
+        return new Response('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n',
+          {headers: {'content-type': 'text/event-stream'}});
+      }
+      assert.ok(weakTurns[i], 'unexpected weak-model round ' + i);
+      return Response.json({choices: [{message: weakTurns[i]}], usage: {total_tokens: 90}});
+    }});
+  const weakTask = {id: 'weak-provider', owner: auth.id, ...weakRef, message: '重命名绘制接口并保持所有调用同步', state: 'queued', steps: []};
+  weakProvider.put('task', weakTask);
+  await runAgent(weakProvider, weakTask, auth);
+  assert.equal(weakTask.state, 'completed', weakTask.error);
+  assert.equal(weakCalls, weakTurns.length);
+  assert.equal(weakProvider.work(auth.id, weakWork.id).last_green_rev, weakWork.rev + 1);
+  assert.deepEqual(weakTask.agent_state.project_wiki.contracts.map(({kind, from, to, symbol}) => [kind, from, to, symbol]), [
+    ['symbol', 'ui.js', 'logic.js', 'draw'], ['store', 'ui.js', 'logic.js', undefined], ['file', 'project.md', 'guide.md', undefined],
+  ]);
+  assert.doesNotMatch(JSON.stringify(weakTask.agent_state), /paint_slot/);
+  console.log('ok Weak provider: malformed calls recover with focused tools; duplicate reads shrink; broken contracts cannot save; coordinated rename reaches green');
+
   let requests = 0;
   platform.put('task', {...atomicTask, state: 'running', agent_state: {...atomic.agent_state,
     changeset: {...atomic.agent_state.changeset, status: 'checking', revision: undefined}}});

@@ -1,30 +1,9 @@
 import {projectTree} from '../../shared/unified-app/virtual-project.mjs';
 import {modelWork, redactReply, sanitizeMessages, textBytes, toolReceipt} from './context';
 import type {AgentWiki} from './agent-state';
-import {virtualSymbols} from './agent-symbols';
+import {virtualSymbols, wikiContracts} from './agent-symbols';
 
 export const estimate = (value: unknown) => Math.ceil(textBytes(value) / 2) + 128;
-
-export function normalizeModelMessage(raw: any) {
-  if (!raw || (raw.role && raw.role !== 'assistant') ||
-      (raw.content != null && typeof raw.content !== 'string') ||
-      (raw.tool_calls != null && !Array.isArray(raw.tool_calls))) return;
-  const calls = raw.tool_calls ?? [];
-  const ids = new Set<string>();
-  const tool_calls = [];
-  for (const call of calls) {
-    const id = call?.id;
-    const fn = call?.function;
-    if (typeof id !== 'string' || !id || id.length > 128 || ids.has(id) ||
-        typeof fn?.name !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(fn.name)) return;
-    ids.add(id);
-    const args = typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments ?? {});
-    tool_calls.push({id, type: 'function', function: {name: fn.name, arguments: args}});
-  }
-  const message = {role: 'assistant', content: raw.content ?? '', ...(tool_calls.length ? {tool_calls} : {}),
-    ...(typeof raw.reasoning_content === 'string' ? {reasoning_content: raw.reasoning_content} : {})};
-  return textBytes(message) <= 524288 ? message : undefined;
-}
 
 function fileRole(path: string) {
   if (path === 'project.md') return 'project notes';
@@ -40,13 +19,14 @@ function fileRole(path: string) {
 export async function projectWiki(work: any, prior?: AgentWiki, round?: number, priorFiles?: Record<string, string>): Promise<AgentWiki | undefined> {
   const files = work.spec.js?.files;
   if (!files) return;
-  if (prior && prior.revision === work.rev && prior.last_green_rev === work.last_green_rev) return prior;
+  if (prior?.contracts && prior.revision === work.rev && prior.last_green_rev === work.last_green_rev) return prior;
   const tree = projectTree(files);
   return {
     revision: work.rev,
     purpose: redactReply(work.spec.title).slice(0, 120),
     last_green_rev: work.last_green_rev,
     documents: tree.files.filter(file => file.path.endsWith('.md')),
+    contracts: prior && prior.revision === work.rev && prior.contracts ? prior.contracts : wikiContracts(files),
     files: await Promise.all(tree.files.map(async file => {
       const prev = prior?.files.find(item => item.path === file.path);
       if (prev && priorFiles?.[file.path] === files[file.path]) return prev;
@@ -73,6 +53,31 @@ function groups(transcript: any[]) {
     else if (message.role !== 'system') out.push([message]);
   }
   return out;
+}
+
+function dedupeReceipts(blocks: any[][]) {
+  const seen = new Set<string>();
+  const readTools = new Set(['read_file', 'get_work', 'get_template', 'discover_capabilities']);
+  let bytes = 0;
+  const compact = blocks.map(block => block.slice());
+  for (let i = compact.length - 1; i >= 0; i--) {
+    const [head, ...results] = compact[i];
+    for (let j = results.length - 1; j >= 0; j--) {
+      const call = head.tool_calls[j].function;
+      const receipt = json(results[j].content);
+      if (!readTools.has(call.name) || !receipt || receipt.ok === false || receipt.error) continue;
+      const signature = JSON.stringify([call.name, call.arguments, results[j].content]);
+      if (seen.has(signature)) {
+        const content = JSON.stringify({ok: true, duplicate: true, result: 'Identical result is retained in the later call with the same arguments.'});
+        const saved = textBytes(results[j].content) - textBytes(content);
+        if (saved > 0) {
+          bytes += saved;
+          compact[i][j + 1] = {...results[j], content};
+        }
+      } else seen.add(signature);
+    }
+  }
+  return {messages: compact.flat(), saved: Math.floor(bytes / 2)};
 }
 
 function summarize(blocks: any[][], previous: Summary = []): Summary {
@@ -112,9 +117,9 @@ export function boundToolResult(result: any, maxBytes = 16384) {
   return safe;
 }
 
-export function buildAgentRound({system, work, wiki, transcript, summary, requirements, hints, plan, services, budget, tools, restart}:
+export function buildAgentRound({system, work, wiki, transcript, summary, requirements, hints, plan, services, budget, tools, restart, correctionHint}:
   {system: string; work: any; wiki?: AgentWiki; transcript: any[]; summary?: Summary; requirements: any[];
-    hints: Record<string, unknown>; plan?: unknown; services: string[]; budget: number; tools: any[]; restart?: boolean}) {
+    hints: Record<string, unknown>; plan?: unknown; services: string[]; budget: number; tools: any[]; restart?: boolean; correctionHint?: string}) {
   const blocks = groups(transcript);
   let memory = summary;
   if (restart) memory = summarize(blocks.splice(0), memory);
@@ -122,22 +127,25 @@ export function buildAgentRound({system, work, wiki, transcript, summary, requir
   const pinned = requirements.slice(-12, -1).map(item => String(item?.text ?? '').trim().replace(/\s+/g, ' ').slice(0, 320)).filter(Boolean);
   const current = modelWork(work);
   const frame = wiki && {purpose: wiki.purpose, files: wiki.files.map(({path, role, bytes, symbols}) => ({path, role, bytes, symbols})),
+    contracts: wiki.contracts,
     project_md: work.spec.js.files['project.md'] ?? '', last_green_rev: wiki.last_green_rev,
     contract: 'ES5 files share one global scope; preserve shared APIs and locked Playtest regressions.'};
   if (frame) delete current.spec.js.project;
   const prefix = {source: wiki ? 'project-checkpoint' : 'persistent-checkpoint',
     work_id: work.id, rev: work.rev, request, pinned_requirements: pinned, current_work: current,
     project: frame, service_ids: services, plan};
+  let receipts = dedupeReceipts(blocks);
   const payload = (extra: Record<string, unknown>, snapshot: object) => [
-    {role: 'system', content: system},
+    {role: 'system', content: correctionHint ? system + '\n' + correctionHint : system},
     {role: 'user', content: JSON.stringify({...prefix, ...extra, current_work: snapshot, earlier_history: memory})},
-    ...blocks.flat(),
+    ...receipts.messages,
   ];
   let messages = payload(hints, current);
   let compacted = false;
   while (blocks.length && estimate({messages, tools}) > budget) {
     memory = summarize([blocks.shift()!], memory);
     compacted = true;
+    receipts = dedupeReceipts(blocks);
     messages = payload(hints, current);
   }
   if (estimate({messages, tools}) > budget) messages = payload({}, {id: work.id, rev: work.rev, title: work.spec.title, kind: work.spec.kind});
@@ -145,5 +153,5 @@ export function buildAgentRound({system, work, wiki, transcript, summary, requir
     memory = undefined;
     messages = payload({}, {id: work.id, rev: work.rev, title: work.spec.title, kind: work.spec.kind});
   }
-  return {messages, memory, transcript: blocks.flat(), compacted, used: estimate({messages, tools})};
+  return {messages, memory, transcript: blocks.flat(), compacted, used: estimate({messages, tools}), deduped: receipts.saved};
 }
