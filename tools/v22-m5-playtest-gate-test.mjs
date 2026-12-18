@@ -111,8 +111,23 @@ try {
   }
   const check = await platform.checkWork(auth.id, work.id, work.rev);
   assert.deepEqual(check.js.regression_cases, ['score-and-inputs']);
+  for (const [verify_case, error] of [
+    ['missing', /Unknown plan verify_case: missing/],
+    ['exploratory', /Playtest verify_case exploratory failed at step 1: Playtest state mismatch: score/],
+  ]) {
+    const rejected = await round('verify-' + verify_case, [
+      {name: 'plan', args: {steps: [{id: 'baseline', title: '设置基线', verify_case}]}},
+      {name: 'plan_step', args: {id: 'baseline', action: 'start', base_rev: work.rev}},
+      {name: 'plan_step', args: {id: 'baseline', action: 'verify', base_rev: work.rev}},
+      '已验证。', '已验证。', '已验证。',
+    ]);
+    assert.equal(rejected.state, 'paused', rejected.error);
+    assert.equal(rejected.plan[0].status, 'doing');
+    assert.match(rejected.steps.find(s => s.tool === 'plan_step' && s.result.ok === false).result.error, error);
+    assert.equal(platform.work(auth.id, work.id).last_green_rev, undefined);
+  }
   const plan = await round('verify', [
-    {name: 'plan', args: {steps: [{id: 'baseline', title: '设置基线', verify_case: '分数不回退'}]}},
+    {name: 'plan', args: {steps: [{id: 'baseline', title: '设置基线', verify_case: 'score-and-inputs'}]}},
     {name: 'plan_step', args: {id: 'baseline', action: 'start', base_rev: work.rev}},
     {name: 'plan_step', args: {id: 'baseline', action: 'verify', base_rev: work.rev}},
     '已验证。',

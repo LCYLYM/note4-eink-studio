@@ -4,14 +4,16 @@ import {JS_TEMPLATES, pickTemplate} from './js-templates';
 import {suggestPublicApiHint} from './public-apis';
 import {modelWork, toolReceipt, compactContext, sanitizeMessages, redactReply, textBytes, projectReceipts} from './context';
 import {advancePlan, createPlan, trackProjectError, validateSuggestions} from './project-agent';
+import {parsePlaytestSuite} from './playtest';
+import {runPlaytest} from './vm-check';
 
 const enc = new TextEncoder();
 const estimate = (v: any) => Math.ceil(enc.encode(JSON.stringify(v)).length / 2) + 128;
 const projectTools = [
-  {name: 'plan', description: 'For a complex JS app, define at most six ordered steps before editing. Maintain project.md with goals, invariants and verified milestones.',
+  {name: 'plan', description: 'Define at most six ordered steps. Set verify_case to a case ID in tests/playtest.json (the case can be added later). Only legacy single-file apps may use finish_gate instead. Maintain project.md with goals, invariants and verified milestones.',
     parameters: {type: 'object', properties: {steps: {type: 'array', maxItems: 6, items: {type: 'object',
       properties: {id: {type: 'string'}, title: {type: 'string'}, verify_case: {type: 'string'}}, required: ['id', 'title', 'verify_case']}}}, required: ['steps']}},
-  {name: 'plan_step', description: 'Start the next pending step, or verify the active step at the current revision using the WASM gate. Supply up to three short next_suggestions on the final step.',
+  {name: 'plan_step', description: 'Start the next pending step, or verify the active step with the WASM gate and its named Playtest case at the current revision. Supply up to three short next_suggestions on the final step.',
     parameters: {type: 'object', properties: {id: {type: 'string'}, action: {enum: ['start', 'verify']}, base_rev: {type: 'integer'},
       next_suggestions: {type: 'array', maxItems: 3, items: {type: 'string', maxLength: 14}}}, required: ['id', 'action', 'base_rev']}},
   {name: 'next_suggestions', description: 'Propose up to three actions of at most 14 characters for the next green revision, without editing it.',
@@ -368,11 +370,20 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 const plan = advancePlan(task.plan, args.id, args.action, true);
                 if (args.action === 'verify') {
                   const suggestions = args.next_suggestions === undefined ? task.next_suggestions : validateSuggestions(args.next_suggestions);
+                  const step = plan.find(step => step.id === args.id)!;
+                  const files = current.spec.js?.files;
+                  const test = parsePlaytestSuite(files?.['tests/playtest.json']).find(test => test.id === step.verify_case);
+                  if (!test && (files || step.verify_case !== 'finish_gate')) throw Error('Unknown plan verify_case: ' + step.verify_case);
                   const report = await s.checkWork(auth.id, current.id, current.rev, auth.works);
                   if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
+                  if (test && !report.js?.regression_cases?.includes(test.id)) {
+                    live();
+                    const outcome = await runPlaytest(current.spec, test.steps);
+                    if (!outcome.ok) throw Error('Playtest verify_case ' + test.id + ' failed at step ' + outcome.failed_step + ': ' + outcome.error);
+                  }
                   live();
                   const green = await s.recordProjectGate(auth.id, current.id, current.rev, auth.works, 'green',
-                    plan.find(step => step.id === args.id)!.title, finishGateSummary(report), suggestions);
+                    step.title, (test ? 'Playtest verify_case passed: ' + test.id + '; ' : '') + finishGateSummary(report), suggestions);
                   task.last_green_rev = green.rev;
                   delete task.project_failure;
                   projectFailure = undefined;

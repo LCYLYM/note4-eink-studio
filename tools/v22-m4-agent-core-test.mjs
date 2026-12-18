@@ -15,7 +15,7 @@ const files = {
   'project.md': '守住分数规则\n',
   'state.js': 'var score = levels.length * 10;',
   'data.json': '{"multiplier":2, "separator":"\u2028"}',
-  'tests/playtest.json': '{}',
+  'tests/playtest.json': '{"cases":[{"id":"cold-start","regression":false,"steps":[{"type":"key","key":"ok"}]}]}',
 };
 const legacy = 'function on_start(){}\r\nfunction on_key(k){}';
 assert.equal(bundleProject({source: legacy}).source, legacy);
@@ -109,7 +109,7 @@ try {
   assert.doesNotMatch(compacted[1].content, /discard|function on_start/);
   console.log('ok compaction: byte-stable system, current project.md/tree, four receipts and last regression only');
 
-  const steps = [{id: 'logic', title: '关卡逻辑', verify_case: '冷启动绘制'}];
+  const steps = [{id: 'logic', title: '关卡逻辑', verify_case: 'cold-start'}];
   const plan = createPlan(steps);
   assert.equal(plan[0].status, 'pending');
   const doing = advancePlan(plan, 'logic', 'start');
@@ -159,6 +159,7 @@ try {
   assert.equal(current().last_green_rev, greenRev);
   assert.equal(green.parent_rev, greenRev - 1);
   assert.deepEqual(green.next_suggestions, suggestions);
+  assert.match(green.playtest_summary, /Playtest verify_case passed: cold-start/);
   assert.equal(green.files_hash, await hashProjectFiles({files: edited}));
   const draft = await runRound('draft-task', [
     tool('edit_file', {work_id: work.id, base_rev: greenRev, path: 'ui.js', old: 'ui.rect(', new: 'missingFunction('}),
