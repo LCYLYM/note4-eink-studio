@@ -7,6 +7,7 @@ import {boundToolResult, buildAgentRound} from './agent-round';
 import {normalizeModelMessage} from './agent-message';
 import {prepareChangeset} from './agent-changeset';
 import {previewProjectRepair} from './agent-repair';
+import {agentProjectSdk, previewAgentSdkMigration, validateAgentSdkWrite} from './agent-sdk';
 import {ProjectContractError} from './agent-symbols';
 import {appendAgentRecovery, type AgentState} from './agent-state';
 import {newFollowUp} from './agent-follow-up';
@@ -19,6 +20,9 @@ import {STARTER_JS} from './compiler';
 import {APP_LAYOUT_TOOL, validateAppLayout} from './app-layout';
 
 const projectTools = [
+  {name: 'preview_sdk_migration', description: 'Inspect migration of the exact saved JS revision to the current NOTE4 SDK. Returns local evidence and compatibility guidance; never saves or grants approval.',
+    parameters: {type: 'object', properties: {work_id: {type: 'string'}, base_rev: {type: 'integer'}, to_abi: {type: 'integer'}},
+      required: ['work_id', 'base_rev', 'to_abi']}},
   {name: 'plan', description: 'Define at most six ordered steps. Set verify_case to a case ID in tests/playtest.json (the case can be added later). Only legacy single-file apps may use finish_gate instead. Maintain project.md with goals, invariants and verified milestones.',
     parameters: {type: 'object', properties: {steps: {type: 'array', maxItems: 6, items: {type: 'object',
       properties: {id: {type: 'string'}, title: {type: 'string'}, verify_case: {type: 'string'}, acceptance: {type: 'string', maxLength: 160}}, required: ['id', 'title', 'verify_case']}}}, required: ['steps']}},
@@ -118,9 +122,11 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let summary = task.context?.summary;
   let restart = !!initial.spec.js?.files && !!task.parent_id && !task.is_resume && !task.started_from_project_checkpoint;
   const agentState: AgentState = task.agent_state ??= {round: calls, recovery: []};
+  let pinnedSdk = (task.context?.sdk ?? agentState.sdk ?? agentState.project_wiki?.sdk) as AgentState['sdk'];
   const recovery = (kind: AgentState['recovery'][number]['kind'], code?: string) => appendAgentRecovery(agentState, kind, calls, code);
   const refreshWiki = async (work: any, round?: number) => {
     const wiki = await s.getProjectWiki(work, round);
+    if (agentState.sdk_migration?.target.revision !== work.rev) delete agentState.sdk_migration;
     agentState.project_wiki = wiki;
     agentState.wiki = wiki && {revision: wiki.revision, files: wiki.files.length,
       has_notes: wiki.documents.some((doc: {path: string}) => doc.path === 'project.md')};
@@ -197,7 +203,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       model_calls: calls,
       service_ids: serviceIds,
       changed_service_ids: [...touched],
-      context: {messages: sanitizeMessages(messages), summary},
+      context: {messages: sanitizeMessages(messages), summary, sdk: pinnedSdk},
       checkpoint: {
         canonical,
         work_rev: revision,
@@ -241,6 +247,14 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     while (calls < AGENT_LIMITS.max_calls && tools < AGENT_LIMITS.max_tools) {
       live();
       const work = s.work(auth.id, task.work_id, auth.works);
+      const roundSdk = agentProjectSdk(work.spec);
+      if (pinnedSdk && JSON.stringify(pinnedSdk) !== JSON.stringify(roundSdk)) {
+        messages = [];
+        summary = undefined;
+        recovery('resumed', 'SDK_CONTEXT_REBUILT');
+        delete agentState.sdk_migration;
+      }
+      agentState.sdk = pinnedSdk = roundSdk;
       if (work.spec.kind !== promptKind) {
         promptKind = work.spec.kind;
         staticSystem = buildStaticSystemPrompt(promptKind);
@@ -352,6 +366,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       task.live_reply = '';
       task.live_tool = '';
       task.live_bytes = 0;
+      if (JSON.stringify(roundSdk) !== JSON.stringify(agentProjectSdk(s.work(auth.id, task.work_id, auth.works).spec))) {
+        continue;
+      }
       let msg: ReturnType<typeof normalizeModelMessage>;
       try {
         msg = normalizeModelMessage(data?.choices?.[0]?.message, offered, focused ? 1 : AGENT_LIMITS.tools_per_reply);
@@ -410,7 +427,6 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             if (checked?.js && checked.js.finish_gate_passed === false) {
               throw finishError('Finish Gate layout check failed: ' + (checked.js.layout_errors ?? []).slice(0, 4).join(' | '), ...(checked.js.fix_hints ?? []));
             }
-            if (checked?.js?.fix_hints?.length) throw finishError('Replace deprecated SDK APIs before finishing.', ...checked.js.fix_hints);
             checkingJsEdit = false;
           } else {
             checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works, undefined, task.layout_spec).catch(() => null);
@@ -497,12 +513,24 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             const args = JSON.parse(call.function.arguments);
             callSig = call.function.name + ':' + JSON.stringify(args);
             if (args.work_id && args.work_id !== task.work_id) throw Error('TASK_SCOPE');
+            const liveSdk = agentProjectSdk(s.work(auth.id, task.work_id, auth.works).spec);
+            if (roundSdk && JSON.stringify(roundSdk) !== JSON.stringify(liveSdk)) {
+              throw Object.assign(Error('SDK target changed during this round; rebuild context and retry.'), {code: 'SDK_CONTEXT_STALE'});
+            }
             if (args.service_id && !serviceIds.includes(args.service_id)) {
               throw Error('To create a new service OMIT service_id and base_rev; the server generates the ID. Updates require a returned service_id.');
             }
             if (call.function.name === APP_LAYOUT_TOOL.name) {
               task.layout_spec = validateAppLayout(args);
               result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write minimal ES5 now. Copy only the relevant n4Icon example, not the whole SDK. Each declared key must visibly change its starting frame immediately. Return the actual screen ID in on_playtest_state. Check once; hints do not block finishing.'};
+            } else if (call.function.name === 'preview_sdk_migration') {
+              const current = s.work(auth.id, task.work_id, auth.works);
+              if (args.work_id !== current.id || args.base_rev !== current.rev) throw Error('Revision conflict (current_rev=' + current.rev + ')');
+              const proposal = await previewAgentSdkMigration(current, args.to_abi, s.inspectSdkMigration);
+              live();
+              if (s.work(auth.id, task.work_id, auth.works).rev !== current.rev) throw Error('SDK migration target changed; preview again at the new revision');
+              agentState.sdk_migration = proposal;
+              result = {ok: true, sdk_migration: proposal};
             } else if (projectTools.some(tool => tool.name === call.function.name)) {
               if (initial.spec.kind !== 'js') throw Error('Project tools require a JS work');
               if (call.function.name === 'apply_changeset' || call.function.name === 'rollback_changeset') {
@@ -537,6 +565,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   spec.js.files = candidate.files;
                   agentState.changeset = candidate.manifest;
                 }
+                validateAgentSdkWrite(current.spec, spec);
                 checkpoint();
                 if (rollback) {
                   const locked = s.lockedPlaytest(current);
@@ -760,6 +789,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         canonical: saved.checkpoint.canonical,
         messages: cleanMessages,
         summary: saved.context?.summary ?? summary,
+        sdk: saved.context?.sdk,
         ...(virtual ? {project_receipts: projectReceipts(task.steps).history} : {}),
         ...(acceptedLayout ? {layout_spec: acceptedLayout, layout_rev: saved.check.revision}
           : prior?.layout_spec ? {layout_spec: prior.layout_spec, layout_rev: prior.layout_rev} : {}),
