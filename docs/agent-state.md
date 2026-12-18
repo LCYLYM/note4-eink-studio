@@ -106,3 +106,29 @@ work explicitly and offer resume for any outstanding acceptance. Rejection
 leaves the task paused with `repair.status: "rejected"` and no work change.
 Never approve from a poll or an Agent tool. Existing `follow_up.proposal`
 remains advisory.
+
+## V4.0 target-scoped verification and recovery
+
+`task.agent_state.targets` and `work.project_wiki.targets` are optional maps
+keyed by `note4-nd4a` and `next-zxa`. Every entry includes
+`{work_id, rev, target}`. Only join an entry to the exact selected work
+and revision. The map covers at most the two known targets. A missing entry
+means the Agent did not report that target, not that the target passed.
+
+Build and execution evidence uses the canonical
+[`v40-dual-target-api.md`](v40-dual-target-api.md) shape:
+`{target, rev, level, checks, digest, recorded_at}`, retrieved by
+`{work_id, rev, target}`. Match all three coordinates, not just the revision.
+`static`, `simulated` and `browser_wasm` are never `native_device` evidence.
+Do not infer build or device evidence from Agent checkpoint or recovery metadata.
+
+Each Agent target entry may include `last_green_rev` (the target's last known
+good **local check**, not a device receipt), `migration` (the revision-bound
+SDK migration record summary), and `rollback: {source_rev, requires_approval:true}`
+(a historical candidate, not an executable decision or a publish receipt).
+Scoped entries in `task.agent_state.recovery` include
+`target: {work_id, rev, target}`. Unscoped events concern the conversation
+only. Existing V3.x gate, follow-up, repair, migration and last-green fields
+remain compatible and apply only to the legacy NOTE4 path; never use them
+to populate Next evidence or approve a Next rollback. The Agent adds no
+device authority, build credentials, raw source, or confirmation tokens.
