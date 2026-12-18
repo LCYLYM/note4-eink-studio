@@ -216,6 +216,28 @@ try {
   assert.equal((await json(call(usbSync, {...resolve('pull', usbAhead.sync_token), transport: 'usb'}))).status, 'in_sync');
   assert.deepEqual((await json(call(usbSync + '/state' + workQuery + '&transport=usb'))).state, state(2));
   console.log('ok two-way app-state sync: exact conflicts, stale and replay protection, acknowledged push and draft-preserving pull');
+
+  const installLocal = async (pub, bytes) => {
+    const local = reopen();
+    local.begin(pub.command_id, pub.manifest, false);
+    local.chunk(pub.command_id, 0, bytes);
+    await local.commit(pub.command_id);
+  };
+  const savedSync = structuredClone(persisted.sync);
+  const updated = platform.save('dev-user', {...work.spec, title: 'After sync'}, work.id, work.rev);
+  await makeGreen(updated);
+  const update = await json(call(wifi + '/publish', request('wifi', updated.rev)), 201);
+  await installLocal(update, new Uint8Array(await (await call(update.artifact_url.slice(4))).arrayBuffer()));
+  assert.equal(persisted.active.manifest.rev, updated.rev);
+  assert.deepEqual(persisted.sync, savedSync);
+  assert.deepEqual(persisted.sync.state, state(2));
+  const other = platform.save('dev-user', {...work.spec, title: 'Another work'});
+  await makeGreen(other);
+  const replacement = await json(call(wifi + '/publish', {...request('wifi', other.rev), work_id: other.id}), 201);
+  await installLocal(replacement, new Uint8Array(await (await call(replacement.artifact_url.slice(4))).arrayBuffer()));
+  assert.equal(persisted.active.manifest.work_id, other.id);
+  assert.equal(persisted.sync, undefined, 'data from one app must not become another app’s sync state');
+  console.log('ok simulator install: preserves synced app data across revisions without carrying it into another work');
 } finally {
   storage.close();
   await rm(temp, {recursive: true, force: true});

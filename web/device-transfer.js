@@ -87,7 +87,9 @@ export class LocalPublishTarget {
     if (JSON.stringify(journal.stage?.manifest) !== JSON.stringify(verified.manifest) ||
         journal.stage.commandId !== commandId || journal.stage.bytes.length !== verified.bytes.length ||
         !journal.stage.bytes.every((b, i) => b === verified.bytes[i])) throw Error('Staging changed during verification');
-    this.replace({active: verified, previous: journal.active ?? null, stage: null});
+    const sameApp = journal.active?.manifest.work_id === verified.manifest.work_id;
+    this.replace({active: verified, previous: journal.active ?? null, stage: null,
+      ...(sameApp && journal.sync ? {sync: journal.sync} : {})});
     return verified;
   }
 
