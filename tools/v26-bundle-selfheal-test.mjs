@@ -52,12 +52,13 @@ try {
       "export {checkProjectContracts} from './server/src/agent-symbols.ts';",
       "export {prepareRenameRepair} from './server/src/agent-changeset.ts';",
       "export {defaults, compile} from './server/src/compiler.ts';",
-      "export {inspectSdkMigration} from './server/src/sdk-migration.ts';",
+      "export {inspectSdkMigration, sdkMigrationCandidate} from './server/src/sdk-migration.ts';",
+      "export {checkJs} from './server/src/vm-check.ts';",
     ].join('\n')}}),
     build({...opts, outfile: join(temp, 'vm-check-worker.mjs'), entryPoints: [join(root, 'server/src/vm-check-worker.ts')]}),
   ]);
   const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkProjectContracts,
-    prepareRenameRepair, inspectSdkMigration} = await import(pathToFileURL(outfile));
+    prepareRenameRepair, inspectSdkMigration, sdkMigrationCandidate, checkJs} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
   const auth = {id: 'dev-user', works: null};
   async function request(path, method = 'GET', body) {
@@ -206,6 +207,19 @@ try {
   const ambiguous = await inspectSdkMigration({...beforeMigration, spec: {...beforeMigration.spec,
     js: {...beforeMigration.spec.js, source: source + 'function dormant(){ return this.ui.refresh(); }'}}}, 4);
   assert.equal(ambiguous.status, 'guidance');
+  const paddedSource = source + '\n/*' + 'x'.repeat(65530 - Buffer.byteLength(source)) + '*/';
+  const oversized = {...beforeMigration, id: 'sdk-oversized', spec: {...beforeMigration.spec,
+    js: {...beforeMigration.spec.js, source: paddedSource}}};
+  const {candidate} = sdkMigrationCandidate(oversized.spec, 3, 4);
+  assert.ok(Buffer.byteLength(candidate.js.source) < 65536);
+  assert.equal((await checkJs(candidate)).finish_gate_passed, true);
+  assert.throws(() => compile(candidate, 'check'), /App source exceeds 64KiB/);
+  platform.put('work', oversized);
+  const blockedMigration = await request('/works/' + oversized.id + '/sdk-migration/preview', 'POST',
+    {base_rev: oversized.rev, to_abi: 4});
+  assert.equal(blockedMigration.body.status, 'blocked', JSON.stringify(blockedMigration.body));
+  assert.equal(blockedMigration.body.evidence, 'finish_gate_failed');
+  assert.equal(Object.hasOwn(blockedMigration.body, 'migration_token'), false);
   const proposal = await request(migrationPath + '/preview', 'POST', {base_rev: beforeMigration.rev, to_abi: 4});
   assert.equal(proposal.body.evidence, 'finish_gate_passed', JSON.stringify(proposal.body));
   assert.equal(platform.work(auth.id, beforeMigration.id).spec.js.source, source);

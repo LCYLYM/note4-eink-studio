@@ -2,6 +2,7 @@ import {parse, type Identifier, type MemberExpression, type CallExpression} from
 import {fullAncestor} from 'acorn-walk';
 import sdk from '../../web/note4-sdk.json';
 import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual-project.mjs';
+import {compile} from './compiler';
 import {finishHints, type FixHint} from './finish-diagnostic';
 import {assertSdkSource, unsupportedSdk} from './sdk-check';
 import {checkJs} from './vm-check';
@@ -108,6 +109,7 @@ export async function inspectSdkMigration(work: Work, toAbi: number): Promise<Sd
       ({path: path!, line, api: subject, replacement}));
     report.files = report.compatibility.map(({path, line}) => ({path, line}));
     if (ambiguous || fixes.length > 32) return report;
+    compile(candidate, 'check');
     const result = await checkJs(candidate);
     report.status = result.finish_gate_passed ? 'verified' : 'blocked';
     report.evidence = result.finish_gate_passed ? 'finish_gate_passed' : 'finish_gate_failed';
