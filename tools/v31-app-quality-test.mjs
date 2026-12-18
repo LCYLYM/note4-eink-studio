@@ -7,6 +7,8 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {encode} from '../server/node_modules/fast-png/lib/index.js';
 import sdk from '../web/note4-sdk.json' with {type: 'json'};
+import {qualityProject} from '../shared/unified-app/quality-project.mjs';
+import {fixtures} from './dual-quality-fixtures.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
@@ -55,6 +57,10 @@ try {
     readFileSync(join(repo, 'firmware/main/js_font16.bin')), 300, readFileSync(join(repo, 'firmware/main/js_fonts_aa.bin')));
   const helpers = api.JS_LAYOUT_RECIPES.split('\n').filter(line => line.startsWith('function ')).join('\n');
   if (stage && !live && repo === resolve(here)) {
+    for (const {rows} of Object.values(fixtures)) assert.deepEqual(qualityProject(rows), rows);
+    assert.throws(() => qualityProject([['Start', '0', 0, 1, 0], ['One', '1', 1, 2, 1],
+      ['Two', '2', 1, 2, 2]]), /back to state 0/);
+    assert.throws(() => qualityProject([['Start', '0', 0, 1, 0], ['One', '1', 0, 1, 3]]), /existing state/);
     const long = '很长的远程标题 '.repeat(60);
     const adapters = [
       ['repo', 'public', 'https://api.github.com/repos/owner/repo', 'full_name', {full_name: long, stargazers_count: 4}, {full_name: '', stargazers_count: 0}],
