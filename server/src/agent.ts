@@ -6,6 +6,8 @@ import {toolReceipt, sanitizeMessages, redactReply, projectReceipts} from './con
 import {boundToolResult, buildAgentRound} from './agent-round';
 import {normalizeModelMessage} from './agent-message';
 import {prepareChangeset} from './agent-changeset';
+import {previewProjectRepair} from './agent-repair';
+import {ProjectContractError} from './agent-symbols';
 import {appendAgentRecovery, type AgentState} from './agent-state';
 import {newFollowUp} from './agent-follow-up';
 import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
@@ -108,6 +110,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let calls = task.model_calls ?? 0;
   let unknownUsage = task.usage_unknown ?? false;
   const initial = s.work(auth.id, task.work_id, auth.works);
+  const resumesApprovedRepair = task.finalize_repair_rev === initial.rev && initial.last_green_rev !== initial.rev;
   const serviceIds: string[] = task.service_ids ?? [];
   let promptKind = initial.spec.kind;
   let staticSystem = buildStaticSystemPrompt(promptKind);
@@ -132,6 +135,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   };
 
   let truncatedRetries = 0;
+  let truncatedRev: number | undefined;
   let malformedRetries = 0;
   let lastNoProgress = '';
   let noProgressCount = 0;
@@ -251,20 +255,28 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       live();
       const remaining = Math.min(AGENT_LIMITS.total_tokens, task.token_budget ?? AGENT_LIMITS.total_tokens) - tokens;
       const budget = Math.min(threshold, remaining - 1);
-      const focused = malformedRetries + truncatedRetries >= 2;
+      const recoveringOutput = truncatedRev === work.rev;
+      const focused = recoveringOutput || malformedRetries >= 2;
+      const planningStarter = !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
+      const splittingStarter = recoveringOutput && !planningStarter && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
       const focusTools = work.spec.js?.files ? ['read_file', 'apply_changeset', 'check_work']
          : ['get_work', 'check_work', work.spec.kind === 'js' ? 'edit_source' : 'patch_fields',
             ...(!task.layout_spec && work.spec.js?.source === STARTER_JS ? [APP_LAYOUT_TOOL.name] : [])];
+      const unfinishedPlan = task.plan?.some((step: any) => step.status !== 'done');
+      if (unfinishedPlan) focusTools.push('plan_step');
       const offered = focused ? toolPayload.filter((tool: any) => focusTools.includes(tool.function.name)) : toolPayload;
-      const correctionHint = focused
-        ? 'Use one tool per response. Read a small slice or make short exact replacements; keep all dependent virtual-file edits in one changeset.'
-        : undefined;
+      const correctionHint = splittingStarter
+        ? 'The truncated write was discarded. Use one edit_source with one short replacement of the starter on_start function. Write complete ES5 functions, only the essential UI. On the next turn, replace the empty on_key and add handlers in separate short edits. Do not paste a full template or SDK. Verify only after the handlers are in place.'
+        : focused ? 'Use one tool per response. Make short exact replacements instead of rewriting files. Keep dependent virtual-file edits in one changeset.'
+          : undefined;
       const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
         requirements: canonical.requirements, originalRequest: task.original_request,
-        hints: {...hints, reference_template: calls ? undefined : hints.reference_template},
+        hints: {...hints, reference_template: calls || planningStarter ? undefined : hints.reference_template},
         layoutSpec: task.layout_spec,
-        generationStage: !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files
-          ? 'Submit layout_spec before writing this starter app.' : undefined,
+        generationStage: planningStarter ? 'Only submit layout_spec: one main board per screen and required actions; no code or optional taps.'
+          : work.spec.js?.source === STARTER_JS && !work.spec.js?.files && output <= 4096
+            ? 'Write the smallest complete app first. Keep each source write under 80 short lines; split longer code into edit_source calls. Reuse drawing helpers; never copy the whole template or SDK.'
+            : undefined,
         plan: task.plan, services: serviceIds, budget, tools: offered, restart, correctionHint});
       if (restart) {
         task.started_from_project_checkpoint = true;
@@ -304,20 +316,23 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         data = res.data;
         route = res.route;
       } catch (e: any) {
-        if (e?.code === 'MODEL_TRUNCATED' && truncatedRetries < 2) {
-          truncatedRetries++;
+        if (e?.code === 'MODEL_TRUNCATED') {
           tokens += e.known_tokens ?? 0;
           cachedTokens += e.cached_tokens ?? 0;
           unknownUsage ||= e.usage_unknown ?? false;
           task.http_requests = (task.http_requests ?? 0) + (e.request_attempts ?? 0);
+          if (truncatedRetries++ >= 2) throw e;
+          truncatedRev = work.rev;
           recovery('model_retry', 'MODEL_TRUNCATED');
           messages.push({
             role: 'user',
             content: JSON.stringify({
               source: 'output-truncated-guard',
               error: 'Previous response hit max_tokens and was truncated before finishing.',
-              next_action: work.spec.js?.files ? 'Use apply_changeset with short exact replacements, including any dependent edits.'
-                : 'Use targeted small edits instead of rewriting the whole work in one turn.',
+              next_action: unfinishedPlan && work.rev !== initial.rev
+                ? 'If the saved edit is complete, use plan_step to verify it at the current revision; do not rewrite it just to retry.'
+                : work.spec.js?.files ? 'Use apply_changeset with short exact replacements, including any dependent edits.'
+                : 'Use edit_source for one small complete function at a time. Never resend the full source.',
             }),
           });
           task.steps.push({tool: 'output_truncated', result: {ok: false, error: '输出超长截断，正在改用增量修改重试'}, at: Date.now()});
@@ -386,9 +401,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           }
           if (task.plan?.some((step: any) => step.status !== 'done')) throw Error('Verify every step in the project plan before finishing');
           const latest = s.work(auth.id, task.work_id, auth.works);
+          const changedNow = latest.rev !== initial.rev || resumesApprovedRepair;
           // For pure Q&A (no edit made and no code block), don't fail the conversation if the user's pre-existing manual draft had an error
           let checked: any = null;
-          if (editedInThisTask || latest.rev !== initial.rev || task.plan?.length) {
+          if (editedInThisTask || changedNow || task.plan?.length) {
             checkingJsEdit = latest.spec.kind === 'js';
             checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works, undefined, task.layout_spec);
             if (checked?.js && checked.js.finish_gate_passed === false) {
@@ -414,7 +430,6 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             live();
             task.steps.push({tool: 'platform_final_service_check', result: toolReceipt(review), at: Date.now()});
           }
-          const changedNow = latest.rev !== initial.rev;
           const cleanReply = redactReply(msg.content);
           const fallbackReply = changedNow && checked?.ok !== false ? '已保存并通过真机引擎核验。' : changedNow ? '已保存更新。' : '';
           if (!cleanReply && !fallbackReply) {
@@ -434,6 +449,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           task.reply = cleanReply || fallbackReply;
           task.check = checked;
           task.usage_unknown = unknownUsage;
+          delete agentState.repair;
           if (changedNow && checked?.ok === true) agentState.follow_up = newFollowUp(latest);
           checkpoint('completed');
           if (agentState.follow_up) s.queueAlarm();
@@ -486,7 +502,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             }
             if (call.function.name === APP_LAYOUT_TOOL.name) {
               task.layout_spec = validateAppLayout(args);
-              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write the ES5 app against the accepted layout; then verify on_start and changed states with check_work. Repair concrete gate errors and recheck before reporting completion.'};
+              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write minimal ES5 now. Copy only the relevant n4Icon example, not the whole SDK. Each declared key must visibly change its starting frame immediately. Return the actual screen ID in on_playtest_state. Check once; hints do not block finishing.'};
             } else if (projectTools.some(tool => tool.name === call.function.name)) {
               if (initial.spec.kind !== 'js') throw Error('Project tools require a JS work');
               if (call.function.name === 'apply_changeset' || call.function.name === 'rollback_changeset') {
@@ -505,7 +521,19 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                     files: applied.files.map((item: any) => ({...item, action: item.action === 'add' ? 'remove' : item.action === 'remove' ? 'add' : 'edit'}))};
                 } else {
                   agentState.changeset = {base_rev: current.rev, status: 'checking', files: []};
-                  const candidate = prepareChangeset(spec.js.files, args.changes, current.rev);
+                  let candidate;
+                  try {
+                    candidate = prepareChangeset(spec.js.files, args.changes, current.rev);
+                  } catch (error) {
+                    if (!(error instanceof ProjectContractError)) throw error;
+                    const {proposal, recipe} = await previewProjectRepair(s, task, current, args.changes, error);
+                    live();
+                    if (s.work(auth.id, task.work_id, auth.works).rev === current.rev) {
+                      if (recipe) s.repairs.keepRecipe(task, proposal, recipe);
+                      agentState.repair = proposal;
+                    }
+                    throw error;
+                  }
                   spec.js.files = candidate.files;
                   agentState.changeset = candidate.manifest;
                 }
@@ -524,6 +552,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   status: rollback ? 'rolled_back' : 'applied', revision: current.rev + 1};
                 const updated = s.save(auth.id, spec, current.id, current.rev, auth.works, {task_id: task.id, manifest});
                 agentState.changeset = manifest;
+                delete agentState.repair;
                 if (rollback) {
                   delete task.applied_changeset;
                   recovery('changeset_rolled_back');
@@ -618,6 +647,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 error: errStr,
                 code: e?.code ?? 'VALIDATION',
                 ...(e?.fix_hints?.length ? {fix_hints: e.fix_hints} : {}),
+                ...(e instanceof ProjectContractError ? {diagnostics: e.diagnostics} : {}),
                 ...(latestRev !== undefined ? {current_rev: latestRev} : {}),
                 next_action:
                   projectFailure?.next_action ?? (sameSigCount >= 2
@@ -631,6 +661,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           pendingToolIds.delete(call.id);
           task.steps.push({tool: call.function.name, result: toolReceipt(safe), at: Date.now()});
           checkpoint();
+          if (agentState.repair?.status === 'pending') {
+            throw Object.assign(Error('Cross-file repair verified; awaiting explicit approval'), {code: 'REPAIR_APPROVAL_REQUIRED', pauseInsteadOfFail: true});
+          }
         }
       } finally {
         // Fill any unexecuted tool_call_ids so persisted work_context NEVER contains dangling tool_calls!

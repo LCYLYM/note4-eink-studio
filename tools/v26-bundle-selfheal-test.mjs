@@ -50,11 +50,13 @@ try {
       "export {runAgent} from './server/src/agent.ts';",
       "export {buildAgentRound, projectWiki, boundToolResult} from './server/src/agent-round.ts';",
       "export {checkProjectContracts} from './server/src/agent-symbols.ts';",
+      "export {prepareRenameRepair} from './server/src/agent-changeset.ts';",
       "export {defaults, compile} from './server/src/compiler.ts';",
     ].join('\n')}}),
     build({...opts, outfile: join(temp, 'vm-check-worker.mjs'), entryPoints: [join(root, 'server/src/vm-check-worker.ts')]}),
   ]);
-  const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkProjectContracts} = await import(pathToFileURL(outfile));
+  const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkProjectContracts,
+    prepareRenameRepair} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
   const auth = {id: 'dev-user', works: null};
   async function request(path, method = 'GET', body) {
@@ -62,6 +64,18 @@ try {
       ...(body === undefined ? {} : {headers: {'content-type': 'application/json'}, body: JSON.stringify(body)})}));
     return {status: result.status, body: await result.json()};
   }
+  for (const transport of ['wifi', 'usb']) {
+    const device_id = 'offline-ring-' + transport;
+    platform.put('device', {id: device_id, owner: auth.id, transport});
+    const route = '/devices/' + device_id + '/green-ring';
+    assert.deepEqual(await request(route), {status: 200,
+      body: {source: 'device', device_id, supported: false, reason: 'firmware_unsupported'}});
+    const blocked = await request(route + '/switch', 'POST', {});
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.code, 'GREEN_RING_UNSUPPORTED');
+  }
+  assert.equal((await request('/devices/unknown/green-ring')).status, 403);
+  assert.equal(platform.all('operation').length, 0);
   const imported = [];
   for (const item of packages) {
     const result = await request('/project-bundles', 'POST', {bundle: item.raw});
@@ -213,14 +227,15 @@ try {
   assert.deepEqual(opened[1].work.spec.js.files, packages[0].files);
   console.log('ok review: import prompts for unsaved source before switching, preserves the draft on cancel, and switches on confirmation');
 
-  const clean = 'score = 2; ui.clear(15); ui.rect(80,10,20,20,0);';
-  const broken = 'score = 1; ui.clear(0); ui.rect(80,10,20,20,15);';
+  const clean = 'score = 2; ui.clear(15); ui.rect(80,10,20,20,0); cue(0);';
+  const broken = 'score = 1; ui.clear(0); ui.rect(80,10,20,20,15); cue(15);';
   const steps = [{type: 'key', key: 'ok', expect: {state: {score: 2}}}];
   const files = {
     'project.md': '# 专注回执\n确认键后必须保存分数 2。',
     'ui.js': [
       'var score = 0;',
-      'function on_start(){ui.clear(15);ui.rect(10,10,20,20,0);ui.present();}',
+      'function cue(g){ui.line(19,270,29,270,g,2);ui.line(24,265,24,275,g,2);}',
+      'function on_start(){ui.clear(15);ui.rect(10,10,20,20,0);cue(0);ui.present();}',
       'function on_key(k){if(k==="ok"){' + clean + ' store.set("score",String(score)); ui.present();}}',
       'function on_playtest_state(){return JSON.stringify({score:score,screen:"score"});}',
     ].join('\n'),
@@ -250,8 +265,9 @@ try {
   const replay = revision => ({name: 'run_playtest', args: {...ref(revision), steps}});
   const edit = (revision, old, replacement) => ({name: 'edit_file', args: {...ref(revision), path: 'ui.js', old, new: replacement}});
   const first = await round('v26-create', '把这个作品做成有回归剧本的虚拟工程', [
-    {name: 'layout_spec', args: {screens: [{id: 'score', actions: [{input: 'ok', target: 'score', primary: true}], components: [
+    {name: 'layout_spec', args: {screens: [{id: 'score', actions: [{input: 'ok', target: 'score', primary: true, pictogram: {icon: 'plus', x: 16, y: 262}}], components: [
       {region: 'main', kind: 'board', x: 16, y: 48, w: 368, h: 204, purpose: '显示分数状态'},
+      {region: 'footer', kind: 'icon', x: 16, y: 262, w: 16, h: 16, purpose: '加分'},
     ]}]}},
     {name: 'patch_work', args: {...ref(initial.rev), spec: {...initial.spec, js: {...initial.spec.js, refresh: 'clear', files}}}},
     replay(firstRev), '已验证。']);
@@ -377,6 +393,17 @@ try {
   }));
   console.log('ok review: same-file dangling calls are rejected without rejecting moved or shadowed helpers');
 
+  const rename = {path: 'logic.js', old: 'paint', new: 'draw'};
+  const renameBase = {'logic.js': 'function paint() {}', 'ui.js': 'function redraw() { paint(); }'};
+  const localAssignment = {...renameBase, 'setup.js': 'function setup(paint) { paint = function() {}; }'};
+  assert.equal(prepareRenameRepair(localAssignment, rename, 1)?.files['ui.js'], 'function redraw() { draw(); }');
+  const globalAssignment = {...renameBase, 'setup.js': 'function setup() { paint = function() {}; }'};
+  assert.equal(prepareRenameRepair(globalAssignment, rename, 1), undefined);
+  assert.throws(() => checkProjectContracts(globalAssignment, {...globalAssignment,
+    'logic.js': 'function draw() {}', 'ui.js': 'function redraw() { draw(); }',
+  }), /setup\.js:1: still references removed project symbol paint/);
+  console.log('ok review: rename repair refuses global reassignments but allows shadowed local assignments');
+
   const storeBefore = {
     'keys.js': 'var SCORE_KEY = "score";',
     'logic.js': 'function saveScore(){store.set(SCORE_KEY, 1);}',
@@ -454,6 +481,98 @@ try {
   const stream = await platform.fetch(new Request('http://localhost/api/ai/tasks/' + atomicTask.id + '/events'));
   assert.deepEqual(JSON.parse((await stream.text()).trim().slice(6)).agent_state, atomic.agent_state);
   console.log('ok Agent changesets: reject partial/stale edits, commit one revision, roll back, and expose bounded poll/SSE state');
+
+  const repairBase = platform.save(auth.id, coordinated.spec);
+  const repairRef = {work_id: repairBase.id, base_rev: repairBase.rev};
+  const makeRepair = async (id, name) => {
+    let calls = 0;
+    platform.router.complete = async () => {
+      assert.equal(++calls, 1, 'verified proposal must pause without another model turn');
+      return {data: {choices: [{message: toolTurn(id, 'apply_changeset', {...repairRef,
+        changes: [{path: 'logic.js', action: 'edit', old: 'paint', new: name}]})}]}, route: {known_tokens: 0, request_attempts: 1}};
+    };
+    const task = {id, owner: auth.id, ...repairRef, state: 'queued', message: '重命名共享绘制方法', steps: []};
+    platform.put('task', task);
+    await runAgent(platform, task, auth);
+    assert.equal(task.state, 'paused', task.error);
+    assert.equal(calls, 1);
+    assert.equal(platform.work(auth.id, repairBase.id).rev, repairBase.rev);
+    const proposal = task.agent_state.repair;
+    assert.equal(proposal.status, 'pending');
+    assert.equal(proposal.evidence, 'finish_gate_passed');
+    assert.deepEqual(proposal.files, [{path: 'logic.js', action: 'edit'}, {path: 'ui.js', action: 'edit'}]);
+    assert.deepEqual(proposal.diagnostics[0], {kind: 'symbol', path: 'ui.js', line: 1, related_paths: ['logic.js'], symbol: 'paint'});
+    return proposal;
+  };
+  const rejectable = await makeRepair('repair-reject', 'drawRejected');
+  const acceptable = await makeRepair('repair-approve', 'drawApproved');
+  const stale = await makeRepair('repair-stale', 'drawStale');
+  const expired = await makeRepair('repair-expired', 'drawExpired');
+  const expiredTask = platform.get('task', 'repair-expired');
+  expiredTask.agent_state.repair.expires_at = Date.now() - 1;
+  platform.put('task', expiredTask);
+  const repairPlatform = new Platform(storage.ctx, {DEV_MODE: 'true'});
+  const decision = (taskId, action, proposal) => repairPlatform.fetch(new Request('http://localhost/api/ai/tasks/' + taskId +
+    '/repair/' + action, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({
+      base_rev: proposal.target.revision, proposal_id: proposal.proposal_id,
+    })}));
+  assert.equal((await decision('repair-approve', 'approve', rejectable)).status, 409);
+  assert.equal((await decision('repair-expired', 'approve', expired)).status, 409);
+  assert.equal((await request('/ai/tasks/repair-approve/resume', 'POST', {})).status, 409);
+  const reject = await decision('repair-reject', 'reject', rejectable);
+  assert.equal(reject.status, 200);
+  assert.equal((await reject.json()).agent_state.repair.status, 'rejected');
+  assert.equal((await decision('repair-reject', 'approve', rejectable)).status, 409);
+  assert.equal(platform.work(auth.id, repairBase.id).rev, repairBase.rev);
+  const approve = await decision('repair-approve', 'approve', acceptable);
+  assert.equal(approve.status, 200, approve.status === 200 ? undefined : await approve.text());
+  const appliedRepair = await approve.json();
+  assert.equal(appliedRepair.state, 'paused');
+  assert.equal(appliedRepair.agent_state.repair.status, 'applied');
+  assert.equal(appliedRepair.agent_state.repair.applied_revision, repairBase.rev + 1);
+  assert.doesNotMatch(JSON.stringify(appliedRepair), /drawApproved|agent_repair_recipe/);
+  assert.equal((await decision('repair-approve', 'approve', acceptable)).status, 409);
+  assert.equal((await decision('repair-stale', 'approve', stale)).status, 409);
+  const repairedWork = repairPlatform.work(auth.id, repairBase.id);
+  assert.equal(repairedWork.rev, repairBase.rev + 1);
+  assert.equal(repairedWork.last_green_rev, repairBase.last_green_rev);
+  assert.match(repairedWork.spec.js.files['logic.js'], /function drawApproved\(/);
+  assert.match(repairedWork.spec.js.files['ui.js'], /drawApproved\(\)/);
+  console.log('ok Contract repair: isolated WASM, private recipe, explicit approve/reject, exact proposal and revision, expiry and restart');
+
+  repairPlatform.router.configured = () => true;
+  let resumedCalls = 0;
+  repairPlatform.router.complete = async () => {
+    resumedCalls++;
+    return {data: {choices: [{message: textTurn('修复已核验。')}]}, route: {known_tokens: 0, request_attempts: 1}};
+  };
+  const resumeRepair = () => repairPlatform.fetch(new Request('http://localhost/api/ai/tasks/repair-approve/resume',
+    {method: 'POST', headers: {'content-type': 'application/json'}, body: '{}'}));
+  const repairResumeResponse = await resumeRepair();
+  assert.equal(repairResumeResponse.status, 202);
+  const resumedRepairId = (await repairResumeResponse.json()).id;
+  await Promise.all(storage.pending);
+  const verifiedRepair = repairPlatform.get('task', resumedRepairId);
+  assert.equal(resumedCalls, 1);
+  assert.equal(verifiedRepair.state, 'completed', verifiedRepair.error);
+  assert.equal(verifiedRepair.check.ok, true);
+  assert.equal(verifiedRepair.last_green_rev, repairedWork.rev);
+  assert.equal(repairPlatform.work(auth.id, repairedWork.id).rev, repairedWork.rev);
+  assert.equal(repairPlatform.work(auth.id, repairedWork.id).last_green_rev, repairedWork.rev);
+  assert.equal(verifiedRepair.agent_state.follow_up.status, 'pending');
+  assert.deepEqual(verifiedRepair.agent_state.follow_up.target,
+    {work_id: repairedWork.id, revision: repairedWork.rev, evidence: 'wasm', require_green: true});
+  assert.ok(repairPlatform.followUps.nextCheck() <= verifiedRepair.agent_state.follow_up.next_check_at);
+
+  const newerDraft = repairPlatform.save(auth.id, {...repairedWork.spec, title: 'Newer draft'}, repairedWork.id, repairedWork.rev);
+  const staleResume = await resumeRepair();
+  assert.equal(staleResume.status, 202);
+  const staleResumeId = (await staleResume.json()).id;
+  await Promise.all(storage.pending);
+  assert.equal(repairPlatform.get('task', staleResumeId).state, 'completed');
+  assert.equal(repairPlatform.get('task', staleResumeId).agent_state.follow_up, undefined);
+  assert.equal(repairPlatform.work(auth.id, newerDraft.id).last_green_rev, repairedWork.rev);
+  console.log('ok review: accepted repair resume finalizes the exact revision without another edit, not a newer draft');
 
   const lockedWork = platform.save(auth.id, coordinated.spec);
   const lockedSuite = JSON.stringify({cases: [{id: 'locked-key', regression: true, steps: [{type: 'key', key: 'ok'}]}]});
@@ -637,6 +756,7 @@ try {
   assert.equal(follow.status, 'pending');
   assert.deepEqual(follow.target, {work_id: initial.id, revision: brokenRev + 1, evidence: 'wasm', require_green: true});
   assert.ok(follow.next_check_at < follow.observe_until);
+  assert.equal(follow.observe_until - follow.next_check_at, 5 * 60 * 1000);
   restarted.router.complete = async () => ({
     data: {choices: [{message: textTurn('这个应用可以离线使用。')}]}, route: {known_tokens: 0, request_attempts: 1},
   });
@@ -653,6 +773,9 @@ try {
   assert.deepEqual(restarted.get('task', third.id).agent_state.follow_up, follow);
   const alarmAt = () => Number(storage.db.prepare("SELECT value FROM host_meta WHERE key='alarm'").get()?.value);
   const serviceTime = Date.now() + 20000;
+  for (const task of restarted.owned('task', auth.id)) {
+    if (task.agent_state?.follow_up?.status === 'pending') setFollowUp(task.id, {next_check_at: serviceTime + 1000});
+  }
   restarted.put('service', {id: 'alarm-coexist-test', owner: auth.id, state: 'published', next_run_at: serviceTime});
   await restarted.hosted.schedule();
   assert.equal(alarmAt(), serviceTime);

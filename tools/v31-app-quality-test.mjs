@@ -41,6 +41,7 @@ try {
     "export {JS_LAYOUT_RECIPES} from './server/src/js-templates.ts';",
     "export {Note4Vm} from './web/vm.js';",
     ...(stage ? ["export {validateAppLayout} from './server/src/app-layout.ts';"] : []),
+    ...(interactions ? ["export {APP_UI_SOURCE} from './server/src/app-ui.ts';"] : []),
   ].join('\n')}, outfile: core, bundle: true, platform: 'node', format: 'esm', target: 'node24',
   loader: {'.wasm': 'binary'}, nodePaths: [join(here, 'server/node_modules')]});
   const api = await import(pathToFileURL(core));
@@ -58,13 +59,13 @@ try {
     box('header', 'title', 16, 26, title, 8, 'serif'),
     box('main', 'metric', 88, 76, '显示当前内容', 10, font),
     box('footer', 'action', 260, 24, '确认操作', 8, 'sans'),
-  ], ...(interactions ? {actions: [{input: 'ok', target: 'main', primary: true}]} : {})}]});
+  ], ...(interactions ? {actions: [{input: 'ok', target: 'main', primary: true, pictogram: {icon: 'next', x: 16, y: 262}}]} : {})}]});
   const code = (spec, title, first, second) => {
     const [heading, primary, action] = spec.screens[0].components;
     const label = ({x, y, w, text}, value, center) => `ui.font('${text.font}');label(${x},${y},${w},${value},0,${center});`;
-    return helpers + '\nvar n=0;function on_start(){ui.clear(15);' + label(heading, JSON.stringify(title), false)
+    return helpers + '\n' + (api.APP_UI_SOURCE ?? '') + '\nvar n=0;function on_start(){ui.clear(15);' + label(heading, JSON.stringify(title), false)
       + label(primary, `n?${JSON.stringify(second)}:${JSON.stringify(first)}`, true)
-      + label(action, '"确认切换"', true) + 'ui.present();}\nfunction on_key(k){if(k==="ok"){n=1-n;on_start();}}'
+      + label(action, '"确认切换"', true) + (interactions ? 'n4Icon("next",16,262,0);' : '') + 'ui.present();}\nfunction on_key(k){if(k==="ok"){n=1-n;on_start();}}'
       + (interactions ? '\nfunction on_playtest_state(){return JSON.stringify({screen:"main"});}' : '');
   };
   const blank = 'function on_start(){ui.clear(0);ui.present();}function on_key(){on_start();}';
@@ -93,6 +94,28 @@ try {
     const grid = crowded.replace('for(var x=0;x<400;x+=8)ui.rect(x,0,4,300,0);',
       'for(var y=0;y<300;y+=4)for(var x=(y%8?4:0);x<400;x+=8)ui.rect(x,y,4,4,0);');
     assert.match((await check(grid)).layout_hints[0], /Crowded frame/);
+    const refreshSource = 'var n=0;function draw(clear){ui.clear(15);ui.rect(20+n,20,24,24,0);if(clear)ui.present("clear");else ui.present();}' +
+      'function on_start(){ui.tick(100);draw(false);}function on_key(k){if(k==="ok")n=1-n;draw(k==="back");}';
+    const steps = [...Array.from({length: 30}, () => ({type: 'key', key: 'ok'})),
+      {type: 'key', key: 'back', expect: {changed: false}}, {type: 'key', key: 'ok'}];
+    const runRefresh = (source, refresh = 'fast') => api.runCheckDirect({js: {source, refresh}}, undefined, {steps});
+    const fast = await runRefresh(refreshSource);
+    assert.equal(fast.ok, true, fast.error);
+    assert.equal(fast.initial.waveform, 'partial');
+    assert.deepEqual(fast.steps.slice(-3).map(step => step.waveform), ['partial', 'full', 'partial']);
+    assert.equal(fast.einkSummary.waveformBudget.maxStreak, 31);
+    assert.equal(fast.einkSummary.waveformBudget.redundantFull, 1);
+    assert.match(fast.einkSummary.waveformBudget.hints[0], /30 consecutive/);
+    const slow = await runRefresh(refreshSource.replace('ui.tick(100)', 'ui.tick(1000)'));
+    assert.deepEqual(slow.steps.slice(-3).map(step => step.waveform), ['rebase', 'full', 'partial']);
+    assert.equal(slow.einkSummary.waveformBudget.maxStreak, 30);
+    const flash = await runRefresh(refreshSource, 'flash');
+    assert.deepEqual(flash.steps.slice(-3).map(step => step.waveform), ['rebase', 'full', 'rebase']);
+    const clear = await runRefresh(refreshSource, 'clear');
+    assert.equal(clear.einkSummary.waveformBudget.full, 33);
+    const finish = await check(refreshSource, 'clear');
+    assert.equal(finish.finish_gate_passed, true);
+    assert.match(finish.layout_hints.join('\n'), /unchanged frame requested a full refresh/);
     console.log('ok validation: bounds, alignment, text budgets, overlap and IDs; dark blank frames and waveform contrast block, density advises');
   }
 
@@ -107,7 +130,13 @@ try {
     layoutSpec.screens.push(second);
     assert.throws(() => api.validateAppLayout(layoutSpec), /no device-key route back to main/);
     second.actions[0].target = 'main';
+    second.actions[0].pictogram.icon = 'back';
     second.actions.push({input: 'up', target: 'main'}, {input: 'tap', target: 'main', x: 25, y: 271});
+    const missing = structuredClone(layoutSpec);
+    delete missing.screens[0].actions[0].pictogram;
+    assert.doesNotThrow(() => api.validateAppLayout(missing));
+    missing.screens[0].actions[0].pictogram = {icon: 'next', x: 16, y: 280};
+    assert.doesNotThrow(() => api.validateAppLayout(missing));
     const appLayout = api.validateAppLayout(layoutSpec);
     const source = sdk.source + `
       var screen="main";
@@ -125,8 +154,38 @@ try {
     const checked = await verify(source);
     assert.equal(checked.finish_gate_passed, true, checked.layout_errors?.join('\n'));
     assert.deepEqual(checked.verified_actions, ['main ok → detail', 'detail ok → main', 'detail up → main', 'detail tap(25,271) → main']);
+    assert.deepEqual(checked.verified_icons, ['main', 'detail']);
+    const textOnly = await verify(source.replace('screen==="main"?"next":"back","确认"', 'screen==="main"?"next":null,"确认"'));
+    assert.equal(textOnly.finish_gate_passed, true);
+    assert.deepEqual(textOnly.verified_actions, checked.verified_actions);
+    assert.match(textOnly.layout_hints.join('\n'), /Pictogram detail/);
     const broken = await verify(source.replace('on_key("up");', 'return;'));
     assert.match(broken.layout_errors[0], /Interaction detail tap.*Frozen Playtest frame/);
+    const touchSpec = structuredClone(layoutSpec);
+    Object.assign(touchSpec.screens[1].actions[2], {x: 16, y: 250, w: 40, h: 40});
+    touchSpec.screens[1].actions.push({input: 'back', target: 'main'}, {input: 'long_ok', target: 'main'});
+    const hitbox = structuredClone(touchSpec);
+    hitbox.screens[1].actions[2].w = 39;
+    assert.throws(() => api.validateAppLayout(hitbox), /40×40/);
+    hitbox.screens[1].actions[2].w = 40;
+    hitbox.screens[1].actions.push({input: 'tap', target: 'main', x: 55, y: 250, w: 40, h: 40});
+    assert.throws(() => api.validateAppLayout(hitbox), /overlaps another touch target/);
+    hitbox.screens[1].actions.pop();
+    hitbox.screens[1].actions[2].y = 261;
+    assert.throws(() => api.validateAppLayout(hitbox), /within 400×300/);
+    const noKeyReturn = structuredClone(touchSpec);
+    noKeyReturn.screens[1].actions[0].target = 'detail';
+    noKeyReturn.screens[1].actions.splice(1, 1);
+    assert.throws(() => api.validateAppLayout(noKeyReturn), /no device-key route back/);
+    const touchLayout = api.validateAppLayout(touchSpec);
+    const fullHitbox = source.replace('x===25&&y===271', 'x>=16&&x<56&&y>=250&&y<290')
+      .replace('k==="up"&&screen==="detail"', '(k==="up"||k==="back"||k==="long_ok")&&screen==="detail"');
+    const verifyTouch = s => api.runCheckDirect({js: {source: s, refresh: 'fast'}}, undefined, {appLayout: touchLayout});
+    const touchChecked = await verifyTouch(fullHitbox);
+    assert.equal(touchChecked.finish_gate_passed, true);
+    assert.deepEqual(touchChecked.verified_actions.slice(-2), ['detail back → main', 'detail long_ok → main']);
+    const centerOnly = fullHitbox.replace('x>=16&&x<56&&y>=250&&y<290', 'x===36&&y===270');
+    assert.match((await verifyTouch(centerOnly)).layout_errors[0], /tap at \(16,250\) did not verify/);
     const asyncSource = source.replace('screen=screen==="detail"?"main":"detail";on_start();',
       'net.request({key:"action",url:"https://example.test/action"});')
       + 'function on_net(k,st,b){if(st===200){screen=screen==="detail"?"main":"detail";on_start();}}';

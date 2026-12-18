@@ -133,6 +133,8 @@ try {
   const {source, case_id} = await generated.json();
   const existing = parsePlaytestSuite(work.spec.js.files['tests/playtest.json']);
   const merged = parsePlaytestSuite(source);
+  const {regression, ...unmarked} = merged.at(-1);
+  assert.equal(parsePlaytestSuite(JSON.stringify({cases: [unmarked]}))[0].regression, false);
   assert.deepEqual(merged.slice(0, -1), existing);
   assert.deepEqual(JSON.parse(source).cases.at(-1).expect, {changed: true});
   assert.deepEqual(merged.at(-1), {id: case_id, title: '录制回放 1', regression: true, steps: body.steps, expect: {changed: true}});
