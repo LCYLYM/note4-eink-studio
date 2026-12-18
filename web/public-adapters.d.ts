@@ -5,6 +5,7 @@ export interface PublicAdapter {
   method: string;
   auth: {kind: 'none'; scope: 'browser'};
   minIntervalMs: number;
+  burst?: number;
   maxBytes: number;
   response: Record<string, string>;
 }

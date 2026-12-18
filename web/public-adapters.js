@@ -19,6 +19,17 @@ export const PUBLIC_ADAPTERS = [
     maxBytes: 32768,
     response: {full_name: 'string', stargazers_count: 'number'},
   },
+  ...[
+    ['tencent_stock_kline', 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get', {data: 'object'}, 3],
+    ['fx_rates', 'https://open.er-api.com/v6/latest/{base}', {rates: 'object'}, 1, '^/v6/latest/[A-Z]{3}$'],
+    ['cn_hotboard', 'https://uapis.cn/api/v1/misc/hotboard', {list: 'array'}, 3],
+    ['oil_price', 'https://v2.xxapi.cn/api/oilPrice', {data: 'array'}, 1],
+    ['horoscope', 'https://v2.xxapi.cn/api/horoscope', {data: 'object'}, 1],
+    ['history_today', 'https://v2.xxapi.cn/api/history', {data: 'array'}, 1],
+  ].map(([id, endpoint, response, burst, path]) => ({
+    id, endpoint, path: path ?? '^' + new URL(endpoint).pathname + '$', response, burst,
+    method: 'GET', auth: {kind: 'none', scope: 'browser'}, minIntervalMs: 1000, maxBytes: 32768,
+  })),
 ];
 
 export function publicAdapter({url, method, headers, body}) {
@@ -36,6 +47,7 @@ export function adapterResponseMatches(adapter, text) {
   try { value = JSON.parse(text); } catch { return false; }
   return !!value && Object.entries(adapter.response).every(([key, type]) => {
     const field = value[key];
-    return Object.hasOwn(value, key) && typeof field === type && field !== null && !Array.isArray(field);
+    return Object.hasOwn(value, key) && (type === 'array' ? Array.isArray(field) :
+      typeof field === type && field !== null && !Array.isArray(field));
   });
 }

@@ -36,8 +36,13 @@ export function createApiAdapter({fetcher = fetch, timeoutMs = 15000, maxBytes =
       if (registered && !adapter) return {status: 0, body: '', error: 'unregistered-api'};
       if (adapter) {
         const now = Date.now();
-        if (now - (lastRequest.get(adapter.id) ?? -Infinity) < adapter.minIntervalMs) return {status: 0, body: '', error: 'rate-limit'};
-        lastRequest.set(adapter.id, now);
+        let window = lastRequest.get(adapter.id);
+        if (!window || now - window.at >= adapter.minIntervalMs) {
+          window = {at: now, urls: new Set()};
+          lastRequest.set(adapter.id, window);
+        }
+        if (window.urls.size >= (adapter.burst ?? 1) || window.urls.has(parsed.href)) return {status: 0, body: '', error: 'rate-limit'};
+        window.urls.add(parsed.href);
       }
       const init = {method, headers, body: body || undefined, signal, credentials: adapter ? 'omit' : 'same-origin',
         redirect: anonymous && !adapter ? 'follow' : 'error', referrerPolicy: 'no-referrer'};
