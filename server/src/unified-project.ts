@@ -47,6 +47,6 @@ export function projectSpec(spec: any, previous?: any) {
     studioError(400, 'INVALID_REQUEST', 'Edit the unified model, not its generated source');
   }
   return {...spec, unified_project: project, js: {
-    app_id: old?.app_id ?? js.app_id, sdk_abi: old?.sdk_abi ?? js.sdk_abi, refresh: 'fast', wave: false, source
+    app_id: old?.app_id ?? js.app_id, sdk_abi: old?.sdk_abi ?? js.sdk_abi, refresh: 'gray', wave: false, source
   }};
 }

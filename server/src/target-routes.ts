@@ -6,6 +6,7 @@ import {boundedBody} from './note-next-voice';
 import {digest} from './ota';
 import {StudioConfirm, studioError} from './studio-confirm';
 import {grayscalePng, note4TargetFrame} from './vm-check';
+import {declarationFrameSource} from '../../shared/unified-app/eink-frame.mjs';
 import {canonical, dailyCounterChecks, hashObject, incompleteReplay, inspectTargetState, isTarget, legacyCapability, recordKey, targetEligible, targets,
   matchesBuildGenerator, targetScreen, withTargetReader, type BuildRecord, type Check, type Evidence, type Target, type TargetInspection} from './target-state';
 
@@ -100,8 +101,11 @@ export class TargetRoutes {
         id, rev
       ).toArray()[0]?.rev : undefined;
       const migration = target === 'note4-nd4a' && work.sdk_migration?.source_rev + 1 === rev ? work.sdk_migration : null;
+      const definition = current.spec?.unified_project?.definition;
+      const capability = target === 'next-zxa' ? await this.next.capabilities() : definition ?
+        {...legacyCapability, generator_revision: await hashObject(declarationFrameSource(definition))} : legacyCapability;
       return {
-        capability: target === 'note4-nd4a' ? legacyCapability : await this.next.capabilities(),
+        capability,
         build, evidence: native?.digest === build?.artifact.digest && native ? native : local ?? null,
         ...(green == null ? {} : {last_green_rev: green}),
         ...(migration ? {migration: {source_rev: migration.source_rev, from_abi: migration.from_abi,
@@ -196,7 +200,10 @@ export class TargetRoutes {
         charge = build_id;
         let payload: Pick<BuildRecord['artifact'], 'digest' | 'package_abi' | 'sdk_abi' | 'payloads'>;
         if (target === 'note4-nd4a') {
-          const compiled = compile(current.spec, build_id);
+          const definition = current.spec.unified_project?.definition;
+          const spec = definition ?
+            {...current.spec, js: {...current.spec.js, refresh: 'gray', source: declarationFrameSource(definition)}} : current.spec;
+          const compiled = compile(spec, build_id);
           bytes = compiled.bytes;
           const manifest = compiled.manifest;
           const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

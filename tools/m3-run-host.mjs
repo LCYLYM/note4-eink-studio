@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createUnifiedRuntime } from '../shared/unified-app/runtime.mjs';
 import { validateApp } from '../shared/unified-app/validate.mjs';
 import { glyphAt } from './m3-counter-glyphs.mjs';
+import { displayGlyphs, displayNotice } from '../shared/unified-app/counter-display.mjs';
 import v1 from '../shared/unified-app/water-tracker-v1.json' with { type: 'json' };
 import v2 from '../shared/unified-app/water-tracker-v2.json' with { type: 'json' };
 
@@ -66,7 +67,7 @@ function nativeConstants(app) {
 }
 function materialize(variant, app, includeDir, assetDir, glyphApps = [app]) {
   const font = readFileSync(join(root, 'firmware/main/js_font16.bin'));
-  const chars = new Set('0123456789/ ' + glyphApps.map(definition => {
+  const chars = new Set(glyphApps.map(definition => {
     const {labels, items} = profile(definition);
     return labels.join('') + items.map(item => item.label).join('');
   }).join(''));
@@ -77,6 +78,12 @@ function materialize(variant, app, includeDir, assetDir, glyphApps = [app]) {
   });
   writeFileSync(join(includeDir, 'water-glyphs.inc'),
     'static const struct { uint32_t code; uint8_t rows[32]; } water_glyphs[] = {\n' + glyphs.join(',\n') + '\n};\n');
+  const display = [...'0123456789/ '].map(char => {
+    const [advance, hex] = displayGlyphs[char];
+    return '{' + advance + ',{' + [...Buffer.from(hex, 'hex')].join(',') + '}}';
+  });
+  writeFileSync(join(includeDir, 'water-display.inc'),
+    'static const struct { uint8_t advance, pixels[816]; } display[] = {\n' + display.join(',\n') + '\n};\n');
   if (variant === 'C') writeFileSync(join(includeDir, 'water-native.inc'), nativeConstants(app));
   else {
     const binary = inkDefinition(app);
@@ -91,6 +98,7 @@ function implementation(variant) {
 export function nextGeneratorRevision() {
   const hash = createHash('sha256');
   for (const file of [fileURLToPath(import.meta.url), join(root, 'tools/m3-counter-glyphs.mjs'),
+    join(root, 'shared/unified-app/counter-display.mjs'),
     join(root, 'firmware/main/js_font16.bin'), ...['water.h', 'preview.h', 'ink-player.h', 'sdk-entry.c',
       ...implementation('A')].map(name => join(source, name))]) {
     hash.update(createHash('sha256').update(readFileSync(file)).digest());
@@ -113,6 +121,7 @@ export function prepareSdkProject(variant, app, path, glyphApps) {
     cpSync(join(source, file), join(src, file.endsWith('/app.c') ? 'app.c' : file));
   }
   materialize(variant, app, src, assets, glyphApps);
+  writeFileSync(join(assets, 'INTER-OFL.txt'), displayNotice);
   writeFileSync(join(actual, 'note-app.json'), JSON.stringify({
     source_dirs: ['src'], include_dirs: ['src'], heap_bytes: limits.defaultHeap, wasm_stack_bytes: 32768,
   }, null, 2) + '\n');
