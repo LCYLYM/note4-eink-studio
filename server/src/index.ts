@@ -45,6 +45,7 @@ const enc=new TextEncoder();const id=(p:string)=>p+'_'+crypto.randomUUID();const
 export default {async fetch(r:Request,e:Env){const u=new URL(r.url);if(u.pathname.startsWith('/api/')||u.pathname==='/mcp')return e.PLATFORM.get(e.PLATFORM.idFromName('single-user-v1')).fetch(r);return e.ASSETS.fetch(r);}} satisfies ExportedHandler<Env>;
 export class Platform {
  ctx:DurableObjectState;env:Env;
+ inspectSdkMigration=inspectSdkMigration;
  private noteNext?:NoteNext;
  accounts=new Accounts(this as any);budget=new Budget(this as any);hosted=new Hosted(this);router=new ModelRouter(this);relay=new RelayHub(this);
  listeners=new Map<string,Set<(value:any)=>void>>();

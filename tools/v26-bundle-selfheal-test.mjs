@@ -453,15 +453,12 @@ try {
     context: {sdk: {...importedWiki.sdk, registry_version: 'old-fixture'},
       messages: [{role: 'user', content: 'old SDK transcript fixture'}]}};
   platform.put('task', migrationTask);
+  const platformInspection = platform.inspectSdkMigration;
+  assert.equal(platformInspection, inspectSdkMigration);
   platform.inspectSdkMigration = async (work, abi) => {
     assert.equal(work.id, work_id);
     assert.equal(work.rev, base_rev);
-    const candidate = {...work.spec, js: {...work.spec.js, sdk_abi: abi, source: work.spec.js.source.replaceAll('ui.refresh', 'ui.present')}};
-    assert.equal((await platform.checkWorkCandidate(work, candidate)).ok, true);
-    return {source_rev: work.rev, from_abi: work.spec.js.sdk_abi, to_abi: abi,
-      status: 'verified', requires_approval: true, files: [{path: 'source'}],
-      compatibility: [{path: 'source', line: 1, api: 'ui.refresh', replacement: 'ui.present'}],
-      fix_hints: [], evidence: 'finish_gate_passed', migration_token: 'must-not-leak'};
+    return {...await platformInspection(work, abi), migration_token: 'must-not-leak'};
   };
   let migrationRound = 0;
   platform.router.complete = async (_key, payload) => {
@@ -474,7 +471,7 @@ try {
     return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
   };
   await runAgent(platform, migrationTask, auth);
-  delete platform.inspectSdkMigration;
+  platform.inspectSdkMigration = platformInspection;
   assert.equal(migrationTask.state, 'completed', migrationTask.error);
   assert.ok(migrationTask.agent_state.recovery.some(event => event.code === 'SDK_CONTEXT_REBUILT'));
   assert.equal(migrationTask.agent_state.sdk_migration.evidence, 'finish_gate_passed');
