@@ -112,6 +112,8 @@ revision-bound proposal using the same `source_rev`, `from_abi`, `to_abi`,
 `files`, `compatibility` and `evidence` meanings. It contains no apply token
 and grants no mutation authority.
 
+Agent/server callers may import `inspectSdkMigration(work: {id, rev, spec}, toAbi): Promise<SdkMigrationInspection>` from `server/src/sdk-migration.ts`; it returns the same read-only inspection without a token or expiry.
+
 ## Declarative adapters
 
 `capabilities.public_adapters` and Agent discovery are fed by the same registry

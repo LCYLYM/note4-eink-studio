@@ -233,10 +233,10 @@ try {
   now += 60000;
   status = 404;
   assert.equal((await removedRequest()).status, 404);
-  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'rate-limit'});
+  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'rate-limit', state: 'unavailable', adapter_id: 'tencent_stock_kline'});
   now += 60000;
   status = 0;
-  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'network'});
+  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'network', state: 'unavailable', adapter_id: 'tencent_stock_kline'});
   console.log('ok review: rejected adapter resources are not served from cache on rate-limited or offline retries');
   for (const transient of [408, 429]) {
     status = 200;
@@ -244,7 +244,8 @@ try {
     const fresh = await removedRequest();
     status = transient;
     now += 60000;
-    const stale = {status: 200, body: fresh.body, stale: true, error: 'http'};
+    const stale = {status: 200, body: fresh.body, stale: true, error: 'http', state: 'stale',
+      adapter_id: 'tencent_stock_kline', last_success_at: fresh.last_success_at};
     assert.deepEqual(JSON.parse(fresh.body), stockBody(symbols[0]));
     assert.deepEqual(await removedRequest(), stale);
     assert.deepEqual(await removedRequest(), stale);
@@ -253,6 +254,51 @@ try {
     assert.deepEqual(await removedRequest(), {...stale, error: 'network'});
   }
   console.log('ok review: HTTP 408/429 preserve valid cached data and serve it as stale');
+  for (const [url, data, kind] of [
+    ['https://api.open-meteo.com/v1/forecast?latitude=40&longitude=-75&current=temperature_2m', {current: {}}, 'public'],
+    ['https://api.github.com/repos/a/b', {full_name: 'a/b', stargazers_count: 1}, 'public'],
+    ['https://open.er-api.com/v6/latest/CNY', {rates: {USD: 0.14}}, 'public'],
+    ['https://api.sunrise-sunset.org/json?lat=40&lng=-75&formatted=0', {results: {}}, 'custom'],
+  ]) {
+    const req = {url, method: 'GET', registered: true}, policy = publicAdapter(req);
+    assert.equal(policy.kind, kind);
+    let time = 0, code = 0;
+    const request = createApiAdapter({now: () => time, fetcher: async (_url, init) => {
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.redirect, 'error');
+      if (!code) throw Error('offline');
+      return Response.json(data, {status: code});
+    }});
+    assert.equal((await request(req)).state, 'unavailable');
+    time += policy.minIntervalMs;
+    code = 200;
+    const fresh = await request(req);
+    assert.equal(fresh.state, 'fresh');
+    for (const failure of [408, 429, 503, 0]) {
+      time += policy.minIntervalMs;
+      code = failure;
+      const stale = await request(req);
+      assert.equal(stale.state, 'stale');
+      assert.equal(stale.body, fresh.body);
+      assert.equal(stale.last_success_at, fresh.last_success_at);
+    }
+    time += policy.maxAgeMs;
+    const expired = await request(req);
+    assert.equal(expired.state, 'expired');
+    assert.equal(expired.body, '');
+    time += policy.minIntervalMs;
+    code = 200;
+    assert.equal((await request(req)).state, 'fresh');
+    time += policy.minIntervalMs;
+    code = 403;
+    assert.equal((await request(req)).state, 'denied');
+    time += policy.minIntervalMs;
+    code = 0;
+    assert.equal((await request(req)).state, 'unavailable');
+    const injected = {...req, url: url + (url.includes('?') ? '&' : '?') + 'token=not-a-real-key'};
+    assert.equal((await request(injected)).state, 'denied');
+  }
+  console.log('ok V3.5 adapter matrix: three public and one custom, fresh/stale/expiry, 408/429, denial and no cache');
   const auth = {id: 'dev-user', works: null};
   const relayHint = '// RELAY_JSON: {"boxes":3,"label":"仓库"}';
   const relayFiles = {...files, 'state.js': '// padding\n'.repeat(9) + files['state.js'],
