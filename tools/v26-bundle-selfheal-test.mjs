@@ -46,11 +46,12 @@ try {
     build({...opts, outfile, stdin: {resolveDir: root, contents: [
       "export {Platform} from './server/src/index.ts';",
       "export {runAgent} from './server/src/agent.ts';",
+      "export {buildAgentRound, projectWiki, boundToolResult} from './server/src/agent-round.ts';",
       "export {defaults} from './server/src/compiler.ts';",
     ].join('\n')}}),
     build({...opts, outfile: join(temp, 'vm-check-worker.mjs'), entryPoints: [join(root, 'server/src/vm-check-worker.ts')]}),
   ]);
-  const {Platform, runAgent, defaults} = await import(pathToFileURL(outfile));
+  const {Platform, runAgent, defaults, buildAgentRound, projectWiki, boundToolResult} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
   const auth = {id: 'dev-user', works: null};
   async function request(path, method = 'GET', body) {
@@ -213,6 +214,127 @@ try {
   assert.equal(platform.work(auth.id, initial.id).last_green_rev, brokenRev + 1);
   assert.match(platform.get('revision_gate', initial.id + ':' + (brokenRev + 1) + ':green').playtest_summary, /Playtest regressions passed: score/);
   console.log('ok Agent: three offline model turns with real NOTE4 WASM create green, reject broken draft with coaching, and verify targeted repair');
+
+  const coordinated = platform.save(auth.id, {...initial.spec, js: {...initial.spec.js, refresh: 'clear', files: {
+    'logic.js': 'function paint(){ui.rect(1,1,10,10,0);}',
+    'ui.js': 'function on_start(){ui.clear(15);paint();ui.present();}\n' +
+      'var selected=0;function on_key(){selected=1-selected;ui.clear(15);ui.rect(40+selected*20,10,10,10,0);ui.present();}\n' +
+      'function untested(){paint();}',
+    'project.md': '# Purpose\nKeep painting the same area.',
+  }}});
+  const textTurn = text => ({role: 'assistant', content: text});
+  const toolTurn = (id, name, args) => ({role: 'assistant', tool_calls: [{id, type: 'function',
+    function: {name, arguments: JSON.stringify(args)}}]});
+  const wiki = await projectWiki(coordinated);
+  const old = Array.from({length: 24}, (_, i) => [
+    {role: 'user', content: 'Earlier constraint ' + i},
+    toolTurn('old-' + i, 'read_file', {path:'ui.js'}),
+    {role: 'tool', tool_call_id: 'old-' + i, content: JSON.stringify({text: 'x'.repeat(4000)})},
+  ]).flat();
+  const options = {system: 'constant instructions', work: coordinated, wiki, transcript: [...old,
+    toolTurn('latest', 'check_work', {})], requirements: [{text: 'Keep input controls'}, {text: 'Current task'}],
+    hints: {}, services: [], budget: 4200, tools: [{type: 'function'}]};
+  const assembled = buildAgentRound(options);
+  assert.deepEqual(buildAgentRound(options), assembled);
+  assert.ok(assembled.used <= options.budget && assembled.compacted);
+  const anchor = JSON.parse(assembled.messages[1].content);
+  assert.match(anchor.project.project_md, /Keep painting/);
+  assert.deepEqual(anchor.project.files[0].symbols, ['paint']);
+  assert.deepEqual(anchor.pinned_requirements, ['Keep input controls']);
+  assert.ok(anchor.earlier_history.length <= 8);
+  assert.equal(assembled.messages.at(-1).tool_call_id, 'latest');
+  assert.equal(JSON.parse(assembled.messages.at(-1).content).code, 'INTERRUPTED');
+  for (let i = 0; i < assembled.messages.length; i++) {
+    for (const [index, call] of (assembled.messages[i].tool_calls ?? []).entries()) {
+      assert.equal(assembled.messages[i + index + 1].tool_call_id, call.id);
+    }
+  }
+  const largeResult = boundToolResult({ok: true, path: 'ui.js', text: '\\'.repeat(24000)});
+  assert.equal(largeResult.path, 'ui.js');
+  assert.ok(largeResult.truncated && largeResult.preview.length > 0 && Buffer.byteLength(JSON.stringify(largeResult)) <= 16384);
+  console.log('ok Agent round: deterministic budget, pinned wiki and constraints, compacted history and paired tool results');
+
+  const before = coordinated.rev;
+  const changeset = (id, base_rev, changes) => toolTurn(id, 'apply_changeset', {work_id: coordinated.id, base_rev, changes});
+  const editPaint = {path: 'logic.js', action: 'edit', old: 'function paint()', new: 'function draw()'};
+  const editUI = {path: 'ui.js', action: 'edit', old: coordinated.spec.js.files['ui.js'],
+    new: coordinated.spec.js.files['ui.js'].replaceAll('paint()', 'draw()')};
+  const atomicTurns = [
+    {role: 'assistant', tool_calls: [{id: 'duplicate'}, {id: 'duplicate'}]},
+    changeset('broken-contract', before, [editPaint]),
+    changeset('bad-match', before, [editPaint, {...editUI, old: 'does not exist'}]),
+    changeset('bad-gate', before, [{...editUI, new: editUI.old.replace('function on_key()', 'function no_key()')}]),
+    changeset('good-batch', before, [editPaint, editUI, {path: 'project.md', action: 'edit', old: 'Keep painting', new: 'Draw'}]),
+    toolTurn('undo', 'rollback_changeset', {work_id: coordinated.id, base_rev: before + 1}),
+    textTurn('已恢复。'),
+  ];
+  let atomicCalls = 0;
+  platform.router.complete = async () => {
+    const i = atomicCalls++;
+    const actual = platform.work(auth.id, coordinated.id).rev;
+    assert.equal(actual, i <= 4 ? before : i === 5 ? before + 1 : before + 2);
+    return {data: {choices: [{message: atomicTurns[i]}]}, route: {known_tokens: 0, request_attempts: 1}};
+  };
+  const atomicTask = {id: 'atomic-task', owner: auth.id, work_id: coordinated.id, base_rev: before, state: 'queued',
+    message: '一起改共享绘制方法', steps: []};
+  platform.put('task', atomicTask);
+  await runAgent(platform, atomicTask, auth);
+  const atomic = (await request('/ai/tasks/' + atomicTask.id)).body;
+  assert.equal(atomic.state, 'completed', JSON.stringify({error: atomic.error, steps: atomic.steps}));
+  assert.equal(atomicCalls, atomicTurns.length);
+  assert.match(atomic.steps[0].result.error, /still calls removed project symbol paint/);
+  assert.match(atomic.steps[1].result.error, /match exactly once/);
+  assert.match(atomic.steps[2].result.error, /No key changes the screen/);
+  assert.equal(atomic.steps[3].result.changeset.files.length, 3);
+  assert.equal(atomic.agent_state.changeset.status, 'rolled_back');
+  assert.equal(atomic.agent_state.checkpoint.revision, before + 2);
+  assert.ok(atomic.agent_state.recovery.some(event => event.code === 'MALFORMED_RESPONSE'));
+  const currentWiki = (await request('/works/' + coordinated.id)).body.project_wiki;
+  assert.equal(currentWiki.last_green_rev, before + 2);
+  assert.equal(currentWiki.files.find(file => file.path === 'logic.js').last_changed_round, 6);
+  assert.deepEqual(platform.work(auth.id, coordinated.id).spec.js.files, coordinated.spec.js.files);
+  assert.doesNotMatch(JSON.stringify(atomic.agent_state), /Keep painting|function paint|一起改/);
+  const stream = await platform.fetch(new Request('http://localhost/api/ai/tasks/' + atomicTask.id + '/events'));
+  assert.deepEqual(JSON.parse((await stream.text()).trim().slice(6)).agent_state, atomic.agent_state);
+  console.log('ok Agent changesets: reject partial/stale edits, commit one revision, roll back, and expose bounded poll/SSE state');
+
+  let requests = 0;
+  platform.put('task', {...atomicTask, state: 'running', agent_state: {...atomic.agent_state,
+    changeset: {...atomic.agent_state.changeset, status: 'checking', revision: undefined}}});
+  const restarted = new Platform(storage.ctx, {DEV_MODE: 'true', MODEL_NAME: 'test-model', MODEL_BASE_URL: 'https://example.test/v1',
+    MODEL_API_KEY: 'test-only-key', modelFetch: async () => {
+      if (++requests === 1) return new Response(null, {status: 503});
+      return Response.json({choices: [{message: textTurn('已从检查点继续。')}], usage: {total_tokens: 90}});
+    }});
+  const interrupted = restarted.get('task', atomicTask.id);
+  assert.equal(interrupted.state, 'paused');
+  assert.equal(interrupted.agent_state.recovery.at(-1).kind, 'interrupted');
+  assert.equal(interrupted.agent_state.changeset.status, 'rolled_back');
+  assert.equal(interrupted.agent_state.changeset.revision, before + 2);
+  const resume = await restarted.fetch(new Request('http://localhost/api/ai/tasks/' + atomicTask.id + '/resume', {
+    method: 'POST', headers: {'content-type': 'application/json'}, body: '{}',
+  }));
+  assert.equal(resume.status, 202);
+  const resumedId = (await resume.json()).id;
+  await Promise.all(storage.pending);
+  const resumed = restarted.get('task', resumedId);
+  assert.equal(resumed.state, 'completed', resumed.error);
+  assert.equal(requests, 2);
+  assert.deepEqual(resumed.agent_state.recovery.slice(-2).map(event => event.kind), ['resumed', 'model_retry']);
+  assert.equal(restarted.work(auth.id, coordinated.id).rev, before + 2);
+  console.log('ok Agent recovery: persisted interruption, explicit resume, and transient provider retry without replaying file writes');
+
+  let repeated = 0;
+  restarted.router.complete = async () => ({data: {choices: [{message: toolTurn('repeat-' + ++repeated, 'read_file',
+    {work_id: coordinated.id, base_rev: before + 2, path: 'logic.js'})}]}, route: {known_tokens: 0, request_attempts: 1}});
+  const stallTask = {id: 'stall-task', owner: auth.id, work_id: coordinated.id, base_rev: before + 2, state: 'queued',
+    message: '修正绘制', steps: []};
+  restarted.put('task', stallTask);
+  await runAgent(restarted, stallTask, auth);
+  assert.equal(repeated, 4);
+  assert.equal(stallTask.state, 'paused');
+  assert.equal(stallTask.agent_state.recovery.at(-1).kind, 'stalled');
+  console.log('ok Agent stall guard: repeated successful reads pause without changing the work');
   console.log('V2.6 PASS: virtual project bundles, Studio import/export and Agent self-healing.');
 } finally {
   storage.close();
