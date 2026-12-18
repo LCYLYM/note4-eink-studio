@@ -151,7 +151,7 @@ try {
       'var score = 0;',
       'function on_start(){ui.clear(15);ui.rect(10,10,20,20,0);ui.present();}',
       'function on_key(k){if(k==="ok"){' + clean + ' store.set("score",String(score)); ui.present();}}',
-      'function on_playtest_state(){return JSON.stringify({score:score});}',
+      'function on_playtest_state(){return JSON.stringify({score:score,screen:"score"});}',
     ].join('\n'),
     'tests/playtest.json': JSON.stringify({cases: [{id: 'score', regression: true, steps}]}),
   };
@@ -179,7 +179,7 @@ try {
   const replay = revision => ({name: 'run_playtest', args: {...ref(revision), steps}});
   const edit = (revision, old, replacement) => ({name: 'edit_file', args: {...ref(revision), path: 'ui.js', old, new: replacement}});
   const first = await round('v26-create', '把这个作品做成有回归剧本的虚拟工程', [
-    {name: 'layout_spec', args: {screens: [{id: 'score', components: [
+    {name: 'layout_spec', args: {screens: [{id: 'score', actions: [{input: 'ok', target: 'score', primary: true}], components: [
       {region: 'main', kind: 'board', x: 16, y: 48, w: 368, h: 204, purpose: '显示分数状态'},
     ]}]}},
     {name: 'patch_work', args: {...ref(initial.rev), spec: {...initial.spec, js: {...initial.spec.js, refresh: 'clear', files}}}},

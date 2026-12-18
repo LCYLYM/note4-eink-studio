@@ -1,5 +1,6 @@
 /** Versioned task guidance consumed by the real model loop; kept 100% static per kind for KV prefix caching. */
 import {JS_DESIGN, JS_LAYOUT_RECIPES} from './js-templates';
+import {APP_UI_GUIDE} from './app-ui';
 
 export const SKILLS = {
   common: {
@@ -12,6 +13,8 @@ export const SKILLS = {
       '\n【创作者的 UI 与交互要求】一整套UI和交互要你来设计好，就是包括符合人心智模型的交互。不是陈列功能，而是就是这个当时这个页面或这个页面所需要的功能。人一进到这个页面最需要点什么，就只给他呈现什么东西，而且不要弄那些很傻逼的描述性文字，能用图标和象形表示就这样表示，做好没有AI味的交互设计。\n' +
       '把这些当作界面设计要求，不要复述到页面或回复中。状态图标用图元画；图标含义不明显时保留短动词，不依赖 Emoji。制作 JS（包括从其他类型切换到 JS）可直接复制以下布局做法，按用途选，不要混用。\n' +
       '新建 JS 分两轮：先只用 layout_spec 列出首屏和必要的其他页面，每屏只留一个主要任务、短操作和必要信息；通过后按回执中的坐标和字体预算写 ES5。沿用已验收的布局，按 check_work 的具体报错做局部修复并复验；通过后用一条简短回复交代结果，不重复汇报或顺手扩展需求。无效布局先按报错修 spec，不直接写代码。小改沿用现有页面。\n' +
+      '布局中的 actions 是验收契约：首屏用第一项 ID，每屏用实体键声明一个主要动作，其他屏能用键返回首屏。每个已声明动作要产生可见变化；同屏动作 target 填自身 ID。实现 function on_playtest_state(){return JSON.stringify({screen:screen});}，screen 是当前实际画面的 ID；不要写死测试回执。tap 仅供有触控的预览，不能替代实体键。\n' +
+      APP_UI_GUIDE + '\n' +
       JS_LAYOUT_RECIPES + '\n' +
       '当前作品与版本已由平台提供，不要重复读取未变化数据。' +
       '对已有 JS 代码做增量修改时优先用 edit_source（精准查找替换，避免整文件重写丢功能、也更省额度）；新建或整体换模板时用 patch_fields；改完用 check_work 验证通过后简短结束，不要重复成功校验，也不要自行 build（用户网页按钮会构建）。' +
