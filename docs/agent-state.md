@@ -23,5 +23,6 @@ Event kinds: `context_compacted`, `model_retry`, `tool_failed`,
 completed and failed. See [AgentState](../server/src/agent-state.ts) for types.
 File hashes are opaque content fingerprints. An absent `last_changed_round`
 means the file change wasn't attributed to an Agent round.
+JavaScript files may include up to 12 top-level `symbols`, not their source.
 The snapshot has at most 12 files/documents and 12 recovery events. It does not
 include prompts, project file bodies, tool arguments, or credentials.

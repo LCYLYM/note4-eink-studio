@@ -4,7 +4,7 @@ export type AgentWiki = {
   revision: number;
   purpose: string;
   documents: {path: string; bytes: number}[];
-  files: {path: string; role: string; bytes: number; hash: string; last_changed_round?: number}[];
+  files: {path: string; role: string; bytes: number; hash: string; last_changed_round?: number; symbols?: string[]}[];
   last_green_rev?: number;
 };
 
@@ -28,8 +28,12 @@ export type AgentState = {
   context?: {used_tokens: number; budget_tokens: number; compactions: number; pinned: boolean};
   wiki?: {revision: number; files: number; has_notes: boolean};
   project_wiki?: AgentWiki;
-  plan?: (PlanStep & {acceptance?: string})[];
+  plan?: PlanStep[];
   changeset?: AgentChangeset;
   checkpoint?: {revision: number; at: number};
   recovery: AgentRecoveryEvent[];
 };
+
+export function appendAgentRecovery(state: AgentState, kind: AgentRecoveryEvent['kind'], round: number, code?: string) {
+  state.recovery = [...state.recovery, {round, at: Date.now(), kind, code}].slice(-12);
+}
