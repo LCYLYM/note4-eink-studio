@@ -283,7 +283,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const recoveringOutput = truncatedRev === work.rev;
       const verifiedStarter = verifiedStarterRev === work.rev;
       const starterFinish = 'This saved revision already passed Finish Gate and locked replay. If the request is satisfied, reply with a short confirmation now. Do not read code or run checks again unless a specific requested feature is missing.';
-      const verifiedChangeset = verifiedChangesetRev === work.rev && !task.plan?.some(step => step.status !== 'done');
+      const unfinishedPlan = task.plan?.some((step: any) => step.status !== 'done');
+      const verifiedChangeset = verifiedChangesetRev === work.rev && !unfinishedPlan;
       const changesetFinish = 'The saved changeset passed Finish Gate, including locked regression cases. If the requested edit is done, reply now; final verification is automatic. Only use another tool for a specific unmet requirement.';
       const focused = recoveringOutput || malformedRetries >= 2;
       const planningStarter = !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
@@ -306,7 +307,6 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             ...(buildingAdapter && wantsReplay ? ['patch_fields'] : []),
             ...(useAdapterStarter ? [ADAPTER_STARTER_TOOL.name] : []),
             ...(!task.layout_spec && work.spec.js?.source === STARTER_JS ? [APP_LAYOUT_TOOL.name] : [])];
-      const unfinishedPlan = task.plan?.some((step: any) => step.status !== 'done');
       if (unfinishedPlan) focusTools.push('plan_step');
       const offered = focused ? toolPayload.filter((tool: any) => focusTools.includes(tool.function.name)) : toolPayload;
       const correctionHint = recoveringOutput && verifiedStarter
