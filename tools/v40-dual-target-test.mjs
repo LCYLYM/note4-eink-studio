@@ -33,6 +33,30 @@ try {
     outfile, bundle: true, platform: 'node', format: 'esm', target: 'node24', loader: {'.wasm': 'binary'},
   });
   const {Platform, compile, defaults, nextPins, inspectTargetState, note4TargetFrame} = await import(pathToFileURL(outfile));
+  const upgraded = createStorage(':memory:');
+  try {
+    const {db, ctx} = upgraded;
+    new Platform(ctx, {DEV_MODE: 'true'});
+    const triggers = db.prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name IN ('usage_insert','usage_update','usage_delete')").all();
+    assert.equal(triggers.length, 3);
+    for (const {name, sql} of triggers) db.exec('DROP TRIGGER ' + name + '; ' + sql.replaceAll(",'target_artifact'", ''));
+    const put = db.prepare('INSERT INTO records VALUES(?,?,?) ON CONFLICT(type,id) DO UPDATE SET data=excluded.data');
+    const size = owner => db.prepare('SELECT artifact_bytes FROM storage_usage WHERE owner=?').get(owner)?.artifact_bytes;
+    put.run('build', 'legacy', JSON.stringify({owner: 'alice', byte_length: 40}));
+    put.run('target_artifact', 'prior', JSON.stringify({owner: 'alice', byte_length: 60}));
+    assert.equal(size('alice'), 40);
+    new Platform(ctx, {DEV_MODE: 'true'});
+    assert.equal(size('alice'), 100);
+    new Platform(ctx, {DEV_MODE: 'true'});
+    assert.equal(size('alice'), 100);
+    put.run('target_artifact', 'new', JSON.stringify({owner: 'alice', byte_length: 20}));
+    assert.equal(size('alice'), 120);
+    put.run('target_artifact', 'new', JSON.stringify({owner: 'bob', byte_length: 70}));
+    assert.equal(size('alice'), 100);
+    assert.equal(size('bob'), 70);
+    db.prepare("DELETE FROM records WHERE type='target_artifact' AND id='new'").run();
+    assert.equal(size('bob'), 0);
+  } finally { upgraded.close(); }
   const binding = {async fetch(request) {
     if (!available) return new Response(null, {status: 503});
     switch (new URL(request.url).pathname) {
