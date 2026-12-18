@@ -49,6 +49,42 @@ import {stateExampleHtml} from '../web/studio-quality-examples.js';
   } finally { storage.close(); }
 }
 
+{
+  const source = await readFile(new URL('../web/studio.js', import.meta.url), 'utf8');
+  const extract = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+  const S = {view: 'app', work: {spec: {unified_project: {version: 1}, js: {source: 'var x = 0;'}}},
+    inspectorTab: 'code', tasks: [], revisions: []};
+  let field;
+  const box = {set innerHTML(html) {
+    const text = html.match(/id="unifiedSource"[^>]*>([^<]*)<\/textarea>/)?.[1];
+    field = text === undefined ? undefined : {value: text, scrollTop: 0};
+  }};
+  const {renderInspectorBody, sourceDirty, tabs} = runInNewContext(
+    extract('function renderInspectorBody()', 'function greenRestoreHtml()') +
+    extract('function sourceDirty()', 'function render()') +
+    'const tabs = ({' + extract('  inspTab: b =>', '  restore: async b =>') + '}); ({renderInspectorBody, sourceDirty, tabs});',
+    {S, $: selector => selector === '#inspectorBody' ? box : selector === '#unifiedSource' ? field : undefined,
+      $$: () => [], esc: String, document: {}, syncClipPills() {}, render() {}, greenRestoreHtml: () => '', greenDiffButtonHtml: () => ''});
+  const switchTab = tab => tabs.inspTab({dataset: {tab}});
+  renderInspectorBody();
+  const original = field.value;
+  switchTab('rev');
+  assert.equal(sourceDirty(), false);
+  switchTab('code');
+  field.value = '{ invalid JSON draft';
+  field.scrollTop = 41;
+  switchTab('rev');
+  assert.equal(field, undefined);
+  assert.equal(sourceDirty(), true);
+  renderInspectorBody();
+  switchTab('code');
+  assert.equal(field.value, '{ invalid JSON draft');
+  assert.equal(field.scrollTop, 41);
+  field.value = original;
+  switchTab('rev');
+  assert.equal(sourceDirty(), false);
+}
+
 const work = {id: 'project', rev: 4, last_green_rev: 4, spec: {unified_project: {version: 1}}};
 const context = {work, userId: 'owner', view: 'app'};
 const key = {work_id: work.id, rev: work.rev, target: 'next-zxa'};

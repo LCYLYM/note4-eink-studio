@@ -1969,16 +1969,20 @@ function renderInspectorBody() {
   const box = $('#inspectorBody');
   if (!box || !S.work) return;
   const tab = S.inspectorTab, j = S.work.spec.js;
+  render.unifiedDraft = unifiedDraft();
 
   if (tab === 'code') {
     if (S.work.spec.unified_project) {
       const model = JSON.stringify(S.work.spec.unified_project, null, 2);
-      const draft = $('#unifiedSource')?.value;
       box.innerHTML = `<div class="setting-row"><span>统一模型</span><button type="button" class="btn sm soft" data-act="saveUnifiedProject">保存模型</button></div>
         <textarea id="unifiedSource" class="code-ed" spellcheck="false" maxlength="65536" aria-label="统一工程模型">${esc(model)}</textarea>
         <details><summary>NOTE4 生成源码 · 只读</summary><textarea id="source" class="code-ed" readonly aria-label="NOTE4 生成源码">${esc(j.source)}</textarea></details>
         <div class="project-bundle-actions"><button type="button" class="btn sm soft" data-act="chooseProjectBundle">导入工程</button></div>`;
-      if (draft !== undefined && typeof render.unifiedSeen === 'string' && draft !== render.unifiedSeen) $('#unifiedSource').value = draft;
+      render.unifiedSeen = model;
+      if (render.unifiedDraft) {
+        $('#unifiedSource').value = render.unifiedDraft.value;
+        $('#unifiedSource').scrollTop = render.unifiedDraft.top;
+      }
       return;
     }
     const files = j.files;
@@ -2470,13 +2474,20 @@ function renderLive() {
 
 // True when the source editor holds text the user has not saved yet.
 function sourceDirty() {
-  const model = $('#unifiedSource');
-  if (model && S.view === 'app' && S.work?.spec.unified_project && model.value !== (render.unifiedSeen ?? JSON.stringify(S.work.spec.unified_project, null, 2))) return true;
+  if (unifiedDraft()) return true;
   const ed = $('#source');
   return !!ed && !ed.readOnly && S.view === 'app' && !!S.work && ed.value !== String(render.srcSeen ?? S.work.spec.js.source ?? '').replace(/\r\n?/g, '\n');
 }
 
 const KEEP_FOCUS_IDS = ['prompt', 'source', 'unifiedSource', 'title', 'tplSearch', 'voiceSimInput'];
+function unifiedDraft() {
+  if (S.view !== 'app' || !S.work?.spec.unified_project) return null;
+  const field = $('#unifiedSource');
+  if (!field) return render.unifiedDraft;
+  return field.value === (render.unifiedSeen ?? JSON.stringify(S.work.spec.unified_project, null, 2))
+    ? null : {value: field.value, top: field.scrollTop};
+}
+
 function render() {
   const typed = $('#prompt')?.value;
   const at = S.view + (S.work?.id ?? '');
@@ -2494,9 +2505,7 @@ function render() {
   const contractsOpen = !enter ? $('.agent-contracts')?.open : undefined;
   const repairOpen = !enter ? $('.agent-repair-details')?.open : undefined;
   const oldEd = $('#source');
-  const oldModel = $('#unifiedSource');
-  const modelDraft = !enter && oldModel && typeof render.unifiedSeen === 'string' && oldModel.value !== render.unifiedSeen
-    ? {value: oldModel.value, top: oldModel.scrollTop} : null;
+  render.unifiedDraft = enter ? null : unifiedDraft();
   const draft = !enter && oldEd && !oldEd.readOnly && S.work && !S.work.spec.js.files && render.srcSeen === S.work.spec.js.source && oldEd.value !== render.srcSeen
     ? {value: oldEd.value, top: oldEd.scrollTop}
     : null;
@@ -2523,7 +2532,6 @@ function render() {
     paint();
     render.srcSeen = S.work.spec.js.source;
     render.unifiedSeen = S.work.spec.unified_project ? JSON.stringify(S.work.spec.unified_project, null, 2) : undefined;
-    if (modelDraft && $('#unifiedSource')) { $('#unifiedSource').value = modelDraft.value; $('#unifiedSource').scrollTop = modelDraft.top; }
     const ed = $('#source');
     if (draft && ed) { ed.value = draft.value; ed.scrollTop = draft.top; }
     const chat = $('.chat-list');
@@ -3086,7 +3094,10 @@ const ACTS = {
     try { updated = await api('/works/' + encodeURIComponent(work.id), 'PATCH', {base_rev: work.rev, spec}); }
     catch (error) { throw Error(error.code === 'REVISION_CONFLICT' ? '工程已换版，草稿已保留；请先核对最新版本' : '统一模型未保存，请核对模型版本、生成器与字段；草稿已保留'); }
     if (S.view !== 'app' || S.work !== work || S.user?.id !== user) return;
-    if (field.value === submitted) render.unifiedSeen = undefined;
+    if (unifiedDraft()?.value === submitted) {
+      render.unifiedSeen = submitted;
+      render.unifiedDraft = null;
+    }
     S.work = updated; render(); await run(true); await history();
     tell('统一模型已保存；两个目标需分别重新构建');
   },
