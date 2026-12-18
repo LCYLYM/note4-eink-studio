@@ -137,6 +137,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
   let truncatedRetries = 0;
   let truncatedRev: number | undefined;
+  let verifiedStarterRev: number | undefined;
   let malformedRetries = 0;
   let lastNoProgress = '';
   let noProgressCount = 0;
@@ -227,6 +228,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     const starterAdapter = wantsRelay && /\b(?:title|document|push.doc)\b|文档/.test(task.message)
       ? 'relay' : publicApis?.apis[0]?.id === 'github_repo' ? 'github_repo' : undefined;
     const flashcards = pickTemplate(task.message) === 'flashcards';
+    const timer = /倒计时|计时器|专注|\btimer\b/i.test(task.message);
     const hints = {
       intent_hint: pureQ ? 'User appears to be asking about capabilities/usage rather than requesting code edits. Answer directly without calling tools.' : undefined,
       voice_component_enabled: task.voice_component && !pureQ
@@ -264,6 +266,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const remaining = Math.min(AGENT_LIMITS.total_tokens, task.token_budget ?? AGENT_LIMITS.total_tokens) - tokens;
       const budget = Math.min(threshold, remaining - 1);
       const recoveringOutput = truncatedRev === work.rev;
+      const verifiedStarter = verifiedStarterRev === work.rev;
+      const starterFinish = 'This saved revision already passed Finish Gate and locked replay. If the request is satisfied, reply with a short confirmation now. Do not read code or run checks again unless a specific requested feature is missing.';
       const focused = recoveringOutput || malformedRetries >= 2;
       const planningStarter = !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
       const useAdapterStarter = planningStarter && starterAdapter;
@@ -287,7 +291,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const unfinishedPlan = task.plan?.some((step: any) => step.status !== 'done');
       if (unfinishedPlan) focusTools.push('plan_step');
       const offered = focused ? toolPayload.filter((tool: any) => focusTools.includes(tool.function.name)) : toolPayload;
-      const correctionHint = splittingStarter && buildingAdapter && wantsReplay
+      const correctionHint = recoveringOutput && verifiedStarter
+        ? starterFinish + ' The truncated response did not change the saved revision.'
+        : splittingStarter && buildingAdapter && wantsReplay
         ? 'The truncated write was discarded. Save only a short ES5 ui.js with patch_fields; add the regression file in a separate turn. Do not read or copy a full template.'
         : splittingStarter
         ? 'The truncated write was discarded. Use one edit_source with one short replacement of the starter on_start function. Write complete ES5 functions, only the essential UI. On the next turn, replace the empty on_key and add handlers in separate short edits. Do not paste a full template or SDK. Verify only after the handlers are in place.'
@@ -300,8 +306,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         layoutSpec: task.layout_spec,
         generationStage: useAdapterStarter
           ? `Call start_adapter with adapter="${useAdapterStarter}" first. It saves a compact editable runtime, two-screen navigation and locked offline network replay; no template or capability reads are needed. Then customize only what the user still needs.`
+          : verifiedStarter ? starterFinish
           : planningStarter ? 'Only submit layout_spec. Use the one-board example for each screen and omit separate title, icon and footer boxes.' +
             (flashcards ? ' Use distinct front and answer screens: ok flips front → answer and back to front; up/down select previous/next from either side and show that card’s front. Declare each action on both screens. Wrap at deck ends so every action visibly changes the frame.' : ' Declare only keys that change the initial frame.')
+            + (timer ? ' For a start/pause-only timer declare only ok; reset at the starting value is a no-op.' : '')
           : work.spec.js?.source === STARTER_JS && !work.spec.js?.files && output <= 4096
             ? 'Write the smallest complete app first. For icons copy and call the matching recipe: play/pause for timers, next/flip for cards, plus for scoring. Define any helper you call. Keep each write short; never copy the whole template or SDK.'
             : undefined,
@@ -357,7 +365,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             content: JSON.stringify({
               source: 'output-truncated-guard',
               error: 'Previous response hit max_tokens and was truncated before finishing.',
-              next_action: unfinishedPlan && work.rev !== initial.rev
+              next_action: verifiedStarter ? starterFinish : unfinishedPlan && work.rev !== initial.rev
                 ? 'If the saved edit is complete, use plan_step to verify it at the current revision; do not rewrite it just to retry.'
                 : work.spec.js?.files ? 'Use apply_changeset with short exact replacements, including any dependent edits.'
                 : 'Use edit_source for one small complete function at a time. Never resend the full source.',
@@ -540,9 +548,10 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
               live();
               const updated = s.save(auth.id, spec, current.id, current.rev, auth.works);
               task.layout_spec = layout;
-              result = {ok: true, rev: updated.rev, verified_actions: report.js?.verified_actions,
+              verifiedStarterRev = updated.rev;
+              result = {ok: true, rev: updated.rev, finish_gate_passed: true, verified_actions: report.js?.verified_actions,
                 regression_cases: report.js?.regression_cases,
-                next_action: 'The starter is saved and verified. If customization is needed, read only ui.js and use apply_changeset; preserve the network regression. Otherwise finish.'};
+                next_action: starterFinish};
             } else if (call.function.name === APP_LAYOUT_TOOL.name) {
               task.layout_spec = validateAppLayout(args);
               result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write minimal ES5 now. Copy just the matching pictogram helper; no duplicate key legend. Each declared key must change its initial frame immediately. Return the actual screen ID in on_playtest_state. Check once; hints do not block finishing.'};
