@@ -102,9 +102,18 @@ export function editProjectFile(files, path, oldText, newText) {
   if (!validPath(path) || !Object.hasOwn(files, path)) throw new Error('Unknown virtual file');
   if (typeof oldText !== 'string' || !oldText || typeof newText !== 'string' ||
     bytes(oldText) > 16384 || bytes(newText) > 16384 || oldText === newText) throw new Error('Expected a targeted edit of at most 16 KiB');
-  const text = files[path], at = text.indexOf(oldText);
-  if (at < 0 || text.indexOf(oldText, at + 1) !== -1) throw new Error('Edit text must match exactly once');
-  const edited = {...files, [path]: text.slice(0, at) + newText + text.slice(at + oldText.length)};
+  const text = files[path], crlf = [];
+  const normalized = text.replace(/\r\n|[\r\u2028\u2029]/gu, (ending, index) => {
+    if (ending === '\r\n') crlf.push(index - crlf.length);
+    return '\n';
+  });
+  const needle = lines(oldText).join('\n'), at = normalized.indexOf(needle);
+  if (at < 0 || normalized.indexOf(needle, at + 1) !== -1) throw new Error('Edit text must match exactly once');
+  const rawOffset = offset => offset + crlf.filter(index => index < offset).length;
+  const start = rawOffset(at), end = rawOffset(at + needle.length);
+  const lineEnding = value => value.match(/\r\n|[\r\n\u2028\u2029]/u)?.[0];
+  const eol = lineEnding(text.slice(start, end)) ?? lineEnding(text) ?? '\n';
+  const edited = {...files, [path]: text.slice(0, start) + lines(newText).join(eol) + text.slice(end)};
   projectTree(edited);
   return edited;
 }

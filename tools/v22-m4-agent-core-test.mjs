@@ -50,6 +50,15 @@ assert.equal(edited['logic.js'], 'score = score * 3;');
 assert.equal(files['logic.js'], 'score = score * data.multiplier;');
 assert.throws(() => editProjectFile(files, 'logic.js', 'score', 'other'), /exactly once/);
 assert.throws(() => editProjectFile(files, 'logic.js', '', 'other'), /targeted edit/);
+const windowsFiles = {'logic.js': 'head\r\nvar score = 1;\r\nscore++;\r\ntail\n'};
+const selected = readProjectFile(windowsFiles, 'logic.js', 2, 3).text;
+assert.equal(selected, 'var score = 1;\nscore++;');
+assert.equal(editProjectFile(windowsFiles, 'logic.js', selected, 'var score = 2;\nscore += 2;')['logic.js'],
+  'head\r\nvar score = 2;\r\nscore += 2;\r\ntail\n');
+assert.equal(editProjectFile(windowsFiles, 'logic.js', selected.replace('\n', '\r\n'), '')['logic.js'], 'head\r\n\r\ntail\n');
+assert.throws(() => editProjectFile({'logic.js': 'a\r\nb\na\nb'}, 'logic.js', 'a\nb', 'c'), /exactly once/);
+assert.throws(() => editProjectFile(windowsFiles, 'logic.js', 'missing\nscore++;', 'c'), /exactly once/);
+console.log('ok line endings: LF read slices edit CRLF files without rewriting untouched bytes; mixed duplicates rejected');
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), 'note-v22-m4-'));
