@@ -94,6 +94,14 @@ try {
   const invalid = await request('/project-bundles', 'POST', {source: source.replace('ui.refresh()', 'ui["refreshh"]()')});
   assert.equal(invalid.status, 400);
   assert.match(invalid.body.error, /Unknown NOTE4 SDK API ui\.refreshh.*ui\.present|Unknown NOTE4 SDK API ui\.refreshh.*present\(mode\)/);
+  const shadows = '\nfunction helper(ui){return ui.custom();}' +
+    '\nfunction nested(){function inner(){net["custom"]();}var net={custom:function(){}};inner();}' +
+    '\nfunction caught(){try{throw {custom:function(){}};}catch(store){store.custom();}}';
+  assert.equal((await request('/project-bundles', 'POST', {source: source + shadows})).status, 201);
+  const globalTypo = await request('/project-bundles', 'POST', {source: source + shadows + '\nfunction globalTypo(){net.custom();}'});
+  assert.equal(globalTypo.status, 400);
+  assert.match(globalTypo.body.error, /Unknown NOTE4 SDK API net\.custom at line 5/);
+  console.log('ok review: SDK checks distinguish local names and inherited scopes from global device namespaces');
   assert.equal((await request('/project-bundles', 'POST', {nd4a: 'TkQ0QQ=='})).status, 400);
   const paddedSource = source + '\n//';
   const maxSource = paddedSource.padEnd(65536, 'a');
