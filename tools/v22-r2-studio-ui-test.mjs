@@ -33,13 +33,15 @@ console.log('PASS: browser API adapter preserves HTTP status, bounds bytes and r
 const publishCalls = [];
 const publishTest = runInNewContext(source.slice(source.indexOf('async function publish()'), source.indexOf("usb.addEventListener('disconnected'")) + '\npush', {
   S: {config: {dev_mode: true}, work: {id: 'work', rev: 7}},
+  devicePublisher: null, createDevicePublisher: () => ({open: () => { publishCalls.push('review'); }}),
+  openModal() {}, connect() {}, deviceDialog() {}, legacyDeviceInstall() {}, transferDevicePackage() {},
   usb: {device: null}, device: () => ({id: 'paired', wifi: true, sync_minutes: 5}),
   api: async (...args) => { publishCalls.push(args); return {build_id: 'build'}; },
   renderLive() {}, render() {}, loadDevices() {}, tell() {}, syncName() {}, UPDATE_TIP: '',
 });
 await publishTest();
 assert.equal(JSON.stringify(publishCalls), JSON.stringify([
-  ['/works/work/build', 'POST', {base_rev: 7}], ['/devices/paired/install', 'POST', {build_id: 'build'}],
+  'review', // Publishing opens review; it must no longer enqueue an install by itself.
 ]));
 let at = 0, offline = false;
 const publicRequest = {...netRequest, registered: true, url: 'https://api.github.com/repos/a/b'};
