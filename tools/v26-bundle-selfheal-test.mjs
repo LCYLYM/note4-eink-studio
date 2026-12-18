@@ -95,6 +95,16 @@ try {
   assert.equal(invalid.status, 400);
   assert.match(invalid.body.error, /Unknown NOTE4 SDK API ui\.refreshh.*ui\.present|Unknown NOTE4 SDK API ui\.refreshh.*present\(mode\)/);
   assert.equal((await request('/project-bundles', 'POST', {nd4a: 'TkQ0QQ=='})).status, 400);
+  const paddedSource = source + '\n//';
+  const maxSource = paddedSource.padEnd(65536, 'a');
+  const tooLarge = await request('/project-bundles', 'POST', {source: maxSource});
+  assert.equal(tooLarge.status, 400);
+  assert.match(tooLarge.body.error, /App source exceeds 64KiB/);
+  const sdkBytes = Buffer.from(artifact.bytes).readUInt32LE(8) - Buffer.byteLength(source);
+  const fits = await request('/project-bundles', 'POST', {source: maxSource.slice(0, -sdkBytes)});
+  assert.equal(fits.status, 201, JSON.stringify(fits.body.error));
+  assert.equal(Buffer.from(compile(fits.body.spec, 'size-fixture').bytes).readUInt32LE(8), 65536);
+  console.log('ok review: Studio import uses the compiled source limit including the SDK preamble');
   console.log('ok API: imports are independent new works, exports match owner snapshots, invalid bundles create nothing');
 
   const backupSpec = defaults('js');

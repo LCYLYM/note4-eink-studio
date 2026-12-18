@@ -1,4 +1,4 @@
-import {defaults, Spec} from './compiler';
+import {compile, defaults, Spec} from './compiler';
 import {digest} from './ota';
 import {checkJs} from './vm-check';
 import sdk from '../../web/note4-sdk.json';
@@ -50,6 +50,7 @@ export async function validateStudioImport(input: Record<string, unknown>) {
   const base = defaults('js');
   const spec = Spec.parse({...base, title, js: {...base.js, source, sdk_abi: abi, refresh, wave, conn_mode: 'local'}});
   try {
+    compile(spec, 'check');
     const report = await checkJs(spec);
     if (!report.finish_gate_passed) bad((report.layout_errors ?? []).slice(0, 2).join('；') || '画面未通过 Finish Gate');
   } catch (error) { return bad('应用未通过校验：' + (error as Error).message); }
