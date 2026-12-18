@@ -13,6 +13,15 @@ export function shareReference(value, origin) {
   return null;
 }
 
+export function typedShareReference(value, origin) {
+  const ref = shareReference(value, origin);
+  if (ref) return {kind: 'declarative', ref};
+  const text = typeof value === 'string' ? value.trim() : '';
+  const prefix = origin + '/api/works/';
+  if (!text.startsWith(prefix) || !/^w_[a-z0-9-]{1,80}\/project-bundle$/.test(text.slice(prefix.length))) return null;
+  return {kind: 'project', ref: {link: text}};
+}
+
 export function watchShareClipboard(offer, browser = window) {
   let pending = false, last = null;
   async function inspect() {

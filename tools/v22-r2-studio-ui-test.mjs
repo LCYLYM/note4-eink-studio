@@ -54,7 +54,8 @@ assert.equal((await cachedAdapter(publicRequest)).body, savedBody);
 at += 1000;
 offline = true;
 const stale = await cachedAdapter(publicRequest);
-assert.deepEqual(stale, {status: 200, body: savedBody, stale: true, error: 'network'});
+assert.deepEqual(stale, {status: 200, body: savedBody, stale: true, error: 'network', state: 'stale',
+  adapter_id: 'github_repo', last_success_at: 0});
 assert.deepEqual(await cachedAdapter(publicRequest), stale);
 at += 1000;
 const miss = await cachedAdapter({...publicRequest, url: 'https://api.github.com/repos/a/c'});

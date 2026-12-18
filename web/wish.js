@@ -1,7 +1,7 @@
 import {createLocalAgent, waterTracker} from './wish-agent.js';
 import {CLIPBOARD_IMPORT, shareReference, watchShareClipboard} from './share-reference.js';
-import {importDialog, shareDialog, sharePreview} from './wish-share.js';
-import {lineageHtml} from './lineage.js';
+import {importDialog, shareDialog, sharePreview} from './wish-share.js?v=2';
+import {lineageHtml} from './lineage.js?v=2';
 
 const root = document.querySelector('#wish');
 const storageKey = 'note-next-wish-official-v1';
@@ -19,19 +19,23 @@ function appAgent(digest, seed) {
 }
 let agent = appAgent('', waterTracker);
 
-function acceptShare({definition, digest, parentDigest, ancestors}) {
+const copyId = copy => copy.id ?? copy.digest;
+function acceptShare({definition, digest, parentDigest, ancestors, lineageId, rootId, parentId, generation, ancestorIds, remix_receipt}) {
   if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('作品格式无效');
+  const id = /^[a-f0-9]{64}$/.test(lineageId ?? '') ? lineageId : digest;
   let next;
-  try { next = appAgent(digest, definition); } catch { throw Error('此版本的创作台不支持该作品'); }
+  try { next = appAgent(id, definition); } catch { throw Error('此版本的创作台不支持该作品'); }
   try {
-    if (!record(digest)) localStorage.setItem(appKey(digest), JSON.stringify({app: definition, data: null, previous: null}));
-    const lineage = {kind: 'share', digest, ...(parentDigest ? {parentDigest} : {}), ...(ancestors?.length ? {ancestors} : {})};
-    const prior = copies.find(copy => copy.digest === digest);
-    const entries = prior?.lineage ? copies : [...copies.filter(copy => copy.digest !== digest), {name: definition.name, digest, lineage}];
+    if (!record(id)) localStorage.setItem(appKey(id), JSON.stringify({app: definition, data: null, previous: null}));
+    const lineage = {kind: 'share', digest, lineageId, rootId, parentId, generation, ancestorIds,
+      ...(parentDigest ? {parentDigest} : {}), ...(ancestors?.length ? {ancestors} : {})};
+    const prior = copies.find(copy => copyId(copy) === id);
+    const entries = [...copies.filter(copy => copyId(copy) !== id),
+      {...prior, id, name: definition.name, digest, lineage, ...(typeof remix_receipt === 'string' ? {remix_receipt} : {})}];
     localStorage.setItem(copiesKey, JSON.stringify(entries));
     copies = entries;
   } catch { throw Error('无法保存作品，请检查浏览器存储空间'); }
-  selected = digest;
+  selected = id;
   agent = next;
   offered = null;
   pendingActions.clear();
@@ -46,9 +50,9 @@ function openImport(initial, submit = false) {
 function shareSaved() {
   try {
     const saved = record(selected);
-    const lineage = copies.find(copy => copy.digest === selected)?.lineage;
+    const copy = copies.find(copy => copyId(copy) === selected), lineage = copy?.lineage;
     const ancestors = [...(lineage?.ancestors ?? []), lineage?.parentDigest].filter(Boolean).slice(-5);
-    if (saved) shareDialog(saved.app, selected || undefined, ancestors);
+    if (saved) shareDialog(saved.app, copy?.digest, ancestors, copy?.remix_receipt);
   } catch {}
 }
 
@@ -341,9 +345,10 @@ function render(state) {
     if (copies.length) {
       const select = node('select');
       select.setAttribute('aria-label', '本地作品');
-      for (const {name, digest} of [{name: '原来的作品', digest: ''}, ...copies]) {
+      for (const copy of [{name: '原来的作品', digest: ''}, ...copies]) {
+        const {name} = copy;
         const option = node('option', name);
-        option.value = digest;
+        option.value = copyId(copy);
         select.append(option);
       }
       select.value = selected;
@@ -361,7 +366,7 @@ function render(state) {
     const title = {voice: '说', draft: manual ? '编辑' : '写', preview: '试试看', saved: '已保存', restored: '已撤销'};
     panel.append(node('h1', title[state.phase]));
   }
-  if (selected) panel.insertAdjacentHTML('beforeend', lineageHtml(copies.find(copy => copy.digest === selected)?.lineage ?? {digest: selected}));
+  if (selected) panel.insertAdjacentHTML('beforeend', lineageHtml(copies.find(copy => copyId(copy) === selected)?.lineage ?? {digest: selected}));
   if (state.error) {
     const error = node('p', messages[state.error]);
     error.className = 'error';

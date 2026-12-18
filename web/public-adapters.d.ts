@@ -1,5 +1,10 @@
 export interface PublicAdapter {
   id: string;
+  kind: 'public' | 'custom';
+  permission: 'browser-anonymous-read';
+  query: Readonly<Record<string, string>>;
+  freshMs: number;
+  maxAgeMs: number;
   endpoint: string;
   path: string;
   method: string;
@@ -9,6 +14,6 @@ export interface PublicAdapter {
   maxBytes: number;
   response: Record<string, string>;
 }
-export const PUBLIC_ADAPTERS: PublicAdapter[];
+export const PUBLIC_ADAPTERS: readonly PublicAdapter[];
 export function publicAdapter(request: {url: string; method: string; headers?: string | Record<string, string>; body?: string}): PublicAdapter | undefined;
 export function adapterResponseMatches(adapter: PublicAdapter, text: string): boolean;

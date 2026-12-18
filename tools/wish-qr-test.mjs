@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
-import {shareReference, watchShareClipboard} from '../web/share-reference.js';
+import {shareReference, typedShareReference, watchShareClipboard} from '../web/share-reference.js';
 
 const bundlePath = new URL('../web/wish-qr.js', import.meta.url);
 const bundle = (await build({
@@ -37,6 +37,11 @@ const data = Uint8Array.from(raw.flatMap(row => row.flatMap(pixel => {
   return [color, color, color, 255];
 })));
 assert.deepEqual(shareReference(decodeQr({width, height, data}), origin), {link});
+assert.deepEqual(typedShareReference(decodeQr({width, height, data}), origin), {kind: 'declarative', ref: {link}});
+assert.deepEqual(typedShareReference(code, origin), {kind: 'declarative', ref: {code}});
+const projectLink = origin + '/api/works/w_42/project-bundle';
+assert.deepEqual(typedShareReference(projectLink, origin), {kind: 'project', ref: {link: projectLink}});
+assert.equal(typedShareReference(projectLink + '?token=stuff', origin), null);
 
 const events = new EventTarget(), doc = new EventTarget();
 let permission = 'prompt', clipboard = code, readCount = 0;
@@ -76,6 +81,10 @@ if (process.env.NOTE4_SHARE_TEST_ORIGIN) {
     page.on('pageerror', error => errors.push(error.message));
     const button = name => page.getByRole('button', {name, exact: true});
     const input = page.getByRole('textbox', {name: '粘贴链接或分享码'});
+    const previewAndConfirm = async () => {
+      await page.locator('dialog').getByRole('button', {name: '预览', exact: true}).click();
+      await button('导入独立副本').click();
+    };
     await page.goto(base + '/wish.html');
     await button('写').click();
     await button('预览').click();
@@ -93,7 +102,7 @@ if (process.env.NOTE4_SHARE_TEST_ORIGIN) {
     await button('完成').click();
     await button('导入作品').click();
     await input.fill(shareCode.toLowerCase());
-    await button('导入').click();
+    await previewAndConfirm();
     await button('预览').waitFor();
     const keys = await page.evaluate(() => Object.keys(localStorage));
     assert.ok(keys.includes('note-next-wish-official-v1'));
@@ -103,7 +112,7 @@ if (process.env.NOTE4_SHARE_TEST_ORIGIN) {
     await page.locator('dialog summary').click();
     await page.locator('dialog input[type=file]').setInputFiles({name: 'share.png', mimeType: 'image/png', buffer: qrImage});
     await page.waitForFunction(expected => document.querySelector('dialog input[placeholder]').value === expected, studioLink);
-    await button('导入').click();
+    await previewAndConfirm();
     await button('预览').waitFor();
     await page.goto(studioLink);
     const snapshot = page.getByAltText('墨水屏作品预览');
@@ -113,17 +122,18 @@ if (process.env.NOTE4_SHARE_TEST_ORIGIN) {
       return image?.naturalWidth === 400 && image?.naturalHeight === 300;
     });
     assert.equal(new URL(page.url()).hash, '');
-    await button('导入').click();
+    await button('导入独立副本').click();
     await button('预览').waitFor();
     await page.locator('dialog').waitFor({state: 'detached'});
+    await page.locator('.origin-chain summary').click();
     await page.locator('.origin-chain code').waitFor();
     assert.match(await page.locator('.origin-chain code').textContent(), /^[a-f0-9]{7}$/);
     if (process.env.NOTE4_LINEAGE_SCREENSHOT) await page.screenshot({path: process.env.NOTE4_LINEAGE_SCREENSHOT});
     await page.goto(base);
     await page.getByRole('link', {name: '导入剪贴板作品'}).click();
-    await button('预览').waitFor();
+    await button('导入独立副本').waitFor();
     assert.deepEqual(errors, []);
-    console.log('PASS Chromium: save/share, clipboard copy, short code, QR image, direct-link confirmation, import lineage and one-click clipboard import');
+    console.log('PASS Chromium: save/share, clipboard copy, short code, QR image, direct-link preview, confirmed independent import and lineage disclosure');
   } finally {
     await browser.close();
   }
