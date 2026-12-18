@@ -3,6 +3,7 @@ import {build} from 'esbuild';
 import {safeFetch,modelFetch} from './egress.mjs';
 import {createStorage} from './storage.mjs';
 import {diagnoseModel} from './model-probe.mjs';
+import {createNextTargetBinding} from './next-target-local.mjs';
 import {createServer} from 'node:http';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {Readable,Transform} from 'node:stream';
@@ -28,6 +29,7 @@ if(env.APP_SEAL_KEY)env.APP_SEAL_KEY=String(env.APP_SEAL_KEY).trim();
 if(!env.APP_SEAL_KEY){const keyFile=path.join(stateDir,'seal.key');try{env.APP_SEAL_KEY=(await readFile(keyFile,'utf8')).trim();}catch{env.APP_SEAL_KEY=randomBytes(32).toString('hex');await writeFile(keyFile,env.APP_SEAL_KEY,{mode:0o600});}}
 if(!/^[0-9a-f]{64}$/i.test(env.APP_SEAL_KEY))throw Error('APP_SEAL_KEY must be 64 hex chars');
 env.modelProbe=(model,transport)=>{const t=platform?.router.adminTarget(model);return diagnoseModel({base:t?.base||env.MODEL_BASE_URL,key:t?.key||env.MODEL_API_KEY,model,transport});};
+if(env.DEV_MODE==='true'&&process.env.NOTE_SDK_ROOT)env.NEXT_TARGET=await createNextTargetBinding({sdkRoot:process.env.NOTE_SDK_ROOT,chrome:process.env.NOTE_NEXT_CHROME});
 platform=new Platform(ctx,env);storage.bind(platform);
 const web=path.resolve('../web');
 const types={'.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.html':'text/html; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.gif':'image/gif','.webp':'image/webp','.svg':'image/svg+xml','.ico':'image/x-icon','.bin':'application/octet-stream','.wasm':'application/wasm','.n4f':'application/octet-stream','.woff2':'font/woff2'};

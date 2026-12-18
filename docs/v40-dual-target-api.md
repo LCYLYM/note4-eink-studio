@@ -223,6 +223,23 @@ y=0..799 contiguously, 120-byte stride, and pixel offsets within
 budgets. Simulated services are isolated clock, bounded app-owned storage
 and package assets; no arbitrary network or browser permissions are granted.
 
+Daily-counter replay adds named entries to `evidence.checks` for actual
+execution: `daily-counter.cold-start`, `daily-counter.increment`, and
+`daily-counter.undo`, each with `status:'pass'|'fail'`. An absent case was
+not run. A failed case blocks acceptance even when a first-frame image is
+available. Neither these checks nor `preview_frame` replace the native gate.
+
+For a private local run, activate ESP-IDF 5.5.6 (ESP32-S3) and Emscripten
+4.0.15, then configure `NOTE_SDK_ROOT` to the unpacked **read-only C/C++
+SDK 0.5.1 outside the repo**, and `NOTE_NEXT_CHROME` to the Chrome binary.
+Run `node tools/v40-next-kit-test.mjs`; optionally set
+`NOTE_NEXT_EVIDENCE_DIR` to an existing private directory outside the repo
+to retain the packages, PNGs, and evidence. Studio's local development
+server uses the same private binding when configured. The Worker still
+requires a private `NEXT_TARGET` deployment; no kit files are served or
+included in the repo. The kit's `local-ref/simulator/device.py` is an HTTP
+NOTE4 consumer simulator, not a Next hardware transport.
+
 ## Publish, update and rollback
 
 `GET /api/devices` may add `device.v40: {version:1, targets:[{target,
