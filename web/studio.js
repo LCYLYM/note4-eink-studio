@@ -474,7 +474,8 @@ async function run(keepStore, recording) {
   const code = vm.start(preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
   if (!recording && S.recording?.stopping) S.recording.stopping = false;
   afterRun(code, '启动');
-  vm.dirty();
+  const presented = vm.dirty();
+  if (recording && presented) recording.submittedPixels = vm.pixels(false);
   if (recording) clearTimeout(tickTimer);
   else animateLoop();
 }
@@ -1625,10 +1626,14 @@ function recordPreviewInput(step, execute) {
   const record = currentRecording();
   if (!record?.active) return execute();
   if (!record.ready || record.steps.length >= MAX_RECORDED_STEPS) return 0;
-  const before = vm.pixels(false);
   const code = execute();
   if (code === 0 && !vm.oob().count) {
-    const changed = vm.dirty() && vm.pixels(false).some((pixel, index) => pixel !== before[index]);
+    let changed = false;
+    if (vm.dirty()) {
+      const pixels = vm.pixels(false), previous = record.submittedPixels;
+      changed = !previous || pixels.some((pixel, index) => pixel !== previous[index]);
+      record.submittedPixels = pixels;
+    }
     record.steps.push({...step, expect: {changed}});
     drawRecorder();
   } else {
@@ -2026,7 +2031,7 @@ const ACTS = {
     const record = S.recording = {workId: S.work.id, revision: S.work.rev, steps: [], active: true};
     drawRecorder();
     await run(false, record);
-    if (currentRecording() === record && !S.error) record.ready = true;
+    if (currentRecording() === record && !S.error && record.submittedPixels) record.ready = true;
     else if (currentRecording() === record) await stopRecording(record);
   },
   generateRecording: async () => {

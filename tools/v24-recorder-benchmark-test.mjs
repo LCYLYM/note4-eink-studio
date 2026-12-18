@@ -74,6 +74,7 @@ try {
 
   const code = await readFile(join(root, 'web/studio.js'), 'utf8');
   let executions = 0;
+  let presented = true;
   const canvas = {getBoundingClientRect: () => ({left: 10, top: 20, width: 200, height: 150})};
   const browser = runInNewContext(code.slice(0, code.indexOf('\nboot().catch(')).replace(/^import .*;$/gm, '') + `
     vm = fakeVm;
@@ -82,12 +83,13 @@ try {
   `, {
     document: {body: {insertAdjacentHTML() {}}, querySelector: () => null, addEventListener() {}},
     window: {addEventListener() {}}, Note4USB: EventTarget, createSimHardwareVoice: () => ({}), structuredClone,
-    fakeVm: {pixels: () => Uint8Array.of(executions), oob: () => ({count: 0}), dirty: () => true},
+    fakeVm: {pixels: () => Uint8Array.of(executions), oob: () => ({count: 0}), dirty: () => presented},
   });
   const work = loaded[1];
   browser.S.view = 'app';
   browser.S.work = work;
-  const record = browser.S.recording = {workId: work.id, revision: work.rev, active: true, ready: true, steps: []};
+  const record = browser.S.recording = {workId: work.id, revision: work.rev, active: true, ready: true, steps: [],
+    submittedPixels: Uint8Array.of(executions)};
   const run = () => { executions++; return 0; };
   const point = browser.playtestPoint({clientX: 55, clientY: 155}, canvas);
   assert.deepEqual({...point}, {x: 90, y: 270});
@@ -132,6 +134,19 @@ try {
   for (let i = 0; i < 40; i++) browser.recordPreviewInput({type: 'key', key: 'up'}, run);
   assert.equal(record.steps.length, 32);
   console.log('ok recorder: key/tap/drag, idle expectation, validated append and replay, stale/malformed draft protection, bounded capture');
+  record.steps = [];
+  presented = false;
+  browser.recordPreviewInput({type: 'key', key: 'up'}, run);
+  presented = true;
+  browser.recordPreviewInput({type: 'key', key: 'ok'}, () => 0);
+  browser.recordPreviewInput({type: 'key', key: 'ok'}, () => 0);
+  assert.deepEqual(Array.from(record.steps, step => step.expect.changed), [false, true, false]);
+  const deferred = await runPlaytest({js: {source: [
+    'function on_start(){ui.rect(10,10,10,10,0);ui.present();}',
+    'function on_key(k){if(k==="up")ui.rect(30,30,10,10,0);else ui.present();}',
+  ].join('\n')}}, record.steps);
+  assert.equal(deferred.ok, true, deferred.error);
+  console.log('ok review: deferred draws compare to the last submitted frame and replay on WASM');
   browser.S.store = {official: 'unchanged'};
   const transitions = [];
   browser.stubPreview(async keepStore => {
