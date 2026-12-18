@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
+import {zipSync} from '../server/node_modules/fflate/esm/index.mjs';
 import {createStorage} from '../server/scripts/storage.mjs';
 import {exportVirtualProjectBundle, importVirtualProjectBundle} from '../shared/unified-app/virtual-project.mjs';
 
@@ -95,6 +96,33 @@ try {
   assert.match(invalid.body.error, /Unknown NOTE4 SDK API ui\.refreshh.*ui\.present|Unknown NOTE4 SDK API ui\.refreshh.*present\(mode\)/);
   assert.equal((await request('/project-bundles', 'POST', {nd4a: 'TkQ0QQ=='})).status, 400);
   console.log('ok API: imports are independent new works, exports match owner snapshots, invalid bundles create nothing');
+
+  const backupSpec = defaults('js');
+  delete backupSpec.js.sdk_abi;
+  const backupPayload = Buffer.from(backupSpec.js.source);
+  const backupManifest = Buffer.from(JSON.stringify({abi: 3, template: 'js', build_id: 'portable',
+    app_id: backupSpec.js.app_id, refresh: 'fast', lease_ms: 180000, inputs: {jump: ['ok.short']},
+    gesture_feedback: {enabled: false, x: 280, y: 8, style: 'icon', icon_set: 'hand'}}));
+  const backupHeader = Buffer.alloc(12);
+  backupHeader.write('ND4A');
+  backupHeader.writeUInt32LE(backupManifest.length, 4);
+  backupHeader.writeUInt32LE(backupPayload.length, 8);
+  const legacyArtifact = Buffer.concat([backupHeader, backupManifest, backupPayload]);
+  const importBackup = artifact => platform.fetch(new Request('http://localhost/api/import', {method: 'POST',
+    body: zipSync({'manifest.json': Buffer.from('{"format":"note4.work/1"}'),
+      'work.json': Buffer.from(JSON.stringify(backupSpec)), 'artifact.nd4a': artifact})}));
+  const legacyBackup = await importBackup(legacyArtifact);
+  assert.equal(legacyBackup.status, 201, await legacyBackup.clone().text());
+  assert.equal((await legacyBackup.json()).spec.js.source, backupSpec.js.source);
+  const tamperedArtifact = Buffer.from(legacyArtifact);
+  tamperedArtifact[tamperedArtifact.length - 1] ^= 1;
+  const tamperedBackup = await importBackup(tamperedArtifact);
+  assert.equal(tamperedBackup.status, 400);
+  assert.match((await tamperedBackup.json()).error, /Compiled artifact differs from definition/);
+  backupSpec.js.sdk_abi = pasted.body.spec.js.sdk_abi;
+  assert.equal((await importBackup(compile(backupSpec, 'portable').bytes)).status, 201);
+  assert.equal((await importBackup(legacyArtifact)).status, 400);
+  console.log('ok review: legacy and current ZIP artifacts import only when bytes exactly match their definition');
 
   const browserCode = await readFile(join(root, 'web/studio.js'), 'utf8');
   const downloads = [], toasts = [], opened = [], confirmations = [];
