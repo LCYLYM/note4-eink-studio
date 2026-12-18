@@ -8,10 +8,12 @@ import {bundleProject, resolveBundleLine} from '../../shared/unified-app/virtual
 import {appendPreflightHints} from '../../shared/unified-app/eink-preflight.mjs';
 import {lockedRegressionCases, playtestSteps, type PlaytestStep} from './playtest';
 import {auditEinkFrame, lintEinkContrast, measureEinkFrame, summarizeEink} from './playtest-eink';
+import {interactionCases, type AppLayout} from './app-layout';
 import {existsSync, readFileSync} from 'node:fs';
 import sdk from '../../web/note4-sdk.json';
 import {sdkPreamble} from '../../web/sdk-compat.js';
 import {assertSdkSource} from './sdk-check';
+import {finishError, finishHints} from './finish-diagnostic';
 import {adapterResponseMatches, publicAdapter} from '../../web/public-adapters.js';
 const sdkScreen = sdk.screen;
 
@@ -50,7 +52,11 @@ export async function shareSnapshot(definition: unknown) {
 function checkPublicRequest(request: Note4Vm['netQueue'][number], spec: any) {
   if (spec.js.conn_mode !== 'public') return undefined;
   const adapter = publicAdapter(request);
-  if (!adapter) throw Error('Unregistered public API for request "' + request.key + '". Use lookup_public_api to select an allowed GET endpoint without credentials.');
+  if (!adapter) {
+    const fix = 'Use lookup_public_api to select an allowed GET endpoint without credentials.';
+    throw finishError('Unregistered public API for request "' + request.key + '". ' + fix,
+      {code: 'API_UNREGISTERED', subject: request.key, fix});
+  }
   return adapter;
 }
 
@@ -96,7 +102,7 @@ const fail = (where: string, log: string, srcForCtx?: string, locate?: (line: nu
 };
 
 export type MockNetMap = Record<string, {status?: number; body?: unknown}>;
-export type VmCheckOptions = {steps?: PlaytestStep[]; lockedPlaytest?: string};
+export type VmCheckOptions = {steps?: PlaytestStep[]; lockedPlaytest?: string; appLayout?: AppLayout};
 
 const PLAYTEST_DEVICE_LIMIT_MS = 750;
 const PLAYTEST_EPOCH_MS = Date.UTC(2026, 0, 1);
@@ -109,15 +115,18 @@ function mockNetPreamble(connMode: string | undefined) {
 function assertScreenFit(v: Note4Vm, where: string) {
   const off = v.oob();
   if (off.count) {
-    throw Error(`${where}: out-of-bounds drawing near x=${off.x}, y=${off.y} on the 400x300 screen. Keep shapes (including stroke/radius) within x=0..399, y=0..299; measure text with ui.measure() in its active font, then fit it to the available width and line count.`);
+    const fix = 'Keep shapes (including stroke/radius) within x=0..399, y=0..299; measure text with ui.measure() in its active font, then fit it to the available width and line count.';
+    throw finishError(`${where}: out-of-bounds drawing near x=${off.x}, y=${off.y} on the 400x300 screen. ${fix}`,
+      {code: 'SCREEN_BOUNDS', subject: where, x: off.x, y: off.y, fix});
   }
 }
 
-function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
+function replay(v: Note4Vm, spec: any, steps: PlaytestStep[], mockNet?: MockNetMap) {
   const bundle = spec.js.files ? bundleProject(spec.js) : undefined;
   const source = bundle?.source ?? spec.js.source;
   assertSdkSource(source, spec.js.sdk_abi);
-  const src = (steps.some(step => step.type === 'net_mock') ? mockNetPreamble(spec.js.conn_mode) : '') +
+  const fixtures = mockNet && Object.keys(mockNet).length ? mockNet : undefined;
+  const src = (fixtures || steps.some(step => step.type === 'net_mock') ? mockNetPreamble(spec.js.conn_mode) : '') +
     sdkPreamble(spec.js.sdk_abi) + buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
   const prefixLines = src.slice(0, src.length - source.length).split('\n').length - 1;
   const locate = bundle ? (line: number) => {
@@ -140,6 +149,29 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     if (result !== 0) fail(where, v.log(), src, locate);
     for (const request of v.netQueue) checkPublicRequest(request, spec);
     assertScreenFit(v, where);
+  };
+  const drainNetwork = () => {
+    if (!network && !fixtures) {
+      if (v.netQueue.length > 8) throw Error('Playtest network queue exceeds eight pending requests');
+      return;
+    }
+    let delivered = 0;
+    while (v.netQueue.length) {
+      if (delivered++ >= 8) throw Error('Playtest network queue exceeds eight callbacks per step');
+      const request = v.netQueue.shift()!;
+      const {key} = request;
+      const responses = network ? network.responses : fixtures;
+      const response = responses && (Object.hasOwn(responses, key) ? responses[key] :
+        !network && Object.hasOwn(responses, '*') ? responses['*'] : undefined);
+      if (network?.online && !response) throw Error('Missing online Playtest fixture for request: ' + key);
+      if (!network && !response) continue;
+      const body = response?.body;
+      const status = network ? response?.status ?? 0 : Number.isInteger(response?.status) ? Number(response?.status) : 200;
+      const payload = typeof body === 'string' ? body :
+        network ? body === undefined ? '' : JSON.stringify(body) : JSON.stringify(body ?? {});
+      checkPublicResponse(checkPublicRequest(request, spec), status, payload);
+      invoke('on_net', () => v.net(key, status, network ? payload : payload.slice(0, 65536)));
+    }
   };
   const frame = (step?: PlaytestStep) => {
     const presented = v.dirty();
@@ -175,6 +207,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
   try {
     v.setClock(PLAYTEST_EPOCH_MS);
     invoke('on_start', () => v.start(src, {}, mode, spec.js.asset ? 64 : (spec.js.photos?.length ?? 0)));
+    if (fixtures) drainNetwork();
     initial = frame();
     if (!initial.non_blank) throw Error('Blank Playtest frame');
     for (const step of steps) {
@@ -190,20 +223,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
           break;
         case 'net_mock': network = step; break;
       }
-      if (network) {
-        let delivered = 0;
-        while (v.netQueue.length) {
-          if (delivered++ >= 8) throw Error('Playtest network queue exceeds eight callbacks per step');
-          const request = v.netQueue.shift()!;
-          const {key} = request;
-          const response = network.responses && Object.hasOwn(network.responses, key) ? network.responses[key] : undefined;
-          if (network.online && !response) throw Error('Missing online Playtest fixture for request: ' + key);
-          const body = response?.body;
-          const text = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
-          checkPublicResponse(checkPublicRequest(request, spec), response?.status ?? 0, text);
-          invoke('on_net', () => v.net(key, response?.status ?? 0, text));
-        }
-      } else if (v.netQueue.length > 8) throw Error('Playtest network queue exceeds eight pending requests');
+      drainNetwork();
       const measured = frame(step);
       evidence.push({index: index + 1, type: step.type, ...measured});
       if (!measured.non_blank) throw Error('Blank Playtest frame');
@@ -219,8 +239,9 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     }
     return {ok: true as const, initial, steps: evidence, einkSummary: summary()};
   } catch (e) {
+    const fixHints = finishHints(e);
     return {ok: false as const, initial, steps: evidence, einkSummary: summary(),
-      failed_step: index + 1, error: (e as Error).message};
+      failed_step: index + 1, error: (e as Error).message, ...(fixHints.length ? {fix_hints: fixHints} : {})};
   } finally {
     v.setClock(undefined);
   }
@@ -278,7 +299,7 @@ function runInWorker(WorkerCtor: any, workerPath: string, spec: any, mockNet?: M
       settled = true;
       cleanup();
       if (m.ok) resolve(m.value);
-      else reject(Error(m.error || 'JS check failed'));
+      else reject(finishError(m.error || 'JS check failed', ...(m.fix_hints ?? [])));
     };
     const onErr = (err: Error) => {
       if (settled) return;
@@ -353,7 +374,7 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   let slowest = 0;
   const bundle = spec.js.files ? bundleProject(spec.js) : null;
   const source = bundle?.source ?? spec.js.source;
-  assertSdkSource(source, spec.js.sdk_abi);
+  const fixHints = assertSdkSource(source, spec.js.sdk_abi);
   const jsSrc = sdkPreamble(spec.js.sdk_abi) + buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
   let activeSrc = jsSrc;
   const timed = (fn: () => number, where: string, retryOnJitter = true, limitMs = DEVICE_LIMIT_MS, ctxSrc = activeSrc) => {
@@ -518,10 +539,30 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   }
 
   const regressionCases: string[] = [];
+  const verifiedActions: string[] = [];
+  const layout = options?.appLayout;
+  if (layout?.screens.some(screen => screen.actions)) {
+    const root = layout.screens[0].id;
+    for (const action of interactionCases(layout)) {
+      const result = replay(v, spec, action.steps, mockNet);
+      if (result.initial && result.initial.state?.screen !== root) {
+        layoutErrors.push(`Interaction: on_start must render screen "${root}" and on_playtest_state() must return its actual ID as screen.`);
+        break;
+      }
+      if (!result.ok) {
+        const step = Math.max(0, result.failed_step - 1);
+        const expected = action.steps[step - 1]?.expect?.state?.screen ?? root;
+        layoutErrors.push(`Interaction ${action.label}: replay step ${step} from "${expected}" failed: ${result.error}. Match the declared action and target screen.`);
+        break;
+      }
+      verifiedActions.push(action.label);
+    }
+  }
   let einkSummary: ReturnType<typeof summarizeEink> | undefined;
   for (const test of regressions) {
     const result = replay(v, spec, test.steps);
-    if (!result.ok) throw Error('Playtest regression ' + test.id + ' failed at step ' + result.failed_step + ': ' + result.error);
+    if (!result.ok) throw finishError('Playtest regression ' + test.id + ' failed at step ' + result.failed_step + ': ' + result.error,
+      ...(result.fix_hints ?? []));
     regressionCases.push(test.id);
     if (!einkSummary || result.einkSummary.einkScore < einkSummary.einkScore) einkSummary = result.einkSummary;
   }
@@ -535,7 +576,9 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
     ...(agInfo.configured ? {agent_configured: true, agent_role: agentRole, agent_tools_probed: agentToolsProbed} : {}),
     oob_pixels: 0,
     finish_gate_passed: layoutErrors.length === 0,
+    ...(fixHints.length ? {fix_hints: fixHints} : {}),
     ...(regressionCases.length ? {regression_cases: regressionCases} : {}),
+    ...(verifiedActions.length ? {verified_actions: verifiedActions} : {}),
     ...(einkSummary ? {einkSummary} : {}),
     ...(layoutErrors.length ? {layout_errors: layoutErrors} : {}),
     ...(layoutHints.length ? {layout_hints: layoutHints} : {}),

@@ -3,13 +3,15 @@ import {buildStaticSystemPrompt} from './skills';
 import {JS_TEMPLATES, pickTemplate} from './js-templates';
 import {suggestPublicApiHint} from './public-apis';
 import {toolReceipt, sanitizeMessages, redactReply, projectReceipts} from './context';
-import {boundToolResult, buildAgentRound, normalizeModelMessage} from './agent-round';
+import {boundToolResult, buildAgentRound} from './agent-round';
+import {normalizeModelMessage} from './agent-message';
 import {prepareChangeset} from './agent-changeset';
 import {appendAgentRecovery, type AgentState} from './agent-state';
 import {newFollowUp} from './agent-follow-up';
 import {advancePlan, createPlan, trackProjectError, validateSuggestions, type PlanStep} from './project-agent';
 import {lockedRegressionCases, parsePlaytestSuite} from './playtest';
 import {runPlaytest} from './vm-check';
+import {finishError} from './finish-diagnostic';
 import {deriveSmartSuggestions, type EinkSuggestionBudget} from './playtest-eink';
 import {STARTER_JS} from './compiler';
 import {APP_LAYOUT_TOOL, validateAppLayout} from './app-layout';
@@ -79,22 +81,14 @@ async function verifyPlanAtRevision(s: any, plan: VerifiedPlanStep[], work: any,
       if (!test) throw Error('Unknown plan verify_case: ' + step.verify_case);
       live();
       const outcome = await runPlaytest(work.spec, test.steps);
-      if (!outcome.ok) throw Error('Playtest verify_case ' + test.id + ' failed at step ' + outcome.failed_step + ': ' + outcome.error);
+      if (!outcome.ok) throw finishError('Playtest verify_case ' + test.id + ' failed at step ' + outcome.failed_step + ': ' + outcome.error,
+        ...(outcome.fix_hints ?? []));
       rememberBudget(work.rev, outcome.einkSummary);
       passed.add(test.id);
     }
     verified.push({...step, verified_rev: work.rev});
   }
   return verified;
-}
-
-function parseToolArgs(raw: unknown): Record<string, any> {
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, any>;
-  const text = String(raw ?? '').trim();
-  if (!text) return {};
-  const args = JSON.parse(text);
-  if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('Tool arguments must be a JSON object');
-  return args;
 }
 
 const isPureQuestion = (m: string) => {
@@ -234,7 +228,6 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
     checkpoint();
 
-    // Fixed, deterministic tool list across all turns for 100% stable prefix cache
     const toolPayload = s
       .toolDefs()
       .filter((v: any) => v.name !== 'create_work')
@@ -258,13 +251,21 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       live();
       const remaining = Math.min(AGENT_LIMITS.total_tokens, task.token_budget ?? AGENT_LIMITS.total_tokens) - tokens;
       const budget = Math.min(threshold, remaining - 1);
+      const focused = malformedRetries + truncatedRetries >= 2;
+      const focusTools = work.spec.js?.files ? ['read_file', 'apply_changeset', 'check_work']
+         : ['get_work', 'check_work', work.spec.kind === 'js' ? 'edit_source' : 'patch_fields',
+            ...(!task.layout_spec && work.spec.js?.source === STARTER_JS ? [APP_LAYOUT_TOOL.name] : [])];
+      const offered = focused ? toolPayload.filter((tool: any) => focusTools.includes(tool.function.name)) : toolPayload;
+      const correctionHint = focused
+        ? 'Use one tool per response. Read a small slice or make short exact replacements; keep all dependent virtual-file edits in one changeset.'
+        : undefined;
       const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
         requirements: canonical.requirements, originalRequest: task.original_request,
         hints: {...hints, reference_template: calls ? undefined : hints.reference_template},
         layoutSpec: task.layout_spec,
         generationStage: !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files
           ? 'Submit layout_spec before writing this starter app.' : undefined,
-        plan: task.plan, services: serviceIds, budget, tools: toolPayload, restart});
+        plan: task.plan, services: serviceIds, budget, tools: offered, restart, correctionHint});
       if (restart) {
         task.started_from_project_checkpoint = true;
         restart = false;
@@ -276,7 +277,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         recovery('context_compacted');
       }
       agentState.context = {used_tokens: round.used, budget_tokens: Math.max(0, budget),
-        compactions: task.compactions ?? 0, pinned: !!wiki};
+        compactions: task.compactions ?? 0, pinned: !!wiki, deduped_tokens: round.deduped || undefined};
       if (round.used > budget) throw Object.assign(Error(budget < threshold ? 'TOKEN_BUDGET' : 'CONTEXT_REQUIRES_SLICES'), {pauseInsteadOfFail: true});
       calls++;
       task.live_reply = '';
@@ -291,7 +292,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           auth.id + ':' + task.work_id,
           {
             messages: round.messages,
-            tools: toolPayload,
+            tools: offered,
             max_tokens: Math.min(output, remaining - round.used),
             temperature: 0.2,
           },
@@ -315,7 +316,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             content: JSON.stringify({
               source: 'output-truncated-guard',
               error: 'Previous response hit max_tokens and was truncated before finishing.',
-              next_action: 'Use edit_source for targeted small edits instead of rewriting the whole file in one turn, or split into smaller steps.',
+              next_action: work.spec.js?.files ? 'Use apply_changeset with short exact replacements, including any dependent edits.'
+                : 'Use targeted small edits instead of rewriting the whole work in one turn.',
             }),
           });
           task.steps.push({tool: 'output_truncated', result: {ok: false, error: '输出超长截断，正在改用增量修改重试'}, at: Date.now()});
@@ -335,17 +337,20 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       task.live_reply = '';
       task.live_tool = '';
       task.live_bytes = 0;
-      const msg = normalizeModelMessage(data?.choices?.[0]?.message);
-      if (!msg) {
+      let msg: ReturnType<typeof normalizeModelMessage>;
+      try {
+        msg = normalizeModelMessage(data?.choices?.[0]?.message, offered, focused ? 1 : AGENT_LIMITS.tools_per_reply);
+      } catch (error: any) {
         recovery('model_retry', 'MALFORMED_RESPONSE');
         if (++malformedRetries >= 3) {
           throw Object.assign(Error('Model repeatedly returned an invalid response'), {code: 'MALFORMED_RESPONSE', pauseInsteadOfFail: true});
         }
-        messages.push({role: 'user', content: 'The last response was malformed. Reply with plain text or valid tool calls with unique IDs and JSON object arguments.'});
+        messages.push({role: 'user', content: 'No calls from your last response ran. ' + error.message + ' Correct the response and try again.'});
         checkpoint();
         continue;
       }
       malformedRetries = 0;
+      truncatedRetries = 0;
 
       if (!msg.tool_calls?.length) {
         messages.push(msg);
@@ -385,13 +390,14 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           let checked: any = null;
           if (editedInThisTask || latest.rev !== initial.rev || task.plan?.length) {
             checkingJsEdit = latest.spec.kind === 'js';
-            checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works);
+            checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works, undefined, task.layout_spec);
             if (checked?.js && checked.js.finish_gate_passed === false) {
-              throw Error('Finish Gate layout check failed: ' + (checked.js.layout_errors ?? []).slice(0, 4).join(' | '));
+              throw finishError('Finish Gate layout check failed: ' + (checked.js.layout_errors ?? []).slice(0, 4).join(' | '), ...(checked.js.fix_hints ?? []));
             }
+            if (checked?.js?.fix_hints?.length) throw finishError('Replace deprecated SDK APIs before finishing.', ...checked.js.fix_hints);
             checkingJsEdit = false;
           } else {
-            checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works).catch(() => null);
+            checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works, undefined, task.layout_spec).catch(() => null);
           }
           if (task.plan?.length) {
             if (!checked?.ok) throw Error('Finish Gate failed for the project plan');
@@ -443,6 +449,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             content: JSON.stringify({
               source: 'deterministic-final-check',
               error: e.message,
+              ...(e.fix_hints?.length ? {fix_hints: e.fix_hints} : {}),
               next_action: projectFailure?.next_action ?? 'Repair the concrete error with edit_file, edit_source or patch_fields and check_work; do not claim completion.',
             }),
           });
@@ -471,7 +478,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
           try {
             if (++inReply > AGENT_LIMITS.tools_per_reply || tools >= AGENT_LIMITS.max_tools) throw Error('TOOL_BUDGET');
             tools++;
-            const args = parseToolArgs(call.function.arguments);
+            const args = JSON.parse(call.function.arguments);
             callSig = call.function.name + ':' + JSON.stringify(args);
             if (args.work_id && args.work_id !== task.work_id) throw Error('TASK_SCOPE');
             if (args.service_id && !serviceIds.includes(args.service_id)) {
@@ -509,8 +516,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                     lockedRegressionCases(spec.js.files['tests/playtest.json'], locked);
                   }
                 } else {
-                  const report = await s.checkWorkCandidate(current, spec);
-                  if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
+                  const report = await s.checkWorkCandidate(current, spec, undefined, task.layout_spec);
+                  if (!report.ok) throw finishError('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '), ...(report.js?.fix_hints ?? []));
                 }
                 live();
                 const manifest: NonNullable<AgentState['changeset']> = {...agentState.changeset!,
@@ -537,7 +544,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 if (args.action === 'verify') {
                   const suggestions = args.next_suggestions === undefined ? task.next_suggestions : validateSuggestions(args.next_suggestions);
                   const step = plan.find(step => step.id === args.id)!;
-                  const report = await s.checkWork(auth.id, current.id, current.rev, auth.works);
+                  const report = await s.checkWork(auth.id, current.id, current.rev, auth.works, undefined, task.layout_spec);
                   if (!report.ok) throw Error('Finish Gate failed: ' + (report.js?.layout_errors ?? []).slice(0, 4).join(' | '));
                   plan = await verifyPlanAtRevision(s, plan, current, report, live, rememberBudget);
                   live();
@@ -556,13 +563,13 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   writesNewJs(call.function.name, args, s.work(auth.id, task.work_id, auth.works))) {
                 throw Error('Submit a valid layout_spec before writing a new JS app. Wait for the accepted spec, then resend this edit.');
               }
-              result = await s.callTool(call.function.name, args, {...auth, task_work_id: task.work_id, origin: task.origin}, control.signal);
+              result = await s.callTool(call.function.name, args, {...auth, task_work_id: task.work_id, origin: task.origin, app_layout: task.layout_spec}, control.signal);
               if (call.function.name === 'run_playtest' && args.work_id === task.work_id && result.ok && result.einkSummary) {
                 rememberBudget(result.revision, result.einkSummary);
               }
               if (call.function.name === 'check_work') {
                 if (result.ok === false && (task.plan || s.work(auth.id, task.work_id, auth.works).spec.js?.files)) {
-                  throw Error('Finish Gate failed: ' + (result.js?.layout_errors ?? []).slice(0, 4).join(' | '));
+                  throw finishError('Finish Gate failed: ' + (result.js?.layout_errors ?? []).slice(0, 4).join(' | '), ...(result.js?.fix_hints ?? []));
                 }
                 delete task.project_failure;
                 projectFailure = undefined;
@@ -610,6 +617,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                 ok: false,
                 error: errStr,
                 code: e?.code ?? 'VALIDATION',
+                ...(e?.fix_hints?.length ? {fix_hints: e.fix_hints} : {}),
                 ...(latestRev !== undefined ? {current_rev: latestRev} : {}),
                 next_action:
                   projectFailure?.next_action ?? (sameSigCount >= 2
@@ -710,6 +718,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         latestRev = work.rev;
         virtual = !!work.spec.js?.files;
       } catch {}
+      const prior = s.get('work_context', task.work_id);
+      const acceptedLayout = saved.state === 'completed' && saved.changed && saved.check?.ok ? saved.layout_spec : undefined;
       s.put('work_context', {
         id: task.work_id,
         owner: auth.id,
@@ -718,6 +728,8 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         messages: cleanMessages,
         summary: saved.context?.summary ?? summary,
         ...(virtual ? {project_receipts: projectReceipts(task.steps).history} : {}),
+        ...(acceptedLayout ? {layout_spec: acceptedLayout, layout_rev: saved.check.revision}
+          : prior?.layout_spec ? {layout_spec: prior.layout_spec, layout_rev: prior.layout_rev} : {}),
         last_model_rev: latestRev ?? saved.checkpoint.work_rev,
         last_task_id: task.id,
         updated_at: Date.now(),

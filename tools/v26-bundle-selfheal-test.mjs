@@ -49,12 +49,12 @@ try {
       "export {Platform} from './server/src/index.ts';",
       "export {runAgent} from './server/src/agent.ts';",
       "export {buildAgentRound, projectWiki, boundToolResult} from './server/src/agent-round.ts';",
-      "export {checkRemovedGlobals} from './server/src/agent-symbols.ts';",
+      "export {checkProjectContracts} from './server/src/agent-symbols.ts';",
       "export {defaults, compile} from './server/src/compiler.ts';",
     ].join('\n')}}),
     build({...opts, outfile: join(temp, 'vm-check-worker.mjs'), entryPoints: [join(root, 'server/src/vm-check-worker.ts')]}),
   ]);
-  const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkRemovedGlobals} = await import(pathToFileURL(outfile));
+  const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkProjectContracts} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
   const auth = {id: 'dev-user', works: null};
   async function request(path, method = 'GET', body) {
@@ -138,6 +138,12 @@ try {
   assert.equal(tamperedBackup.status, 400);
   assert.match((await tamperedBackup.json()).error, /Compiled artifact differs from definition/);
   backupSpec.js.sdk_abi = pasted.body.spec.js.sdk_abi;
+  const aliasManifest = Buffer.from(JSON.stringify({abi: 3, sdk_abi: 3, ...JSON.parse(backupManifest)}));
+  const aliasPayload = Buffer.concat([Buffer.from('ui.refresh=ui.present;\n'), backupPayload]);
+  const aliasHeader = Buffer.from(backupHeader);
+  aliasHeader.writeUInt32LE(aliasManifest.length, 4);
+  aliasHeader.writeUInt32LE(aliasPayload.length, 8);
+  assert.equal((await importBackup(Buffer.concat([aliasHeader, aliasManifest, aliasPayload]))).status, 201);
   assert.equal((await importBackup(compile(backupSpec, 'portable').bytes)).status, 201);
   assert.equal((await importBackup(legacyArtifact)).status, 400);
   console.log('ok review: legacy and current ZIP artifacts import only when bytes exactly match their definition');
@@ -216,7 +222,7 @@ try {
       'var score = 0;',
       'function on_start(){ui.clear(15);ui.rect(10,10,20,20,0);ui.present();}',
       'function on_key(k){if(k==="ok"){' + clean + ' store.set("score",String(score)); ui.present();}}',
-      'function on_playtest_state(){return JSON.stringify({score:score});}',
+      'function on_playtest_state(){return JSON.stringify({score:score,screen:"score"});}',
     ].join('\n'),
     'tests/playtest.json': JSON.stringify({cases: [{id: 'score', regression: true, steps}]}),
   };
@@ -244,7 +250,7 @@ try {
   const replay = revision => ({name: 'run_playtest', args: {...ref(revision), steps}});
   const edit = (revision, old, replacement) => ({name: 'edit_file', args: {...ref(revision), path: 'ui.js', old, new: replacement}});
   const first = await round('v26-create', '把这个作品做成有回归剧本的虚拟工程', [
-    {name: 'layout_spec', args: {screens: [{id: 'score', components: [
+    {name: 'layout_spec', args: {screens: [{id: 'score', actions: [{input: 'ok', target: 'score', primary: true}], components: [
       {region: 'main', kind: 'board', x: 16, y: 48, w: 368, h: 204, purpose: '显示分数状态'},
     ]}]}},
     {name: 'patch_work', args: {...ref(initial.rev), spec: {...initial.spec, js: {...initial.spec.js, refresh: 'clear', files}}}},
@@ -292,6 +298,34 @@ try {
   const textTurn = text => ({role: 'assistant', content: text});
   const toolTurn = (id, name, args) => ({role: 'assistant', tool_calls: [{id, type: 'function',
     function: {name, arguments: JSON.stringify(args)}}]});
+  const repair = platform.save(auth.id, {...defaults('js'), js: {...defaults('js').js, source}});
+  const repairTask = {id: 'sdk-repair-task', owner: auth.id, work_id: repair.id, base_rev: repair.rev,
+    state: 'queued', message: '修好并验证绘图', steps: []};
+  platform.put('task', repairTask);
+  let repairRound = 0;
+  platform.router.complete = async (_key, payload) => {
+    let message;
+    if (++repairRound === 1) message = toolTurn('break-sdk', 'edit_source', {
+      work_id: repair.id, base_rev: repair.rev, edits: [{old_text: 'ui.refresh()', new_text: 'ui.refreshh()'}],
+    });
+    else if (repairRound === 2 || repairRound === 4) message = textTurn('已完成。');
+    else if (repairRound === 3 || repairRound === 5) {
+      const hint = payload.messages.map(item => {
+        try { return JSON.parse(item.content); } catch { return null; }
+      }).findLast(item => item?.source === 'deterministic-final-check')?.fix_hints?.[0];
+      assert.equal(hint?.code, repairRound === 3 ? 'SDK_UNKNOWN_API' : 'SDK_DEPRECATED_API');
+      assert.match(hint.fix, /present/);
+      message = toolTurn('repair-sdk-' + repairRound, 'edit_source', {
+        work_id: repair.id, base_rev: platform.work(auth.id, repair.id).rev,
+        edits: [{old_text: hint.subject + '()', new_text: repairRound === 3 ? 'ui.refresh()' : 'ui.present()'}],
+      });
+    } else message = textTurn('已修复并验证。');
+    return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
+  };
+  await runAgent(platform, repairTask, auth);
+  assert.equal(repairTask.state, 'completed', repairTask.error);
+  assert.equal(repairRound, 6);
+  assert.match(platform.work(auth.id, repair.id).spec.js.source, /ui\.present\(\)/);
   const wiki = await projectWiki(coordinated);
   const old = Array.from({length: 24}, (_, i) => [
     {role: 'user', content: 'Earlier constraint ' + i},
@@ -335,13 +369,47 @@ try {
   console.log('ok Agent round: deterministic budget, pinned wiki and constraints, compacted history and paired tool results');
 
   const helperBefore = {'logic.js': 'function paint() {}\nfunction redraw() { paint(); }'};
-  assert.throws(() => checkRemovedGlobals(helperBefore, {'logic.js': 'function redraw() { paint(); }'}),
+  assert.throws(() => checkProjectContracts(helperBefore, {'logic.js': 'function redraw() { paint(); }'}),
     /logic\.js:1: still calls removed project symbol paint/);
-  assert.doesNotThrow(() => checkRemovedGlobals(helperBefore, {'logic.js': 'function redraw(paint) { paint(); }'}));
-  assert.doesNotThrow(() => checkRemovedGlobals(helperBefore, {
+  assert.doesNotThrow(() => checkProjectContracts(helperBefore, {'logic.js': 'function redraw(paint) { paint(); }'}));
+  assert.doesNotThrow(() => checkProjectContracts(helperBefore, {
     'logic.js': 'function redraw() { paint(); }', 'ui.js': 'function paint() {}',
   }));
   console.log('ok review: same-file dangling calls are rejected without rejecting moved or shadowed helpers');
+
+  const storeBefore = {
+    'keys.js': 'var SCORE_KEY = "score";',
+    'logic.js': 'function saveScore(){store.set(SCORE_KEY, 1);}',
+    'ui.js': 'function display(){return store.get(SCORE_KEY);}',
+  };
+  const storeAfter = {...storeBefore, 'logic.js': 'function saveScore(){store.set("other", 1);}'};
+  assert.throws(() => checkProjectContracts(storeBefore, storeAfter),
+    /ui\.js:1: reads a store key no longer written by logic\.js/);
+  assert.doesNotThrow(() => checkProjectContracts(storeBefore, {...storeAfter, 'ui.js': 'function display(){return store.get("other");}'}));
+  assert.doesNotThrow(() => checkProjectContracts(storeBefore, {...storeAfter, 'ui.js': 'function display(SCORE_KEY){return store.get(SCORE_KEY);}'}));
+  const mutable = {...storeBefore, 'setup.js': 'function setup(){SCORE_KEY = "alternate";}'};
+  assert.doesNotThrow(() => checkProjectContracts(mutable, {...storeAfter, 'setup.js': mutable['setup.js']}));
+  console.log('ok review: Store contracts resolve shared keys across files but not shadowed or mutable bindings');
+  const localWriter = {...storeBefore, 'logic.js': 'function saveScore(){var KEY="score";store.set(KEY, 1);}'};
+  assert.doesNotThrow(() => checkProjectContracts(storeBefore, localWriter));
+  const localReader = {...localWriter, 'ui.js': 'function display(){var KEY="score";return (function(){return store.get(KEY);})();}'};
+  assert.throws(() => checkProjectContracts(localReader, {...localReader, 'logic.js': storeAfter['logic.js']}),
+    /ui\.js:1: reads a store key no longer written by logic\.js/);
+  assert.doesNotThrow(() => checkProjectContracts(localReader, {...localReader,
+    'logic.js': storeAfter['logic.js'], 'ui.js': 'function display(next){var KEY="score";KEY=next;return store.get(KEY);}',
+  }));
+  console.log('ok review: moving Store keys into function scope preserves valid reader and writer contracts');
+  for (const source of [
+    'function display(store){return store.get(SCORE_KEY);}',
+    'function display(cache){var store=cache;return (function(){return store.get(SCORE_KEY);})();}',
+  ]) {
+    const localStoreReader = {...storeBefore, 'ui.js': source};
+    assert.doesNotThrow(() => checkProjectContracts(localStoreReader, {...storeAfter, 'ui.js': source}));
+  }
+  assert.throws(() => checkProjectContracts(storeBefore, {...storeAfter,
+    'logic.js': 'function saveScore(store){store.set(SCORE_KEY, 1);}',
+  }), /ui\.js:1: reads a store key no longer written by logic\.js/);
+  console.log('ok review: locally shadowed store calls neither require nor supply device Store writers');
 
   const before = coordinated.rev;
   const changeset = (id, base_rev, changes) => toolTurn(id, 'apply_changeset', {work_id: coordinated.id, base_rev, changes});
@@ -443,6 +511,75 @@ try {
   assert.deepEqual(restoredDraft.spec.js.files, draftSpec.js.files);
   assert.equal(restoredDraft.last_green_rev, stillLocked.rev);
   console.log('ok review: rollback restores an existing draft with layout errors when locked regressions are intact');
+
+  const weakWork = platform.save(auth.id, {...coordinated.spec, js: {...coordinated.spec.js, files: {
+    ...coordinated.spec.js.files,
+    'logic.js': coordinated.spec.js.files['logic.js'] + '\nfunction remember(){store.set("paint_slot", "1");}',
+    'ui.js': coordinated.spec.js.files['ui.js'] + '\nfunction restore(){return store.get("paint_slot");}',
+    'project.md': '# Purpose\nSee [reference](./guide.md).',
+    'guide.md': 'Paint the same area.',
+  }}});
+  const weakRef = {work_id: weakWork.id, base_rev: weakWork.rev};
+  const weakTool = (name, args) => ({role: 'assistant', tool_calls: {name, args}});
+  const weakChanges = (changes) => weakTool('apply_changeset', {...weakRef, changes});
+  const weakUi = weakWork.spec.js.files['ui.js'];
+  const weakTurns = [
+    weakTool('apply_changeset', '{"work_id":'),
+    weakTool('apply_changeset', {...weakRef, edits: {file: 'ui.js', op: 'edit', find: 'paint()', content: 42}}),
+    weakTool('ReadFile', '```json\n' + JSON.stringify({work: weakWork.id, rev: String(weakWork.rev), file: 'ui.js'}).replace(/}$/, ',}') + '\n```'),
+    toolTurn('again', 'read_file', {...weakRef, path: 'ui.js'}),
+    weakChanges([editPaint]),
+    weakChanges([{path: 'guide.md', action: 'remove'}]),
+    weakChanges([{path: 'logic.js', action: 'edit', old: 'store.set("paint_slot"', new: 'store.set("paint_v2"'}]),
+    weakTool('Apply-Changeset', {workId: weakWork.id, revision: String(weakWork.rev), operations: [
+      {file: 'logic.js', op: 'edit', find: weakWork.spec.js.files['logic.js'],
+        content: weakWork.spec.js.files['logic.js'].replace('function paint()', 'function draw()')},
+      {file: 'ui.js', op: 'edit', find: weakUi, content: weakUi.replaceAll('paint()', 'draw()')},
+    ]}),
+    textTurn('已同步并验证。'),
+  ];
+  let weakCalls = 0;
+  const weakProvider = new Platform(storage.ctx, {DEV_MODE: 'true', MODEL_NAME: 'weak-model',
+    MODEL_BASE_URL: 'https://example.test/v1', MODEL_API_KEY: 'test-only-key', modelFetch: async (_url, init) => {
+      const i = weakCalls++;
+      const payload = JSON.parse(init.body);
+      const conversation = payload.messages.map(message => message.content).join('\n');
+      assert.equal(weakProvider.work(auth.id, weakWork.id).rev, weakWork.rev + Number(i === 8));
+      if (i === 1) assert.match(conversation, /apply_changeset contains invalid or incomplete JSON/);
+      if (i === 2) {
+        assert.match(conversation, /apply_changeset.changes\[0\].new must be string/);
+        assert.deepEqual(payload.tools.map(tool => tool.function.name), ['read_file', 'check_work', 'apply_changeset']);
+      }
+      if (i === 4) {
+        const reads = payload.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content));
+        assert.equal(reads.filter(receipt => receipt.duplicate).length, 1);
+        assert.equal(reads.filter(receipt => receipt.text === weakUi).length, 1);
+        assert.ok(weakProvider.get('task', 'weak-provider').agent_state.context.deduped_tokens > 0);
+      }
+      if (i === 5) assert.match(conversation, /ui\.js:1: still calls removed project symbol paint from logic\.js/);
+      if (i === 6) assert.match(conversation, /project\.md:2: still references removed project file guide\.md/);
+      if (i === 7) {
+        assert.match(conversation, /ui\.js:4: reads a store key no longer written by logic\.js/);
+        const {name, args} = weakTurns[i].tool_calls;
+        const frame = {choices: [{delta: {tool_calls: [{index: 0, function: {name, arguments: args}}]}, finish_reason: 'tool_calls'}],
+          usage: {total_tokens: 90}};
+        return new Response('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n',
+          {headers: {'content-type': 'text/event-stream'}});
+      }
+      assert.ok(weakTurns[i], 'unexpected weak-model round ' + i);
+      return Response.json({choices: [{message: weakTurns[i]}], usage: {total_tokens: 90}});
+    }});
+  const weakTask = {id: 'weak-provider', owner: auth.id, ...weakRef, message: '重命名绘制接口并保持所有调用同步', state: 'queued', steps: []};
+  weakProvider.put('task', weakTask);
+  await runAgent(weakProvider, weakTask, auth);
+  assert.equal(weakTask.state, 'completed', weakTask.error);
+  assert.equal(weakCalls, weakTurns.length);
+  assert.equal(weakProvider.work(auth.id, weakWork.id).last_green_rev, weakWork.rev + 1);
+  assert.deepEqual(weakTask.agent_state.project_wiki.contracts.map(({kind, from, to, symbol}) => [kind, from, to, symbol]), [
+    ['symbol', 'ui.js', 'logic.js', 'draw'], ['store', 'ui.js', 'logic.js', undefined], ['file', 'project.md', 'guide.md', undefined],
+  ]);
+  assert.doesNotMatch(JSON.stringify(weakTask.agent_state), /paint_slot/);
+  console.log('ok Weak provider: malformed calls recover with focused tools; duplicate reads shrink; broken contracts cannot save; coordinated rename reaches green');
 
   let requests = 0;
   const originalRequest = '按顺序检查绘制。'.repeat(60) + '最后保留触控交互和离线存档。';

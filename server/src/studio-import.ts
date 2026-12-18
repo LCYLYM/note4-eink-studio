@@ -2,7 +2,7 @@ import {compile, defaults, Spec} from './compiler';
 import {digest} from './ota';
 import {checkJs} from './vm-check';
 import sdk from '../../web/note4-sdk.json';
-import {sdkPreamble} from '../../web/sdk-compat.js';
+import {sdkAliasPreamble, sdkPreamble} from '../../web/sdk-compat.js';
 
 export type ImportLineage = {kind: 'nd4a' | 'source'; digest: string; artifactId?: string};
 const MAX_SOURCE = 65536, MAX_MANIFEST = 8192;
@@ -38,6 +38,10 @@ export async function validateStudioImport(input: Record<string, unknown>) {
     abi = manifest.sdk_abi ?? sdk.legacyAbi;
     const shim = sdkPreamble(abi);
     if (source.startsWith(shim)) source = source.slice(shim.length);
+    else {
+      const aliases = sdkAliasPreamble(abi);
+      if (source.startsWith(aliases)) source = source.slice(aliases.length);
+    }
     wave = Array.isArray(manifest.inputs?.jump) && manifest.inputs.jump.includes('gesture.wave');
     if (typeof manifest.app_id === 'string' && /^[a-z0-9]{8}$/.test(manifest.app_id)) artifactId = manifest.app_id;
   } else {

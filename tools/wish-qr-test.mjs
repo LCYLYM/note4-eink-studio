@@ -115,11 +115,15 @@ if (process.env.NOTE4_SHARE_TEST_ORIGIN) {
     assert.equal(new URL(page.url()).hash, '');
     await button('导入').click();
     await button('预览').waitFor();
+    await page.locator('dialog').waitFor({state: 'detached'});
+    await page.locator('.origin-chain code').waitFor();
+    assert.match(await page.locator('.origin-chain code').textContent(), /^[a-f0-9]{7}$/);
+    if (process.env.NOTE4_LINEAGE_SCREENSHOT) await page.screenshot({path: process.env.NOTE4_LINEAGE_SCREENSHOT});
     await page.goto(base);
     await page.getByRole('link', {name: '导入剪贴板作品'}).click();
     await button('预览').waitFor();
     assert.deepEqual(errors, []);
-    console.log('PASS Chromium: save/share, clipboard copy, short code, QR image, direct-link confirmation and one-click clipboard import');
+    console.log('PASS Chromium: save/share, clipboard copy, short code, QR image, direct-link confirmation, import lineage and one-click clipboard import');
   } finally {
     await browser.close();
   }

@@ -475,6 +475,8 @@ canvas.eink {
 }
 canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
 .playtest-surface { position: relative; }
+.origin-chain { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; font-size:.75rem; }
+.adapter-state:not([hidden]) { position:absolute; top:8px; right:8px; display:grid; place-items:center; width:28px; height:28px; border:1px solid #555; border-radius:50%; color:#222; background:#fff; pointer-events:none; }
 .playtest-dirty {
   position: absolute;
   pointer-events: none;
@@ -734,6 +736,15 @@ canvas.eink.ink-flash { animation: dm-ink 520ms steps(2) both; }
   gap: 14px;
   min-width: 0;
 }
+.workspace-switch, .mobile-preview-head { display: none; }
+.agent-followup { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.agent-followup > div { display: flex; align-items: center; gap: 8px; }
+.agent-followup b { font-weight: 500; }
+.agent-followup .num { margin-left: auto; }
+.agent-contracts { margin-top: 12px; font-size: 12px; }
+.agent-contracts summary { cursor: pointer; }
+.agent-contracts ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.agent-contracts li { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px 0; overflow-wrap: anywhere; }
 
 .app-head {
   display: flex;
@@ -1205,11 +1216,28 @@ body.nav .tpl-card, body.nav .work-card { pointer-events: none; }
 @media (max-width: 900px) {
   .hero, .workspace { grid-template-columns: minmax(0, 1fr); }
   .ws-right { position: static; order: -1; }
+  .workspace-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; padding: 8px 0; position: sticky; top: 0; z-index: 5; background: var(--bg); }
+  .workspace-switch .seg button { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; min-width: 88px; justify-content: center; }
+  .workspace[data-mobile-pane="create"] .ws-right, .workspace[data-mobile-pane="preview"] .ws-left { display: none; }
+  .mobile-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .mobile-preview-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; font-weight: 500; }
+  .mobile-preview-head .btn { flex-shrink: 0; }
+  .workspace { gap: 20px; }
 }
 @media (max-width: 600px) {
   .tpls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .lg { grid-template-columns: 1fr; }
   .dm-stage { grid-template-columns: 1fr; gap: 20px; padding: 20px 16px 200px; }
+  .agent-tabs { padding: 0 6px; gap: 0; }
+  .agent-tabs [role="tab"] { flex: 1; padding: 8px 6px; min-width: 0; min-height: 44px; }
+  .agent-toggle { padding: 12px; gap: 7px; }
+  .agent-summary { font-size: 10px; }
+  .agent-panel { padding: 12px; max-height: 42vh; }
+  .agent-context > div:first-child, .agent-context .agent-facts { flex-wrap: wrap; }
+  .agent-facts { flex-wrap: wrap; gap: 4px 12px; }
+  .agent-file { min-height: 44px; }
+  .title-input { min-width: 100px; font-size: 20px; }
+  .chat-list { max-height: 36vh; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

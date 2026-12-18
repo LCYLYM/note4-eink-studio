@@ -14,6 +14,7 @@ const repo = resolve(option('--repo') ?? here);
 const out = option('--output');
 const live = args.includes('--live');
 const stage = existsSync(join(repo, 'server/src/app-layout.ts'));
+const interactions = existsSync(join(repo, 'server/src/app-ui.ts'));
 const modelKeys = ['MODEL_NAME', 'MODEL_BASE_URL', 'MODEL_API_KEY'];
 if (live && modelKeys.some(key => !process.env[key])) {
   throw Error('Live evaluation requires MODEL_NAME, MODEL_BASE_URL and MODEL_API_KEY.');
@@ -57,13 +58,14 @@ try {
     box('header', 'title', 16, 26, title, 8, 'serif'),
     box('main', 'metric', 88, 76, '显示当前内容', 10, font),
     box('footer', 'action', 260, 24, '确认操作', 8, 'sans'),
-  ]}]});
+  ], ...(interactions ? {actions: [{input: 'ok', target: 'main', primary: true}]} : {})}]});
   const code = (spec, title, first, second) => {
     const [heading, primary, action] = spec.screens[0].components;
     const label = ({x, y, w, text}, value, center) => `ui.font('${text.font}');label(${x},${y},${w},${value},0,${center});`;
     return helpers + '\nvar n=0;function on_start(){ui.clear(15);' + label(heading, JSON.stringify(title), false)
       + label(primary, `n?${JSON.stringify(second)}:${JSON.stringify(first)}`, true)
-      + label(action, '"确认切换"', true) + 'ui.present();}\nfunction on_key(k){if(k==="ok"){n=1-n;on_start();}}';
+      + label(action, '"确认切换"', true) + 'ui.present();}\nfunction on_key(k){if(k==="ok"){n=1-n;on_start();}}'
+      + (interactions ? '\nfunction on_playtest_state(){return JSON.stringify({screen:"main"});}' : '');
   };
   const blank = 'function on_start(){ui.clear(0);ui.present();}function on_key(){on_start();}';
 
@@ -92,6 +94,52 @@ try {
       'for(var y=0;y<300;y+=4)for(var x=(y%8?4:0);x<400;x+=8)ui.rect(x,y,4,4,0);');
     assert.match((await check(grid)).layout_hints[0], /Crowded frame/);
     console.log('ok validation: bounds, alignment, text budgets, overlap and IDs; dark blank frames and waveform contrast block, density advises');
+  }
+
+  if (interactions && !live) {
+    const sdk = await platform.callTool('get_ui_kit', {}, auth);
+    assert.equal(sdk.icons.length, 11);
+    assert.equal(sdk.components.length, 6);
+    const layoutSpec = layout('计时', 'display_lg');
+    const second = {...structuredClone(layoutSpec.screens[0]), id: 'detail'};
+    layoutSpec.screens[0].actions[0].target = 'detail';
+    second.actions[0].target = 'detail';
+    layoutSpec.screens.push(second);
+    assert.throws(() => api.validateAppLayout(layoutSpec), /no device-key route back to main/);
+    second.actions[0].target = 'main';
+    second.actions.push({input: 'up', target: 'main'}, {input: 'tap', target: 'main', x: 25, y: 271});
+    const appLayout = api.validateAppLayout(layoutSpec);
+    const source = sdk.source + `
+      var screen="main";
+      function on_start(){ui.clear(15);
+        n4Header(16,16,368,"练习","clock");n4Tabs(16,50,368,["首页","详情"],screen==="main"?0:1);
+        if(screen==="main"){n4StatCard(16,86,368,96,"12","次");n4List(16,192,368,40,["查看详情"],0,0);}
+        else{n4Dialog(16,88,368,110,"练习完成","返回","back");}
+        n4KeyHints(16,260,368,screen==="main"?"next":"back","确认");ui.present();
+      }
+      function on_key(k){if(k==="ok"){screen=screen==="detail"?"main":"detail";on_start();}if(k==="up"&&screen==="detail"){screen="main";on_start();}}
+      function on_touch(k,x,y){if(k==="tap"&&x===25&&y===271){on_key("up");}}
+      function on_playtest_state(){return JSON.stringify({screen:screen});}
+    `;
+    const verify = s => api.runCheckDirect({js: {source: s, refresh: 'fast'}}, undefined, {appLayout});
+    const checked = await verify(source);
+    assert.equal(checked.finish_gate_passed, true, checked.layout_errors?.join('\n'));
+    assert.deepEqual(checked.verified_actions, ['main ok → detail', 'detail ok → main', 'detail up → main', 'detail tap(25,271) → main']);
+    const broken = await verify(source.replace('on_key("up");', 'return;'));
+    assert.match(broken.layout_errors[0], /Interaction detail tap.*Frozen Playtest frame/);
+    const asyncSource = source.replace('screen=screen==="detail"?"main":"detail";on_start();',
+      'net.request({key:"action",url:"https://example.test/action"});')
+      + 'function on_net(k,st,b){if(st===200){screen=screen==="detail"?"main":"detail";on_start();}}';
+    const asyncSpec = {js: {source: asyncSource.replace('if(k==="up"&&screen==="detail")',
+      'if(k==="down"){screen="detail";on_start();}if(k==="up"&&screen==="detail")'), refresh: 'fast'}};
+    const verifyAsync = mockNet => api.runCheckDirect(asyncSpec, mockNet, {appLayout});
+    assert.deepEqual((await verifyAsync({action: {body: {}}})).verified_actions, checked.verified_actions);
+    assert.deepEqual((await verifyAsync({'*': {body: {}}})).verified_actions, checked.verified_actions);
+    for (const mockNet of [undefined, {action: {status: 404}}]) {
+      assert.match((await verifyAsync(mockNet)).layout_errors[0], /Interaction main ok.*Frozen Playtest frame/);
+    }
+    console.log('ok review: action replay delivers keyed and wildcard mock responses without treating failed requests as navigation');
+    console.log('ok SDK and navigation: six components render; unreachable return and dead tap rejected; device paths replayed');
   }
 
   const results = [];
@@ -134,6 +182,17 @@ try {
         const compacted = api.compactContext('system', {}, work, [], done.steps, [], undefined, done.layout_spec);
         assert.deepEqual(JSON.parse(compacted[1].content).layout_spec, spec);
         if (id === 'timer') assert.ok(done.steps.some(step => /Blank screen/.test(step.result.error ?? '')));
+        if (interactions) {
+          const current = platform.work(auth.id, work.id);
+          const report = await platform.checkWork(auth.id, work.id, current.rev);
+          assert.deepEqual(report.js.verified_actions, ['main ok → main']);
+          const renamed = platform.save(auth.id, {...current.spec, title: title + ' 改名'}, work.id, current.rev);
+          assert.deepEqual((await platform.checkWork(auth.id, work.id, renamed.rev)).js.verified_actions, ['main ok → main']);
+          const followUp = await platform.createTask(auth, {work_id: work.id, base_rev: renamed.rev, message: '如何操作？'}).json();
+          assert.deepEqual(followUp.layout_spec, spec);
+          const edited = platform.save(auth.id, {...renamed.spec, js: {...renamed.spec.js, source: good + '\n// changed'}}, work.id, renamed.rev);
+          assert.equal((await platform.checkWork(auth.id, work.id, edited.rev)).js.verified_actions, undefined);
+        }
       }
     }
     const js = platform.work(auth.id, work.id).spec.js;
@@ -144,12 +203,14 @@ try {
       await writeFile(join(out, id + '.png'), encode({width: 400, height: 300, depth: 8, channels: 1, data: pixels.map(v => v * 17)}));
     }
     const passed = done.state === 'completed' && done.check?.js?.finish_gate_passed === true;
-    results.push({id, passed, usable, calls: done.model_calls, staged: !!done.layout_spec});
+    const diagnostic = live && !passed ? (done.error ?? done.steps?.findLast(step => step.result?.ok === false)?.result?.error) : undefined;
+    results.push({id, passed, usable, calls: done.model_calls, staged: !!done.layout_spec,
+      ...(diagnostic ? {error: diagnostic.replaceAll(process.env.MODEL_API_KEY, '[redacted]').replace(/sk-[a-zA-Z0-9_-]+/g, '[redacted]').slice(0, 350)} : {})});
     if (stage && !live) assert.ok(passed && usable, id);
     console.log(id + ': ' + JSON.stringify(results.at(-1)));
+    if (out) await writeFile(join(out, 'results.json'), JSON.stringify(results, null, 2));
   }
   console.log(`${live ? 'Live' : 'Offline fixture'}: ${results.filter(r => r.passed).length}/${briefs.length} Finish Gate, ${results.filter(r => r.usable).length}/${briefs.length} nonblank in-bounds first frame`);
-  if (out) await writeFile(join(out, 'results.json'), JSON.stringify(results, null, 2));
 } finally {
   storage?.close();
   await rm(temp, {recursive: true, force: true});

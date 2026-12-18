@@ -5,6 +5,7 @@ export type AgentWiki = {
   purpose: string;
   documents: {path: string; bytes: number}[];
   files: {path: string; role: string; bytes: number; hash: string; last_changed_round?: number; symbols?: string[]}[];
+  contracts?: {kind: 'symbol' | 'file' | 'store'; from: string; to: string; line: number; symbol?: string}[];
   last_green_rev?: number;
 };
 
@@ -37,7 +38,7 @@ export type AgentFollowUp = {
 
 export type AgentState = {
   round: number;
-  context?: {used_tokens: number; budget_tokens: number; compactions: number; pinned: boolean};
+  context?: {used_tokens: number; budget_tokens: number; compactions: number; pinned: boolean; deduped_tokens?: number};
   wiki?: {revision: number; files: number; has_notes: boolean};
   project_wiki?: AgentWiki;
   plan?: PlanStep[];

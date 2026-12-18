@@ -1,6 +1,7 @@
 import {createLocalAgent, waterTracker} from './wish-agent.js';
 import {CLIPBOARD_IMPORT, shareReference, watchShareClipboard} from './share-reference.js';
 import {importDialog, shareDialog, sharePreview} from './wish-share.js';
+import {lineageHtml} from './lineage.js';
 
 const root = document.querySelector('#wish');
 const storageKey = 'note-next-wish-official-v1';
@@ -18,13 +19,13 @@ function appAgent(digest, seed) {
 }
 let agent = appAgent('', waterTracker);
 
-function acceptShare({definition, digest, parentDigest}) {
+function acceptShare({definition, digest, parentDigest, ancestors}) {
   if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('作品格式无效');
   let next;
   try { next = appAgent(digest, definition); } catch { throw Error('此版本的创作台不支持该作品'); }
   try {
     if (!record(digest)) localStorage.setItem(appKey(digest), JSON.stringify({app: definition, data: null, previous: null}));
-    const lineage = {kind: 'share', digest, ...(parentDigest ? {parentDigest} : {})};
+    const lineage = {kind: 'share', digest, ...(parentDigest ? {parentDigest} : {}), ...(ancestors?.length ? {ancestors} : {})};
     const prior = copies.find(copy => copy.digest === digest);
     const entries = prior?.lineage ? copies : [...copies.filter(copy => copy.digest !== digest), {name: definition.name, digest, lineage}];
     localStorage.setItem(copiesKey, JSON.stringify(entries));
@@ -45,7 +46,9 @@ function openImport(initial, submit = false) {
 function shareSaved() {
   try {
     const saved = record(selected);
-    if (saved) shareDialog(saved.app, selected || undefined);
+    const lineage = copies.find(copy => copy.digest === selected)?.lineage;
+    const ancestors = [...(lineage?.ancestors ?? []), lineage?.parentDigest].filter(Boolean).slice(-5);
+    if (saved) shareDialog(saved.app, selected || undefined, ancestors);
   } catch {}
 }
 
@@ -358,6 +361,7 @@ function render(state) {
     const title = {voice: '说', draft: manual ? '编辑' : '写', preview: '试试看', saved: '已保存', restored: '已撤销'};
     panel.append(node('h1', title[state.phase]));
   }
+  if (selected) panel.insertAdjacentHTML('beforeend', lineageHtml(copies.find(copy => copy.digest === selected)?.lineage ?? {digest: selected}));
   if (state.error) {
     const error = node('p', messages[state.error]);
     error.className = 'error';

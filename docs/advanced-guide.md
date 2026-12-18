@@ -40,7 +40,13 @@ node --check web/studio.js && node --check web/voice-ui.js && node --check web/d
 注意两条边界：
 
 - `verify-templates.mjs` 会对联网模板真实请求公开 API，外网失败会导致脚本失败；这验证的是“模板 + 当前外部 API 可用性”，不是纯离线单元测试。
-- 服务端 `check_work` 当前使用固定按键序列和可选 `mock_net`，能发现浅层页面问题，但还不是用户自定义多场景剧本；复杂状态机仍应人工在模拟器中走查深层页面。
+- 服务端 `check_work` 使用固定按键序列、可选 `mock_net` 和已声明的 Playtest 回归用例。新建的 Agent JS 应用还会回放布局中声明的页面动作；未声明的路径和实机行为仍需另测。
+
+### NOTE4 UI SDK 与页面验收
+
+用 `get_ui_kit` 获取可复制到 ES5 源码的图标与布局函数（不是固件全局函数）。图标占 16×16 像素；不用 Emoji。SDK 提供 header、list、tabs、stat_card、dialog 和 key_hints。优先用熟悉的图标，含义不明确时加一个短动词。
+
+`layout_spec` 的第一项是首屏；每屏要有一个 `primary: true` 的实体键动作（`up`、`down`、`ok`）。动作 `target` 是目标屏 ID。同屏目标表示一个可见的状态变化。所有屏都要能通过实体键从首屏到达并返回；可选的 `tap` 动作仅用于触控预览，不代替实体键。实现 `on_playtest_state()` 并返回含当前 `screen` ID 的 JSON 字符串。门禁会从首屏回放每个声明动作并检查画面变化和目标 ID。
 
 ## 3. `.nd4a` 容器格式
 

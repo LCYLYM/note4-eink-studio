@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {createStorage} from '../server/scripts/storage.mjs';
 import {createApiAdapter} from '../web/api-adapter.js';
+import {adapterSdkStatus} from '../web/sdk-compat.js';
 import {adapterResponseMatches, publicAdapter} from '../web/public-adapters.js';
 import {bundleProject, editProjectFile, projectTree, readProjectFile, resolveBundleLine} from '../shared/unified-app/virtual-project.mjs';
 
@@ -175,12 +176,40 @@ try {
   const fetchStock = createApiAdapter({fetcher: async url => Response.json(stockBody(new URL(url).searchParams.get('param').split(',')[0]))});
   const stockRequest = url => fetchStock({url, method: 'GET', headers: {}, registered: true});
   assert.deepEqual((await Promise.all(symbols.map(symbol => stockRequest(stockUrl(symbol))))).map(r => r.status), [200, 200, 200]);
-  assert.equal((await stockRequest(stockUrl(symbols[0]))).error, 'rate-limit');
+  assert.deepEqual(JSON.parse((await stockRequest(stockUrl(symbols[0]))).body), stockBody(symbols[0]));
+  assert.equal((await stockRequest(stockUrl('sh000001'))).error, 'rate-limit');
   assert.equal((await stockRequest('https://web.ifzq.gtimg.cn/other')).error, 'unregistered-api');
   const stockApp = defaults('js');
   Object.assign(stockApp.js, {source: stock.source, refresh: stock.refresh, conn_mode: stock.conn_mode});
   assert.equal((await runCheckDirect(stockApp, Object.fromEntries(symbols.map((symbol, i) =>
     ['k' + i, {body: stockBody(symbol)}])))).mock_net_tested, 3);
+  const stockScreen = async status => (await runCheckDirect(stockApp, Object.fromEntries(symbols.map((symbol, i) =>
+    ['k' + i, {status, body: stockBody(symbol)}])))).mock_screen_sketch;
+  const staleScreen = await stockScreen(adapterSdkStatus({status: 200, stale: true}));
+  assert.ok(staleScreen);
+  assert.notEqual(staleScreen, await stockScreen(404));
+  console.log('ok review: stock renders cached quotes but rejects the same payload on HTTP 404');
+  const stockStore = new Map();
+  const stockLabels = [];
+  let stockTime = Date.UTC(2026, 10, 19, 1, 30);
+  const stockRuntime = vm.createContext({
+    Date: {now: () => stockTime},
+    ui: {text: (_x, _y, value) => stockLabels.push(value), clear() {}, rect() {}, present() {}},
+    store: {get: key => stockStore.get(key), set: (key, value) => stockStore.set(key, value)},
+    quote: JSON.stringify(stockBody(symbols[0])),
+    staleStatus: adapterSdkStatus({status: 200, stale: true}),
+  });
+  vm.runInContext(stock.source, stockRuntime);
+  vm.runInContext('on_net("k0",staleStatus,quote)', stockRuntime);
+  assert.ok(stockStore.has('k0'));
+  assert.equal(stockStore.has('at'), false);
+  vm.runInContext('on_net("k0",200,quote)', stockRuntime);
+  assert.equal(JSON.parse(stockStore.get('at')), '09:30');
+  stockTime += 60000;
+  vm.runInContext('on_net("k0",staleStatus,quote)', stockRuntime);
+  assert.equal(JSON.parse(stockStore.get('at')), '09:30');
+  assert.ok(stockLabels.includes('离线 09:30'));
+  console.log('ok review: stale stock quotes render without creating or advancing the last fresh timestamp');
   for (const [url, body] of [
     ['https://open.er-api.com/v6/latest/CNY', {rates: {USD: 0.14}}],
     ['https://uapis.cn/api/v1/misc/hotboard?type=weibo', {list: []}],
@@ -193,6 +222,37 @@ try {
     assert.equal(adapterResponseMatches(adapter, '{}'), false);
   }
   console.log('ok review: public gallery endpoints are registered and stock preview and WASM accept all three requests');
+  let now = 0, status = 200;
+  const fetchRemoved = createApiAdapter({now: () => now, fetcher: async () => {
+    if (!status) throw Error('Offline');
+    return Response.json(stockBody(symbols[0]), {status});
+  }});
+  const removedRequest = () => fetchRemoved({url: stockUrl(symbols[0]), method: 'GET', headers: {}, registered: true});
+  assert.equal((await removedRequest()).status, 200);
+  assert.equal((await removedRequest()).status, 200);
+  now += 60000;
+  status = 404;
+  assert.equal((await removedRequest()).status, 404);
+  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'rate-limit'});
+  now += 60000;
+  status = 0;
+  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'network'});
+  console.log('ok review: rejected adapter resources are not served from cache on rate-limited or offline retries');
+  for (const transient of [408, 429]) {
+    status = 200;
+    now += 60000;
+    const fresh = await removedRequest();
+    status = transient;
+    now += 60000;
+    const stale = {status: 200, body: fresh.body, stale: true, error: 'http'};
+    assert.deepEqual(JSON.parse(fresh.body), stockBody(symbols[0]));
+    assert.deepEqual(await removedRequest(), stale);
+    assert.deepEqual(await removedRequest(), stale);
+    status = 0;
+    now += 60000;
+    assert.deepEqual(await removedRequest(), {...stale, error: 'network'});
+  }
+  console.log('ok review: HTTP 408/429 preserve valid cached data and serve it as stale');
   const auth = {id: 'dev-user', works: null};
   const relayHint = '// RELAY_JSON: {"boxes":3,"label":"仓库"}';
   const relayFiles = {...files, 'state.js': '// padding\n'.repeat(9) + files['state.js'],
@@ -339,6 +399,8 @@ try {
   assert.equal(autoRepair.task.state, 'completed', autoRepair.task.error);
   assert.equal(autoRepair.task.check.js.finish_gate_passed, true);
   assert.match(autoRepair.inputs[2].messages.at(-1).content, /deterministic-final-check.*on_start: out-of-bounds drawing near x=400, y=24/);
+  const [boundsHint] = JSON.parse(autoRepair.inputs[2].messages.at(-1).content).fix_hints;
+  assert.deepEqual([boundsHint.code, boundsHint.x, boundsHint.y], ['SCREEN_BOUNDS', 400, 24]);
   console.log('ok Agent repair: a legacy single-file draft cannot finish with off-screen artwork and receives actionable repair feedback');
 
   const restoredRev = current().rev;

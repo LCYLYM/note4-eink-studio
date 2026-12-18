@@ -3,7 +3,8 @@ import {Note4Vm} from './vm.js?v=27';
 import {Note4USB} from './usb.js?v=23';
 import {showFlasher, flashApp, pickPort} from './flasher.js?v=23';
 import {CLIPBOARD_IMPORT, watchShareClipboard} from './share-reference.js';
-import {sdkPreamble} from './sdk-compat.js';
+import {adapterSdkStatus, sdkPreamble} from './sdk-compat.js';
+import {lineageHtml} from './lineage.js';
 import {createApiAdapter} from './api-adapter.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 
@@ -108,6 +109,7 @@ const S = {
   inspectorFile: '',
   agentOpen: false,
   agentTab: 'plan',
+  mobilePane: 'create',
   openDet: {settings: false, code: false},
   simTextOpen: false,
   netLogs: [],
@@ -126,6 +128,7 @@ const S = {
 
 const usb = new Note4USB();
 let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false;
+let followUpTimer, followUpGeneration = 0;
 let heroStarting = false;
 const previewAutoNetAt = new Map();
 const simHwVoice = createSimHardwareVoice({
@@ -397,8 +400,11 @@ async function pump(q) {
     const index = line.indexOf(':');
     return [line.slice(0, index).trim(), line.slice(index + 1).trim()];
   }));
-  const {status: st, body, error} = await (previewRequest ??= createApiAdapter())({...q, headers,
-    registered: S.view === 'app' && S.work?.spec.js?.conn_mode === 'public'});
+  const registered = S.view === 'app' && S.work?.spec.js?.conn_mode === 'public';
+  const result = await (previewRequest ??= createApiAdapter())({...q, headers, registered});
+  const {status: st, body, error, stale} = result;
+  if (q.gen !== vm.gen) return;
+  if (registered) S.adapterState = stale ? 'stale' : error ? 'offline' : '';
   const note = ({'too-large': '响应超过 128KB 上限', 'timeout': '接口 15 秒内未响应',
     'invalid-url': '接口地址无效', 'unregistered-api': '未注册的公开接口', 'rate-limit': '接口调用过快',
     'response-shape': '接口响应格式不符', 'network': '浏览器跨域拦截或网络不通（真机联网不受跨域影响）'})[error] ?? '';
@@ -407,8 +413,7 @@ async function pump(q) {
     S.netLogs.unshift({at: Date.now(), key: q.key, method: q.method, url: q.url, status: st, bytes: bytes(body), ms, note});
     S.netLogs = S.netLogs.slice(0, 20);
   }
-  if (q.gen !== vm.gen) return;
-  afterRun(vm.net(q.key, st, body), '网络回调');
+  afterRun(vm.net(q.key, registered ? adapterSdkStatus(result) : st, body), '网络回调');
   vm.dirty();
   if (S.view === 'app' && S.work && q.method === 'POST' && q.url.includes('/api/relay/')) {
     loadRelay().then(() => {
@@ -472,7 +477,7 @@ async function run(keepStore, recording) {
   vm.setClock(recording ? Date.UTC(2026, 0, 1) : undefined);
   vm.onNet = recording || j.conn_mode === 'local' ? null : q => pump(q);
   const preamble = buildPreamble(recording ? {...j, secret: undefined, relay_url: undefined} : j);
-  const code = vm.start((j.sdk_abi == null ? '' : sdkPreamble(j.sdk_abi)) + preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
+  const code = vm.start(sdkPreamble(j.sdk_abi) + preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
   if (!recording && S.recording?.stopping) S.recording.stopping = false;
   if (!recording) syncRecorderVoice();
   afterRun(code, '启动');
@@ -565,12 +570,14 @@ async function openWork(id, known) {
   S.push = '';
   S.store = {};
   S.netLogs = [];
+  S.adapterState = '';
   S.error = '';
   S.revisions = [];
   S.tasks = [];
   S.inspectorFile = '';
   S.agentOpen = false;
   S.agentTab = 'plan';
+  S.mobilePane = 'create';
   S.recording = null;
   S.relay = null;
   S.openDet = {settings: false, code: false};
@@ -582,6 +589,10 @@ async function openWork(id, known) {
       if (S.work?.id === id) {
         const running = S.tasks.find(t => ACTIVE.includes(t.state));
         if (running && (!S.task || S.task.id !== running.id)) follow(running);
+        if (!running && S.tasks.at(-1)?.agent_state?.follow_up?.status === 'pending') {
+          S.task = S.tasks.at(-1);
+          watchFollowUp(S.task);
+        }
         render();
         paint();
         scrollChatBottom();
@@ -647,6 +658,8 @@ function startTaskClock() {
 let pollVisHandler;
 function stopFollow() {
   clearTimeout(pollTimer);
+  clearTimeout(followUpTimer);
+  followUpGeneration++;
   clearInterval(elapsedTimer);
   if (taskES) {
     try { taskES.close(); } catch {}
@@ -655,6 +668,55 @@ function stopFollow() {
   if (pollVisHandler) {
     document.removeEventListener('visibilitychange', pollVisHandler);
     pollVisHandler = null;
+  }
+}
+
+// Completed tasks close SSE. Observe only the saved revision without editing
+// files, adding chat replies, or rebuilding the editor and device preview.
+function watchFollowUp(task) {
+  const initial = task?.agent_state?.follow_up;
+  const deadline = Math.min(initial?.observe_until, Date.now() + 300000);
+  if (S.view !== 'app' || task?.state !== 'completed' || initial?.status !== 'pending' ||
+      !Number.isFinite(deadline) || deadline <= Date.now() || currentAgentTask()?.id !== task.id ||
+      initial.target?.work_id !== S.work?.id || initial.target?.revision !== S.work?.rev) return;
+  stopFollow();
+  const generation = followUpGeneration;
+  const current = () => generation === followUpGeneration && S.view === 'app' &&
+    S.work?.id === task?.work_id && currentAgentTask()?.id === task?.id &&
+    initial?.target?.work_id === S.work.id && initial?.target?.revision === S.work.rev && !S.pendingMsg;
+  const schedule = value => {
+    const check = value?.agent_state?.follow_up;
+    if (!current() || value.state !== 'completed' || check?.status !== 'pending' ||
+        check.target?.work_id !== S.work?.id || check.target?.revision !== S.work?.rev || Date.now() >= deadline) {
+      if (generation === followUpGeneration) stopFollow();
+      return;
+    }
+    const next = Number.isFinite(check.next_check_at) ? check.next_check_at - Date.now() : 15000;
+    followUpTimer = setTimeout(poll, Math.min(deadline - Date.now(), Math.max(5000, Math.min(next, 30000))));
+  };
+  const poll = async () => {
+    if (!current()) return;
+    if (document.hidden) { schedule(task); return; }
+    try {
+      const updated = await api(`/ai/tasks/${encodeURIComponent(task.id)}`);
+      if (!current() || updated?.id !== task.id || updated.work_id !== task.work_id) return;
+      S.task = updated;
+      S.tasks = S.tasks.map(item => item.id === updated.id ? updated : item);
+      renderAgentWorkspace();
+      schedule(updated);
+    } catch { schedule(task); }
+  };
+  if (current() && task.state === 'completed' && initial?.status === 'pending' && Number.isFinite(deadline) && deadline > Date.now()) {
+    if (pollVisHandler) document.removeEventListener('visibilitychange', pollVisHandler);
+    pollVisHandler = () => {
+      clearTimeout(followUpTimer);
+      if (!document.hidden && current()) {
+        if (Date.now() >= deadline) { stopFollow(); renderAgentWorkspace(); }
+        else void poll();
+      }
+    };
+    document.addEventListener('visibilitychange', pollVisHandler);
+    schedule(task);
   }
 }
 
@@ -794,6 +856,7 @@ async function finish(t) {
     } catch {}
     scrollChatBottom();
     if (t.state === 'completed' && t.actual_rev && t.actual_rev !== t.base_rev) tell('已完成制作并通过核验');
+    watchFollowUp(t);
   } else {
     renderStream();
   }
@@ -810,6 +873,8 @@ async function ask(text, opts = {}) {
     return;
   }
   const voiceComp = !!(opts.voiceComp || S.wantVoiceComp);
+  stopFollow();
+  setWorkspacePane('create');
   // Optimistic UI: show user's clean message & streaming indicator immediately
   S.pendingMsg = text;
   updateTimelineOnly();
@@ -1017,7 +1082,7 @@ async function publish() {
 }
 
 async function push() {
-  if (!S.config.dev_mode) return publish();
+  if (!S.config.dev_mode || !usb.device && device()?.wifi) return publish();
   if (S.error) throw Error('当前预览有错误，请先修复再写入');
   if (!usb.device) await connect();
   const setPush = m => { S.push = m; renderLive(); };
@@ -1253,7 +1318,7 @@ function homeHtml() {
     <section class="hero">
       <div class="hero-copy">
         <h1>说一句话，给墨水屏做个小应用。</h1>
-        <p class="hero-sub">直接说出你的想法，或从下面挑一款模板改装。网页里先试玩，满意后发布到墨水屏；需要从自己电脑同步数据时，一键拿文档发给 AI 即可。</p>
+        <p class="hero-sub">先在网页试玩，满意再装到墨水屏。</p>
         <form data-form="new" class="composer">
           <textarea id="prompt" rows="2" aria-label="描述你想做的墨水屏应用" placeholder="例如：做一个桌面番茄钟、每日天气，或接收电脑推送状态的看板..."></textarea>
           <div class="composer-foot">
@@ -1378,22 +1443,6 @@ function renderDataBar() {
   if (el) el.innerHTML = dataBarHtml();
 }
 
-function smartFollowupChips() {
-  if (!S.work) return [];
-  const j = S.work.spec.js, tpl = templateMeta(j.gallery);
-  const mode = S.relay?.enabled ? 'relay' : resolveConnMode(j, tpl);
-  const hasVoice = !!(j.voice && j.voice.mode && j.voice.mode !== 'off');
-  const chips = [];
-  if (!hasVoice) chips.push({label: '一键接入语音+Agent组件', prompt: '帮我给当前应用接入语音和 Agent 助手，保持现有界面与按键挥手交互不变，支持按住确认键说话操控', voiceComp: true});
-  if (mode !== 'relay') chips.push({label: '改成支持电脑定时推送', prompt: '帮我把这个应用接入数据推送通道 RELAY，支持从电脑定时推送 JSON 数据更新画面，并在源码首行写明 RELAY_JSON 字段示例'});
-  if (!j.wave) chips.push({label: '加上隔空挥手操作', prompt: '开启隔空挥手支持，挥手时触发最常用的快捷动作，并在底部提示里写清楚'});
-  chips.push(
-    {label: '主内容字号放大一点', prompt: '把主焦点数字或核心文字放大一档并优化排版留白，确保不超出 400x300 边界'},
-    {label: '加一页历史统计', prompt: '增加一个可切换的历史统计视图，用简洁的黑白柱状条展示最近记录'},
-  );
-  return chips.slice(0, 3);
-}
-
 function nextSuggestions() {
   if (S.view !== 'app' || !S.work?.last_green_rev || S.pendingMsg || ACTIVE.includes(S.task?.state)) return [];
   if (S.work.last_green_rev !== S.work.rev) return [];
@@ -1411,7 +1460,7 @@ function agentPlanHtml(plan, expanded = false) {
   const done = steps.filter(step => step.status === 'done').length;
   const current = steps.find(step => step.status === 'doing');
   return `<details class="agent-plan"${expanded ? ' open' : ''}>
-    <summary><span>计划 ${done}/${steps.length}${current ? ' · ' + esc(current.title) : ''}</span>
+    <summary id="${expanded ? 'agentPlanToggle' : 'streamPlanToggle'}"><span>计划 ${done}/${steps.length}${current ? ' · ' + esc(current.title) : ''}</span>
       <progress aria-label="计划进度" max="${steps.length}" value="${done}"></progress></summary>
     <ol>${steps.map(step => `<li data-status="${step.status}"><b>${esc(step.title)}</b> · ${statuses[step.status]}<small>验证：${esc(step.acceptance || step.verify_case)}</small></li>`).join('')}</ol>
   </details>`;
@@ -1427,6 +1476,7 @@ function studioIcon(name) {
     chevron: '<path d="m9 5 7 7-7 7"/>',
     file: '<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 13h8m-8 4h6"/>',
     wiki: '<path d="M12 5v16m0-16C9 3 5 3 2 4v15c4-1 7 0 10 2 3-2 6-3 10-2V4c-3-1-7-1-10 1z"/>',
+    screen: '<rect x="2" y="3" width="20" height="15" rx="2"/><path d="M8 22h8m-4-4v4"/>',
   };
   return `<svg class="studio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 }
@@ -1442,6 +1492,24 @@ const RECOVERY_LABELS = {
 };
 const nonnegativeInt = value => Number.isSafeInteger(value) && value >= 0;
 
+function agentFollowUpHtml(task) {
+  const check = task?.agent_state?.follow_up;
+  const labels = {pending: '等待复核', verified: '复核通过', blocked: '需要处理', stopped: '复核已停止'};
+  if (task?.state !== 'completed' || !check || !Object.hasOwn(labels, check.status) ||
+      check.target?.work_id !== S.work?.id || !nonnegativeInt(check.target?.revision)) return '';
+  const current = check.target.revision === S.work.rev;
+  const pending = current && check.status === 'pending' && Number.isFinite(check.observe_until) && check.observe_until > Date.now();
+  const reasons = {engine_busy: '引擎忙碌', gate_failed: '核验未通过', green_mismatch: '验证点未同步',
+    verification_unavailable: '暂时无法核验', replaced: '已有新版本', cancelled: '已停止', irrelevant: '已不适用'};
+  const state = check.status === 'pending' && !pending ? (current ? '观察已结束' : '历史复核') : labels[check.status];
+  return `<section class="agent-followup" aria-label="完成后复核">
+    <div>${studioIcon(check.status === 'verified' ? 'check' : 'recovery')}<b role="status">${state}</b><span class="num">v${check.target.revision}</span></div>
+    <p class="small">${!current ? '历史版本 · ' : ''}${check.target.evidence === 'wasm' ? '设备引擎' : '编译核验'}${pending && Number.isFinite(check.next_check_at) ? ' · 下次 ' + clockFmt(check.next_check_at) : Object.hasOwn(reasons, check.last_known) ? ' · ' + reasons[check.last_known] : ''}</p>
+    ${pending ? '<button type="button" id="agentStopFollowUp" class="btn sm" data-act="stopFollowUp">停止复核</button>' : ''}
+    ${current && check.status === 'blocked' && check.proposal?.action === 'review_repair' && check.proposal.requires_approval === true ? '<button type="button" id="agentReviewFollowUp" class="btn sm" data-act="reviewFollowUp">准备修复请求</button>' : ''}
+  </section>`;
+}
+
 function agentContextHtml(state, active) {
   const c = state?.context;
   if (!c || !nonnegativeInt(c.used_tokens) || !nonnegativeInt(c.budget_tokens) || c.budget_tokens === 0) return '';
@@ -1449,7 +1517,7 @@ function agentContextHtml(state, active) {
   return `<div class="agent-context">
     <div><b>${active ? '本轮' : '上轮'}上下文</b><span class="num">${esc(tokFmt(c.used_tokens) || '0 tok')} / ${esc(tokFmt(c.budget_tokens))}<small>约 ${percent}%</small></span></div>
     <progress aria-label="预估上下文用量" aria-valuetext="预估 ${c.used_tokens} / ${c.budget_tokens} tokens" value="${Math.min(c.used_tokens, c.budget_tokens)}" max="${c.budget_tokens}"></progress>
-    <div class="agent-facts"><span>${c.pinned === true ? '✓ Wiki 已固定至' : 'Wiki 未固定至'}${active ? '本轮' : '上轮'}</span>${nonnegativeInt(c.compactions) ? `<span>压缩 ${c.compactions} 次</span>` : ''}</div>
+    <div class="agent-facts"><span>${c.pinned === true ? '✓ Wiki 已固定至' : 'Wiki 未固定至'}${active ? '本轮' : '上轮'}</span>${nonnegativeInt(c.compactions) ? `<span>压缩 ${c.compactions} 次</span>` : ''}${nonnegativeInt(c.deduped_tokens) && c.deduped_tokens > 0 ? `<span>去重约 ${esc(tokFmt(c.deduped_tokens))}</span>` : ''}</div>
   </div>`;
 }
 
@@ -1472,8 +1540,12 @@ function agentWorkspaceHtml() {
   const busy = !!S.pendingMsg || ACTIVE.includes(t?.state);
   const recoverable = !busy && ['failed', 'paused'].includes(t?.state);
   const green = w.last_green_rev === w.rev;
-  const state = busy ? '制作中' : recoverable ? '待修复' : green ? '已验证' : '草稿';
-  const tone = busy ? 'working' : recoverable ? 'attention' : green ? 'verified' : 'draft';
+  const check = snapshot?.follow_up;
+  const followStatus = t?.state === 'completed' && check?.target?.work_id === w.id && check.target.revision === w.rev ? check.status : '';
+  const checking = followStatus === 'pending' && Number.isFinite(check.observe_until) && check.observe_until > Date.now();
+  const blocked = followStatus === 'blocked';
+  const state = busy ? '制作中' : recoverable ? '待修复' : checking ? '复核中' : blocked ? '待处理' : green ? '已验证' : '草稿';
+  const tone = busy || checking ? 'working' : recoverable || blocked ? 'attention' : green ? 'verified' : 'draft';
   const files = w.spec.js.files;
   const paths = files ? Object.keys(files).sort() : [];
   const tabs = [['plan', '计划'], ['project', '工程'], ['wiki', 'Wiki'], ['recovery', '恢复']];
@@ -1482,13 +1554,18 @@ function agentWorkspaceHtml() {
     body = `<div class="agent-facts"><span>v${w.rev}</span><span>${paths.length ? paths.length + ' 个文件' : '单文件应用'}</span><span>${kb(bytes(w.spec.js.source))} KB</span></div>
       <div class="agent-files">${(paths.length ? paths : ['应用源码']).map(path => {
         const meta = wiki?.revision === w.rev && Array.isArray(wiki.files) ? wiki.files.find(f => f.path === path) : null;
-        const roles = {code: '代码', source: '代码', script: '代码', notes: '笔记', wiki: 'Wiki', document: '文档', data: '数据', tests: '测试', playtest: '剧本'};
-        return `<button type="button" class="agent-file" data-act="agentFile" data-path="${esc(paths.length ? path : '')}">${studioIcon('file')}<span>${esc(path)}${meta ? `<small>${esc(roles[meta.role] || meta.role)}${nonnegativeInt(meta.last_changed_round) ? ' · 第 ' + meta.last_changed_round + ' 轮修改' : ''}</small>` : ''}</span><small class="num">${kb(bytes(paths.length ? files[path] : w.spec.js.source))} KB</small>${studioIcon('chevron')}</button>`;
+        const roles = {code: '代码', source: '代码', script: '代码', notes: '笔记', wiki: 'Wiki', document: '文档', data: '数据', tests: '测试', playtest: '剧本',
+          'project notes': '项目笔记', 'runtime manifest': '运行清单', 'behavior regressions': '交互回归', documentation: '文档',
+          'rendering and interaction': '界面与交互', 'shared state': '共享状态', 'runtime logic': '应用逻辑'};
+        return `<button type="button" id="agentFile-${esc(encodeURIComponent(path))}" class="agent-file" data-act="agentFile" data-path="${esc(paths.length ? path : '')}">${studioIcon('file')}<span>${esc(path)}${meta ? `<small>${esc(roles[meta.role] || meta.role)}${nonnegativeInt(meta.last_changed_round) ? ' · 第 ' + meta.last_changed_round + ' 轮修改' : ''}</small>` : ''}</span><small class="num">${kb(bytes(paths.length ? files[path] : w.spec.js.source))} KB</small>${studioIcon('chevron')}</button>`;
       }).join('')}</div>${agentChangesHtml(snapshot?.changeset)}`;
   } else if (S.agentTab === 'wiki') {
     const docs = Array.isArray(wiki?.documents) ? wiki.documents.filter(d => typeof d?.path === 'string').slice(0, 12) : [];
+    const contracts = Array.isArray(wiki?.contracts) ? wiki.contracts.filter(c =>
+      ['symbol', 'file', 'store'].includes(c?.kind) && typeof c.from === 'string' && typeof c.to === 'string' && nonnegativeInt(c.line)).slice(0, 24) : [];
     body = `${wiki ? `<div class="agent-wiki-head">${studioIcon('wiki')}<div><b>${esc(wiki.purpose || w.spec.title)}</b><small>Wiki · v${esc(wiki.revision)}${wiki.revision !== w.rev ? ' · 历史快照' : ''}</small></div></div>
-      ${docs.length ? `<div class="agent-documents">${docs.map(d => `<button type="button" class="agent-file" data-act="agentFile" data-path="${esc(d.path)}"${!Object.hasOwn(files || {}, d.path) ? ' disabled' : ''}>${studioIcon('file')}<span>${esc(d.path)}</span>${studioIcon('chevron')}</button>`).join('')}</div>` : '<p class="small agent-note">暂无项目笔记</p>'}` : `<div class="agent-empty">${studioIcon('wiki')}<span>尚无 Wiki 快照</span></div>`}
+      ${docs.length ? `<div class="agent-documents">${docs.map(d => `<button type="button" id="agentFile-${esc(encodeURIComponent(d.path))}" class="agent-file" data-act="agentFile" data-path="${esc(d.path)}"${!Object.hasOwn(files || {}, d.path) ? ' disabled' : ''}>${studioIcon('file')}<span>${esc(d.path)}</span>${studioIcon('chevron')}</button>`).join('')}</div>` : '<p class="small agent-note">暂无项目笔记</p>'}` : `<div class="agent-empty">${studioIcon('wiki')}<span>尚无 Wiki 快照</span></div>`}
+      ${contracts.length ? `<details class="agent-contracts"><summary id="agentContractsToggle">${contracts.length} 处文件关联</summary><ul>${contracts.map(c => `<li><span>${esc(c.from)}:${c.line}</span><span aria-hidden="true">→</span><span>${esc(c.to)}${c.kind === 'symbol' && typeof c.symbol === 'string' ? ' · ' + esc(c.symbol) : c.kind === 'store' ? ' · 存储关联' : ''}</span></li>`).join('')}</ul></details>` : ''}
       ${agentContextHtml(snapshot, busy)}`;
   } else if (S.agentTab === 'recovery') {
     body = `<div class="agent-checkpoint">${studioIcon('recovery')}<div><b>${w.last_green_rev ? '已验证版本 v' + w.last_green_rev : '还没有已验证版本'}</b><small>${green ? '当前版本已通过核验' : w.last_green_rev ? '当前草稿 v' + w.rev : '完成制作后保留恢复点'}</small></div></div>
@@ -1498,11 +1575,12 @@ function agentWorkspaceHtml() {
       <ol class="agent-events">${(Array.isArray(snapshot?.recovery) ? snapshot.recovery.filter(e => e && Object.hasOwn(RECOVERY_LABELS, e.kind)).slice(-12).reverse() : []).map(e => `<li>${studioIcon(e.kind === 'resumed' ? 'check' : 'recovery')}<span>${RECOVERY_LABELS[e.kind]}</span>${nonnegativeInt(e.round) ? `<small class="num">第 ${e.round} 轮</small>` : ''}</li>`).join('') || '<li class="small">暂无恢复记录</li>'}</ol>`;
   } else {
     body = agentPlanHtml(plan, true) || `<div class="agent-empty">${studioIcon('plan')}<span>${busy ? '正在整理计划' : '还没有制作计划'}</span></div>`;
+    body += agentFollowUpHtml(t);
   }
   const steps = Array.isArray(plan) ? plan.filter(s => typeof s?.title === 'string' && typeof s.verify_case === 'string' && ['pending', 'doing', 'done'].includes(s.status)).slice(0, 6) : [];
   const count = steps.length ? steps.filter(s => s.status === 'done').length + '/' + steps.length : '';
   return `<section class="agent-workspace" aria-label="Agent 制作记录">
-    <button type="button" class="agent-toggle" data-act="toggleAgent" aria-expanded="${S.agentOpen}" aria-controls="agentWorkspaceBody">
+    <button type="button" id="agentToggle" class="agent-toggle" data-act="toggleAgent" aria-expanded="${S.agentOpen}" aria-controls="agentWorkspaceBody">
       ${studioIcon('project')}<b>制作记录</b><span class="agent-state ${tone}"><i aria-hidden="true"></i>${state}</span><span class="agent-summary num">${nonnegativeInt(snapshot?.round) ? '第 ' + snapshot.round + ' 轮 · ' : ''}${count ? '计划 ' + count : 'v' + w.rev}</span>${studioIcon('chevron')}
     </button>
     <div id="agentWorkspaceBody"${S.agentOpen ? '' : ' hidden'}>
@@ -1519,18 +1597,30 @@ function renderAgentWorkspace() {
   if (mount.agentHtml === html) return;
   const focused = mount.contains(document.activeElement) ? document.activeElement?.id : null;
   const scroll = mount.querySelector('.agent-panel')?.scrollTop || 0;
+  const contractsOpen = mount.querySelector('.agent-contracts')?.open;
   mount.innerHTML = html;
   mount.agentHtml = html;
   if (focused) document.getElementById(focused)?.focus({preventScroll: true});
+  const contracts = mount.querySelector('.agent-contracts');
+  if (contracts && contractsOpen !== undefined) contracts.open = contractsOpen;
   const panel = mount.querySelector('.agent-panel');
   if (panel) panel.scrollTop = scroll;
+}
+
+// Switch only visibility: keep the VM, unsent prompt, editor and scroll positions alive.
+function setWorkspacePane(pane) {
+  if (!['create', 'preview'].includes(pane)) return;
+  S.mobilePane = pane;
+  const workspace = $('.workspace');
+  if (workspace) workspace.dataset.mobilePane = pane;
+  $$('[data-act="workspacePane"]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.pane === pane)));
 }
 
 function renderTimelineHtml() {
   const doneTasks = S.tasks.filter(t => t.id !== S.task?.id || !ACTIVE.includes(t.state));
   const busy = ACTIVE.includes(S.task?.state) || !!S.pendingMsg;
   if (!doneTasks.length && !S.pendingMsg) {
-    return `<p class="small">直接提问了解平台能力，或说出你想怎么改，AI 会在右侧预览屏实时呈现。</p>`;
+    return '';
   }
   const latestDone = doneTasks.at(-1);
   const items = doneTasks.slice(-12).map(t => {
@@ -1926,7 +2016,6 @@ function appHtml() {
   const w = S.work, j = w.spec.js, busy = ACTIVE.includes(S.task?.state);
   const tpl = templateMeta(j.gallery);
   const isRelay = S.relay?.enabled || resolveConnMode(j, tpl) === 'relay';
-  const chips = smartFollowupChips();
   const suggestions = nextSuggestions();
   const playtests = playtestCaseIds(w), replay = currentPlaytest();
   const recording = currentRecording();
@@ -1935,12 +2024,16 @@ function appHtml() {
 
   return `<main class="shell">
     ${topbarHtml()}
-    <div class="workspace">
-      <div class="ws-left">
+    <div class="workspace-switch" aria-label="工作区视图">
+      <div class="seg">${[['create', '制作', 'plan'], ['preview', '预览', 'screen']].map(([pane, label, icon]) => `<button type="button" data-act="workspacePane" data-pane="${pane}" aria-pressed="${S.mobilePane === pane}" aria-controls="${pane === 'create' ? 'creationPane' : 'previewPane'}">${studioIcon(icon)}${label}</button>`).join('')}</div><span class="small num">v${w.rev}</span>
+    </div>
+    <div class="workspace" data-mobile-pane="${S.mobilePane}">
+      <div class="ws-left" id="creationPane" role="region" aria-label="应用制作">
         <div class="app-head">
           <input class="title-input" id="title" aria-label="应用名称" value="${esc(w.spec.title)}" maxlength="100">
           <button type="button" class="btn solid" id="pushBtn" data-act="push">发布到设备</button>
         </div>
+        ${w.lineage ? lineageHtml(w.lineage) : ''}
 
         <div id="connBar">${dataBarHtml()}</div>
 
@@ -1965,17 +2058,17 @@ function appHtml() {
                 : '<button class="btn sm solid">发送</button>'}
             </div>
           </form>
-          ${!busy ? `<div class="prompt-chips">${suggestions.length
-            ? suggestions.map(text => `<button type="button" class="chip" data-act="suggest" data-prompt="${esc(text)}">${esc(text)}</button>`).join('')
-            : chips.map(c => `<button type="button" class="chip" data-act="hint" data-prompt="${esc(c.prompt)}"${c.voiceComp ? ' data-voice-comp="1"' : ''}>${esc(c.label)}</button>`).join('')}</div>` : ''}
+          ${!busy && suggestions.length ? `<div class="prompt-chips">${suggestions.map(text => `<button type="button" class="chip" data-act="suggest" data-prompt="${esc(text)}">${esc(text)}</button>`).join('')}</div>` : ''}
         </section>
       </div>
 
-      <div class="ws-right">
+      <div class="ws-right" id="previewPane" role="region" aria-label="设备预览">
+        <div class="mobile-preview-head"><b>${esc(w.spec.title)}</b><button type="button" class="btn solid" id="previewPushBtn" data-act="push">发布到设备</button></div>
         <div class="bezel">
           <div class="screen-well">
             <div class="playtest-surface">
               <canvas id="screen" class="eink preview-touch" width="400" height="300" aria-label="设备实时预览"></canvas>
+              <span id="adapterState" class="adapter-state" role="status" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 8a14 14 0 0 1 18 0M6 12a9 9 0 0 1 12 0M9 16a4 4 0 0 1 6 0m-3 4h.01M3 3l18 18"/></svg></span>
               <div id="playtestDirty" class="playtest-dirty" aria-hidden="true" ${dirtyStyle ? `style="${dirtyStyle}"` : 'hidden'}></div>
             </div>
           </div>
@@ -2091,11 +2184,17 @@ function renderLive() {
     log.textContent = S.error;
   }
   if (S.inspectorTab !== 'code') renderInspectorBody();
+  const adapterState = $('#adapterState');
+  if (adapterState) {
+    adapterState.hidden = !S.adapterState;
+    adapterState.title = S.adapterState === 'stale' ? '离线 · 显示上次数据' : '接口不可用';
+    adapterState.setAttribute('aria-label', adapterState.title);
+  }
 
   const on = recall('written')?.[S.work.id], dv = device(), pub = dv?.published?.work_id === S.work.id ? dv.published : null;
   const writtenEl = $('#written');
   if (writtenEl) {
-    writtenEl.textContent = S.config.dev_mode
+    writtenEl.textContent = S.config.dev_mode && (usb.device || !dv?.wifi)
       ? (on === S.work.rev ? `设备已装 v${on}` : on ? `设备是 v${on}` : '未写入设备')
       : !dv?.wifi
         ? '未绑定设备'
@@ -2107,9 +2206,9 @@ function renderLive() {
               ? `设备运行 v${pub.rev}`
               : `v${pub.rev} 等待同步`;
   }
-  const b = $('#pushBtn');
-  if (b) {
-    b.textContent = S.push || (aiBusy ? 'AI 制作中...' : S.config.dev_mode ? (usb.device ? '写入设备' : '连接并写入') : dv?.wifi ? '发布到设备' : '绑定并发布');
+  for (const b of [$('#pushBtn'), $('#previewPushBtn')].filter(Boolean)) {
+    b.textContent = S.push || (aiBusy ? 'AI 制作中...' : S.config.dev_mode && usb.device ? '写入设备' :
+      dv?.wifi ? '发布到设备' : S.config.dev_mode ? '连接并写入' : '绑定并发布');
     b.disabled = !!S.push || !!S.error || aiBusy;
   }
 }
@@ -2129,9 +2228,13 @@ function render() {
   // render() replaces the whole tree. Snapshot what the user would otherwise lose:
   // keyboard focus + caret, chat scroll position, and unsaved text in the source editor.
   const focused = document.activeElement;
-  const keep = !enter && focused && KEEP_FOCUS_IDS.includes(focused.id)
-    ? {id: focused.id, start: focused.selectionStart, end: focused.selectionEnd}
+  const agentFocused = !!focused && !!$('#agentMount')?.contains(focused);
+  const keep = !enter && focused && (KEEP_FOCUS_IDS.includes(focused.id) || agentFocused)
+    ? {id: focused.id, start: focused.selectionStart, end: focused.selectionEnd, agent: agentFocused}
     : null;
+  const oldAgentPanel = !enter && $('#agentPanel');
+  const agentTop = oldAgentPanel ? oldAgentPanel.scrollTop : null;
+  const contractsOpen = !enter ? $('.agent-contracts')?.open : undefined;
   const oldEd = $('#source');
   const draft = !enter && oldEd && !oldEd.readOnly && S.work && !S.work.spec.js.files && render.srcSeen === S.work.spec.js.source && oldEd.value !== render.srcSeen
     ? {value: oldEd.value, top: oldEd.scrollTop}
@@ -2159,10 +2262,14 @@ function render() {
     if (draft && ed) { ed.value = draft.value; ed.scrollTop = draft.top; }
     const chat = $('.chat-list');
     if (chat && chatTop !== null) chat.scrollTop = chatTop;
+    const contracts = $('.agent-contracts');
+    if (contracts && contractsOpen !== undefined) contracts.open = contractsOpen;
+    const agentPanel = $('#agentPanel');
+    if (agentPanel && agentTop !== null) agentPanel.scrollTop = agentTop;
   }
 
   if (keep) {
-    const el = document.getElementById(keep.id);
+    const el = document.getElementById(keep.id) || (keep.agent ? document.getElementById('agentTab-' + S.agentTab) : null);
     if (el && !el.disabled) {
       el.focus({preventScroll: true});
       try { if (keep.start != null) el.setSelectionRange(keep.start, keep.end); } catch {}
@@ -2198,17 +2305,21 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
+  workspacePane: b => setWorkspacePane(b.dataset.pane),
   toggleAgent: () => { S.agentOpen = !S.agentOpen; renderStream(); },
   agentTab: b => {
     if (!['plan', 'project', 'wiki', 'recovery'].includes(b.dataset.tab)) return;
     S.agentTab = b.dataset.tab;
     renderAgentWorkspace();
+    const panel = $('#agentPanel');
+    if (panel) panel.scrollTop = 0;
     document.getElementById('agentTab-' + S.agentTab)?.focus({preventScroll: true});
   },
   agentFile: b => {
     if (sourceDirty()) return tell('请先保存源码，再切换文件');
     const path = b.dataset.path;
     if (path && !Object.hasOwn(S.work?.spec.js.files || {}, path)) return;
+    setWorkspacePane('preview');
     S.inspectorFile = path;
     S.inspectorTab = 'code';
     S.openDet.code = true;
@@ -2502,6 +2613,28 @@ const ACTS = {
   },
 
   toggleSteps: () => { S.openSteps = !S.openSteps; renderStream(); },
+  stopFollowUp: async () => {
+    const task = currentAgentTask(), check = task?.agent_state?.follow_up;
+    if (task?.state !== 'completed' || check?.status !== 'pending' || check.target?.revision !== S.work?.rev || check.target?.work_id !== S.work?.id) return;
+    const updated = await api(`/ai/tasks/${encodeURIComponent(task.id)}/cancel`, 'POST', {});
+    if (currentAgentTask()?.id !== task.id) return;
+    stopFollow();
+    S.task = updated;
+    S.tasks = S.tasks.map(item => item.id === updated.id ? updated : item);
+    renderAgentWorkspace();
+  },
+  reviewFollowUp: () => {
+    const task = currentAgentTask(), check = task?.agent_state?.follow_up;
+    if (task?.state !== 'completed' || check?.status !== 'blocked' || check.target?.revision !== S.work?.rev ||
+        check.target?.work_id !== S.work?.id || check.proposal?.action !== 'review_repair' || check.proposal.requires_approval !== true) return;
+    const prompt = $('#prompt');
+    if (!prompt) return;
+    if (prompt.value.trim()) { tell('先发送或清空输入框中的内容'); return; }
+    setWorkspacePane('create');
+    prompt.value = `检查 v${check.target.revision} 的核验结果并修复问题`;
+    autoGrowPrompt(prompt);
+    prompt.focus();
+  },
   cancel: async () => {
     if (!S.task) return;
     S.cancelling = true;
