@@ -48,6 +48,46 @@ S.agentTab = 'plan';
 assert.doesNotThrow(agentWorkspaceHtml);
 assert.match(agentWorkspaceHtml(), /还没有制作计划/);
 
+S.task.agent_state = {
+  round: 5,
+  plan: [{title: '验收', verify_case: 'legacy', acceptance: '正文<不越界>', status: 'done'}],
+  context: {used_tokens: 3500, budget_tokens: 10000, compactions: 2, pinned: true},
+  project_wiki: {revision: 7, purpose: '<script>purpose</script>', documents: [{path: '<notes>.md'}, {path: 'removed.md'}]},
+  changeset: {base_rev: 7, revision: 8, status: 'rejected', files: [{path: '<main>.js', action: 'edit'}]},
+  checkpoint: {revision: 8, at: Date.now()},
+  recovery: [{round: 5, at: Date.now(), kind: 'model_retry', code: 'INTERNAL_RAW_VALUE'},
+    {round: 5, kind: '<script>unknown</script>'}, {round: 5, kind: 'constructor'}],
+};
+assert.match(agentWorkspaceHtml(), /正文&lt;不越界&gt;/);
+S.agentTab = 'wiki';
+html = agentWorkspaceHtml();
+assert.match(html, /&lt;script&gt;purpose&lt;\/script&gt;/);
+assert.match(html, /历史快照/);
+assert.match(html, /Wiki 已固定至上轮/);
+assert.match(html, /压缩 2 次/);
+assert.match(html, /约 35%/);
+assert.match(html, /value="3500" max="10000"/);
+assert.match(html, /data-path="removed.md" disabled/);
+S.work.project_wiki = {revision: 8, purpose: 'current wiki', documents: [], files: [
+  {path: 'main.js', role: 'code', last_changed_round: 4},
+]};
+assert.match(agentWorkspaceHtml(), /current wiki/);
+assert.doesNotMatch(agentWorkspaceHtml(), /历史快照/);
+S.agentTab = 'project';
+html = agentWorkspaceHtml();
+assert.match(html, /第 4 轮修改/);
+assert.match(html, /未应用/);
+assert.match(html, /&lt;main&gt;\.js/);
+S.agentTab = 'recovery';
+html = agentWorkspaceHtml();
+assert.match(html, /已保存 v8/);
+assert.match(html, /重试模型调用/);
+assert.doesNotMatch(html, /INTERNAL_RAW_VALUE|unknown|constructor/);
+S.task.agent_state.context.budget_tokens = 0;
+S.agentTab = 'wiki';
+assert.doesNotMatch(agentWorkspaceHtml(), /<progress/);
+S.agentTab = 'plan';
+
 const panel = {scrollTop: 51};
 let writes = 0, focused = 0;
 elements.set('#agentMount', {
