@@ -3,6 +3,7 @@ import {Note4Vm} from './vm.js?v=27';
 import {Note4USB} from './usb.js?v=23';
 import {showFlasher, flashApp, pickPort} from './flasher.js?v=23';
 import {CLIPBOARD_IMPORT, watchShareClipboard} from './share-reference.js';
+import {sdkPreamble} from './sdk-compat.js';
 import {createApiAdapter} from './api-adapter.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 
@@ -396,9 +397,11 @@ async function pump(q) {
     const index = line.indexOf(':');
     return [line.slice(0, index).trim(), line.slice(index + 1).trim()];
   }));
-  const {status: st, body, error} = await (previewRequest ??= createApiAdapter())({...q, headers});
+  const {status: st, body, error} = await (previewRequest ??= createApiAdapter())({...q, headers,
+    registered: S.view === 'app' && S.work?.spec.js?.conn_mode === 'public'});
   const note = ({'too-large': '响应超过 128KB 上限', 'timeout': '接口 15 秒内未响应',
-    'invalid-url': '接口地址无效', 'network': '浏览器跨域拦截或网络不通（真机联网不受跨域影响）'})[error] ?? '';
+    'invalid-url': '接口地址无效', 'unregistered-api': '未注册的公开接口', 'rate-limit': '接口调用过快',
+    'response-shape': '接口响应格式不符', 'network': '浏览器跨域拦截或网络不通（真机联网不受跨域影响）'})[error] ?? '';
   const ms = Math.round(performance.now() - started);
   if (S.view === 'app') {
     S.netLogs.unshift({at: Date.now(), key: q.key, method: q.method, url: q.url, status: st, bytes: bytes(body), ms, note});
@@ -467,9 +470,9 @@ async function run(keepStore, recording) {
   await attachFrames(j);
   if (S.work !== work || (recording && (!recording.active || currentRecording() !== recording))) return;
   vm.setClock(recording ? Date.UTC(2026, 0, 1) : undefined);
-  vm.onNet = recording ? null : q => pump(q);
+  vm.onNet = recording || j.conn_mode === 'local' ? null : q => pump(q);
   const preamble = buildPreamble(recording ? {...j, secret: undefined, relay_url: undefined} : j);
-  const code = vm.start(preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
+  const code = vm.start((j.sdk_abi == null ? '' : sdkPreamble(j.sdk_abi)) + preamble + j.source, store, j.refresh ?? 'fast', j.asset ? 64 : j.photos?.length ?? 0);
   if (!recording && S.recording?.stopping) S.recording.stopping = false;
   if (!recording) syncRecorderVoice();
   afterRun(code, '启动');
@@ -1686,16 +1689,33 @@ async function exportProjectBundle() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function importProjectBundle(file) {
-  if (!file) return;
-  if (file.size > 1024 * 1024) throw Error('工程文件过大（上限 1 MB）');
+async function importProjectBundle(input) {
+  if (!input) return;
   const view = S.view, workId = S.work?.id;
-  let raw, bundle;
-  try { raw = await file.text(); }
-  catch { throw Error('无法读取工程文件'); }
-  try { bundle = JSON.parse(raw); }
-  catch { throw Error('工程文件不是有效的 JSON'); }
-  const work = await api('/project-bundles', 'POST', {bundle});
+  let payload;
+  if (typeof input === 'string') payload = {source: input};
+  else {
+    const {name = '', size} = input;
+    if (size > 1024 * 1024) throw Error('工程文件过大（上限 1 MB）');
+    const title = name.replace(/\.(nd4a|js)$/i, '');
+    if (/\.nd4a$/i.test(name)) {
+      if (size > 73740) throw Error('ND4A 文件过大或包含资源');
+      const bytes = new Uint8Array(await input.arrayBuffer());
+      let raw = '';
+      for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      payload = {nd4a: btoa(raw), title};
+    } else {
+      let raw;
+      try { raw = await input.text(); }
+      catch { throw Error('无法读取工程文件'); }
+      if (/\.js$/i.test(name)) payload = {source: raw, title};
+      else {
+        try { payload = {bundle: JSON.parse(raw)}; }
+        catch { throw Error('工程文件不是有效的 JSON'); }
+      }
+    }
+  }
+  const work = await api('/project-bundles', 'POST', payload);
   if (S.view === view && S.work?.id === workId &&
       (!sourceDirty() || window.confirm('源码框中有未保存的修改，确定放弃修改切换作品吗？'))) {
     await openWork(work.id, work);
@@ -2756,6 +2776,24 @@ document.addEventListener('change', e => {
   }
   if (e.target.id !== 'title' || !e.target.value.trim()) return;
   guard(() => save(s => { s.title = e.target.value.trim(); }));
+});
+
+const importFile = file => /\.(?:nd4a|js|note4proj\.json)$/i.test(file?.name ?? '');
+const importSource = data => {
+  const text = data?.getData('text/plain');
+  return /\bfunction\s+on_start\s*\(/.test(text ?? '') ? text : '';
+};
+document.addEventListener('dragover', e => {
+  if (e.dataTransfer?.types.some(type => type === 'Files' || type === 'text/plain')) e.preventDefault();
+});
+for (const event of ['drop', 'paste']) document.addEventListener(event, e => {
+  const data = e.dataTransfer ?? e.clipboardData;
+  const file = Array.from(data?.files ?? []).find(importFile);
+  if (!file && (e.target.isContentEditable || e.target.closest?.('input,textarea'))) return;
+  const input = file || importSource(data);
+  if (!input) return;
+  e.preventDefault();
+  act('nav', null, () => importProjectBundle(input));
 });
 
 let kbEnterDown = false;

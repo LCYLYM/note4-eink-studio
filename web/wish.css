@@ -45,5 +45,7 @@ button[aria-pressed="true"]:hover,button.primary:hover{background:#384f42;color:
 .share-modal time{font-size:.85rem;color:#49564b}
 .share-modal input{min-width:0;flex:1}
 .share-modal img{display:block;width:min(180px,100%);margin-top:8px}
+.share-modal img.share-preview:not([hidden]){width:100%;height:auto;aspect-ratio:4/3;border:1px solid #a9b2a8;margin-bottom:12px}
+.share-modal img[hidden]{display:none}
 .share-modal video:not([hidden]){display:block;width:100%;max-height:220px;margin-top:8px}
 .share-close{position:absolute;right:14px;top:12px}

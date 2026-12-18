@@ -155,6 +155,15 @@ try {
     for (const signature of signatures) assert.ok(sdkPrompt.includes(namespace + '.' + signature));
   }
   console.log('ok SDK: capability discovery and Agent prompt use the VM SDK manifest');
+  const registeredApp = uiApp('ui.rect(20,20,50,30,0);net.request({key:"data",url:"https://api.github.com/repos/owner/repo"})',
+    'function on_key(){ui.present();}function on_net(){}');
+  registeredApp.js.conn_mode = 'public';
+  const fixture = {data: {status: 200, body: {full_name: 'owner/repo', stargazers_count: 5}}};
+  assert.equal((await runCheckDirect(registeredApp, fixture)).mock_net_tested, 1);
+  await assert.rejects(runCheckDirect(registeredApp, {data: {status: 200, body: {}}}), /Invalid fixture for github_repo/);
+  await assert.rejects(runCheckDirect({...registeredApp, js: {...registeredApp.js,
+    source: registeredApp.js.source.replace('api.github.com', 'example.invalid')}}, fixture), /Unregistered public API.*lookup_public_api/);
+  assert.ok(capabilities.public_adapters.every(adapter => sdkPrompt.includes(adapter.id)));
   const auth = {id: 'dev-user', works: null};
   const relayHint = '// RELAY_JSON: {"boxes":3,"label":"仓库"}';
   const relayFiles = {...files, 'state.js': '// padding\n'.repeat(9) + files['state.js'],

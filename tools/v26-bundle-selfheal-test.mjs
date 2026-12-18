@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -48,11 +49,11 @@ try {
       "export {runAgent} from './server/src/agent.ts';",
       "export {buildAgentRound, projectWiki, boundToolResult} from './server/src/agent-round.ts';",
       "export {checkRemovedGlobals} from './server/src/agent-symbols.ts';",
-      "export {defaults} from './server/src/compiler.ts';",
+      "export {defaults, compile} from './server/src/compiler.ts';",
     ].join('\n')}}),
     build({...opts, outfile: join(temp, 'vm-check-worker.mjs'), entryPoints: [join(root, 'server/src/vm-check-worker.ts')]}),
   ]);
-  const {Platform, runAgent, defaults, buildAgentRound, projectWiki, boundToolResult, checkRemovedGlobals} = await import(pathToFileURL(outfile));
+  const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkRemovedGlobals} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
   const auth = {id: 'dev-user', works: null};
   async function request(path, method = 'GET', body) {
@@ -77,6 +78,22 @@ try {
   assert.equal(bad.status, 400);
   assert.match(bad.body.error, /工程文件格式/);
   assert.equal(platform.owned('work', auth.id).length, 3);
+  const source = 'function on_start(){ui.clear(15);ui.rect(25,25,50,30,0);ui.refresh();}function on_key(){on_start();}';
+  const pasted = await request('/project-bundles', 'POST', {source});
+  assert.equal(pasted.status, 201, JSON.stringify(pasted.body));
+  assert.equal(pasted.body.spec.js.sdk_abi, 3);
+  assert.deepEqual(pasted.body.lineage, {kind: 'source', digest: createHash('sha256').update(source).digest('hex')});
+  const artifact = compile(pasted.body.spec, 'import-fixture');
+  assert.equal(artifact.manifest.sdk_abi, 3);
+  const dropped = await request('/project-bundles', 'POST', {nd4a: Buffer.from(artifact.bytes).toString('base64')});
+  assert.equal(dropped.status, 201, JSON.stringify(dropped.body));
+  assert.notEqual(dropped.body.spec.js.app_id, pasted.body.spec.js.app_id);
+  assert.equal(dropped.body.spec.js.source, source);
+  assert.deepEqual(dropped.body.lineage, {kind: 'nd4a', digest: createHash('sha256').update(artifact.bytes).digest('hex'), artifactId: pasted.body.spec.js.app_id});
+  const invalid = await request('/project-bundles', 'POST', {source: source.replace('ui.refresh()', 'ui["refreshh"]()')});
+  assert.equal(invalid.status, 400);
+  assert.match(invalid.body.error, /Unknown NOTE4 SDK API ui\.refreshh.*ui\.present|Unknown NOTE4 SDK API ui\.refreshh.*present\(mode\)/);
+  assert.equal((await request('/project-bundles', 'POST', {nd4a: 'TkQ0QQ=='})).status, 400);
   console.log('ok API: imports are independent new works, exports match owner snapshots, invalid bundles create nothing');
 
   const browserCode = await readFile(join(root, 'web/studio.js'), 'utf8');
