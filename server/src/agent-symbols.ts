@@ -1,6 +1,7 @@
 import {parse, type Node} from 'acorn';
 import {ancestor} from 'acorn-walk';
 import type {VirtualFiles} from '../../shared/unified-app/virtual-project.mjs';
+import type {AgentRepairDiagnostic} from './agent-state';
 
 type SymbolNode = Node & {name?: string};
 type Use = {name: string; line: number};
@@ -11,7 +12,7 @@ function inspect(text: string) {
     const program = parse(text, {ecmaVersion: 5, locations: true});
     const globals = new Set<string>();
     const locals = new Map<Node, Map<string, string | undefined>>();
-    const refs: (Use & {scopes: Node[]; called: boolean})[] = [];
+    const refs: (Use & {scopes: Node[]; called: boolean; start: number; end: number})[] = [];
     const paths: Use[] = [];
     const stores: StoreUse[] = [];
     const storeCalls: {arg: any; scopes: Node[]; direct: boolean; write: boolean; line: number}[] = [];
@@ -62,6 +63,7 @@ function inspect(text: string) {
       Identifier(node, _state, parents) {
         const parent = parents.at(-2);
         refs.push({name: node.name, line: node.loc?.start.line ?? 1, scopes: scopes(parents),
+          start: node.start, end: node.end,
           called: parent?.type === 'CallExpression' && (parent as any).callee === node});
       },
       Literal(node) {
@@ -92,7 +94,7 @@ function inspect(text: string) {
         arg?.type === 'Identifier' ? local ? local.get(arg.name) : arg.name : undefined;
       if (typeof name === 'string') stores.push({name, line, write, constant: arg.type === 'Identifier' && !local});
     }
-    return {globals, refs: refs.filter(ref => !ref.scopes.some(scope => locals.get(scope)?.has(ref.name))), paths, stores, constants};
+    return {globals, refs: refs.filter(ref => !localBinding(ref.name, ref.scopes)), paths, stores, constants, localBinding};
   } catch { return undefined; }
 }
 
@@ -176,26 +178,66 @@ export function wikiContracts(files: VirtualFiles) {
   }).slice(0, 24);
 }
 
+export class ProjectContractError extends Error {
+  code = 'PROJECT_CONTRACT';
+  constructor(message: string, readonly diagnostics: AgentRepairDiagnostic[]) { super(message); }
+}
+
 export function checkProjectContracts(before: VirtualFiles, after: VirtualFiles) {
   const previous = projectContracts(before);
   const next = projectContracts(after, before);
+  let message = '';
+  const diagnostics: AgentRepairDiagnostic[] = [];
+  const add = (item: AgentRepairDiagnostic, detail: string) => {
+    if (diagnostics.length === 8) return;
+    if (diagnostics.some(d => d.kind === item.kind && d.path === item.path && d.line === item.line &&
+      d.symbol === item.symbol && d.related_paths.join('/') === item.related_paths.join('/'))) return;
+    message ||= detail;
+    diagnostics.push(item);
+  };
   for (const {from, name, line, called} of next.unresolved) {
     const sources = previous.globals.get(name);
     if (sources) {
-      throw Error(from + ':' + line + ': still ' + (called ? 'calls' : 'references') +
+      add({kind: 'symbol', path: from, line, related_paths: sources, ...(name.length <= 64 ? {symbol: name} : {})},
+        from + ':' + line + ': still ' + (called ? 'calls' : 'references') +
         ' removed project symbol ' + name + ' from ' + sources.join(', ') + '; update all dependent files in this changeset.');
     }
   }
   for (const {kind, from, to, line} of next.contracts) {
     if (kind === 'file' && !Object.hasOwn(after, to)) {
-      throw Error(from + ':' + line + ': still references removed project file ' + to + '; update the path in this changeset.');
+      add({kind: 'file', path: from, line, related_paths: [to]},
+        from + ':' + line + ': still references removed project file ' + to + '; update the path in this changeset.');
     }
   }
   for (const {from, name, line} of next.readers) {
     const sources = previous.writers.get(name)?.filter(path => path !== from);
     if (sources?.length) {
-      throw Error(from + ':' + line + ': reads a store key no longer written by ' + sources.join(', ') +
+      add({kind: 'store', path: from, line, related_paths: sources},
+        from + ':' + line + ': reads a store key no longer written by ' + sources.join(', ') +
         '; coordinate the reader and writer (and preserve or migrate saved data).');
     }
   }
+  if (diagnostics.length) throw new ProjectContractError(message, diagnostics);
+}
+
+export function repairDirectCalls(before: VirtualFiles, renamed: VirtualFiles, owner: string, oldName: string, newName: string) {
+  const next = {...renamed};
+  let replacements = 0;
+  for (const path of Object.keys(before).filter(path => path.endsWith('.js')).sort()) {
+    const ast = inspect(before[path]);
+    if (!ast || ast.globals.has(newName) || ast.refs.some(ref => ref.name === newName) ||
+        (path !== owner && ast.globals.has(oldName))) return;
+    const refs = ast.refs.filter(ref => ref.name === oldName);
+    if (path === owner) {
+      if (!ast.globals.has(oldName) || refs.length || !inspect(renamed[path])?.globals.has(newName)) return;
+      continue;
+    }
+    if (refs.some(ref => !ref.called || ast.localBinding(newName, ref.scopes))) return;
+    replacements += refs.length;
+    if (replacements > 24) return;
+    for (const {start, end} of refs.sort((a, b) => b.start - a.start)) {
+      next[path] = next[path].slice(0, start) + newName + next[path].slice(end);
+    }
+  }
+  return replacements ? next : undefined;
 }

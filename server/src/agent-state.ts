@@ -36,6 +36,27 @@ export type AgentFollowUp = {
   proposal?: {action: 'review_repair'; requires_approval: true};
 };
 
+export type AgentRepairDiagnostic = {
+  kind: 'symbol' | 'file' | 'store';
+  path: string;
+  line: number;
+  related_paths: string[];
+  symbol?: string;
+};
+
+export type AgentRepair = {
+  proposal_id: string;
+  target: {work_id: string; revision: number};
+  status: 'guidance' | 'pending' | 'applied' | 'rejected' | 'stopped';
+  requires_approval: true;
+  files: AgentChangeset['files'];
+  diagnostics: AgentRepairDiagnostic[];
+  evidence: 'not_checked' | 'finish_gate_passed' | 'finish_gate_failed' | 'verification_unavailable';
+  proposed_at: number;
+  expires_at: number;
+  applied_revision?: number;
+};
+
 export type AgentState = {
   round: number;
   context?: {used_tokens: number; budget_tokens: number; compactions: number; pinned: boolean; deduped_tokens?: number};
@@ -46,6 +67,7 @@ export type AgentState = {
   checkpoint?: {revision: number; at: number};
   recovery: AgentRecoveryEvent[];
   follow_up?: AgentFollowUp;
+  repair?: AgentRepair;
 };
 
 export function appendAgentRecovery(state: AgentState, kind: AgentRecoveryEvent['kind'], round: number, code?: string) {

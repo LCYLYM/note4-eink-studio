@@ -18,6 +18,7 @@ adapters may omit it; keep the current UI fallback.
 | `checkpoint.{revision,at}` | Persisted work revision and Unix time in milliseconds. |
 | `recovery[]` | Latest recovery events, oldest first. An event is `{round,at,kind,code?}`; `code` is machine-readable, not display copy. |
 | `follow_up?` | Post-completion evidence for the exact saved `target.{work_id,revision,evidence,require_green}`. Includes `status` (`pending`, `verified`, `blocked`, `stopped`), `last_known`, `stop_when`, `observe_until`, and optional `next_check_at`, `checked_at`, and `proposal`. Timestamps are Unix milliseconds. |
+| `repair?` | A paused editing task's bounded contract repair: `proposal_id`, `target.{work_id,revision}`, `status` (`guidance`, `pending`, `applied`, `rejected`, `stopped`), `requires_approval:true`, `files[]` (path/action), `diagnostics[]`, `evidence`, `proposed_at`, `expires_at`, and optional `applied_revision`. Independent of `follow_up`. |
 
 Event kinds: `context_compacted`, `model_retry`, `tool_failed`,
 `changeset_rejected`, `changeset_rolled_back`, `interrupted`, `resumed`, and
@@ -43,9 +44,36 @@ at `next_check_at` and announce only materially new outcomes. Do not treat
 `pending` or a moved check time as a new progress message.
 
 The platform rechecks only the saved revision using fixture-only WASM/compile
-and, where relevant, its green marker. It stops on a confirmed outcome, a
+and, where relevant, its green marker. Task completion schedules the first
+check; temporary engine failures use bounded retry delays. It stops on a confirmed outcome, a
 replaced/cancelled/archived target, or the end of the five-minute local
 observation window. `POST /api/ai/tasks/:id/cancel` stops a pending check
 without cancelling the completed task. A `review_repair` proposal requires a
 new, explicit user request; the scheduler never edits, publishes, or performs
 external actions.
+
+## Contract repair
+
+Each diagnostic is `{kind,path,line,related_paths,symbol?}`. The kind is
+`symbol`, `file`, or `store`; paths and 1-based source lines are evidence
+for the affected reference. At most 12 files and eight diagnostics are public;
+no file contents or store keys are returned. Evidence is `not_checked`,
+`finish_gate_passed`, `finish_gate_failed`, or `verification_unavailable`.
+The server can prepare a candidate for one unambiguous identifier-only rename
+and its static direct callers. Other contract failures provide guidance; no
+replacement is guessed for ambiguous symbols, file paths or storage keys.
+
+Read the proposal via normal task GET/SSE. Only `pending` with
+`finish_gate_passed` is approvable. An explicit user decision sends
+`POST /api/ai/tasks/:id/repair/approve` or
+`POST /api/ai/tasks/:id/repair/reject` with `{"base_rev": N, "proposal_id": "..."}`
+(both must match the snapshot). Both return the normal task snapshot; stale or
+otherwise inapplicable decisions return HTTP 409. A `guidance` proposal has
+diagnostics only and can be dismissed, not automatically applied. An expired
+proposal is not actionable, even if the last snapshot still says `pending`.
+Approval reruns the isolated gate before saving one revision. The task stays
+`paused` with `repair.status: "applied"` and `applied_revision`; refresh the
+work explicitly and offer resume for any outstanding acceptance. Rejection
+leaves the task paused with `repair.status: "rejected"` and no work change.
+Never approve from a poll or an Agent tool. Existing `follow_up.proposal`
+remains advisory.
