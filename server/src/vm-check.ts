@@ -101,11 +101,8 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     const pixels = presented ? v.pixels(false) : previous;
     const eink = previous ? measureEinkFrame(previous, pixels, presented) : undefined;
     const changed = eink ? eink.changedPixelRatio > 0 : presented;
-    if (!pixels || !pixels.some(pixel => pixel !== pixels[0])) throw Error('Blank Playtest frame');
-    const expectedChange = step?.expect?.changed ?? (step?.type === 'net_mock' ? undefined : true);
-    if (expectedChange !== undefined && changed !== expectedChange) {
-      throw Error(expectedChange ? 'Frozen Playtest frame: expected screen change' : 'Unexpected Playtest screen change');
-    }
+    if (!pixels) throw Error('Blank Playtest frame');
+    const non_blank = pixels.some(pixel => pixel !== pixels[0]);
     previous = pixels;
     const frame_ms = callbackMs;
     invoke('on_playtest_state', () => v.playtestState());
@@ -116,13 +113,8 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
       try { state = JSON.parse(json); }
       catch { throw Error('on_playtest_state returned invalid JSON'); }
     }
-    for (const [key, value] of Object.entries(step?.expect?.state ?? {})) {
-      if (!state || !Object.hasOwn(state, key) || state[key] !== value) {
-        throw Error('Playtest state mismatch: ' + key);
-      }
-    }
     return {
-      elapsed_ms, changed, non_blank: true, frame_ms, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
+      elapsed_ms, changed, non_blank, frame_ms, estimated_device_ms: frame_ms * DEVICE_SLOWDOWN,
       memory: v.playtestMemory(), ...(json ? {state} : {}), ...(eink ? {eink} : {}),
       ...((step?.sketch ?? (!step || step.type === 'key' || step.type === 'touch')) ? {sketch: sketch(pixels)} : {}),
     };
@@ -132,6 +124,7 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
     v.setClock(PLAYTEST_EPOCH_MS);
     invoke('on_start', () => v.start(src, {}, spec.js.refresh ?? 'fast', spec.js.asset ? 64 : (spec.js.photos?.length ?? 0)));
     initial = frame();
+    if (!initial.non_blank) throw Error('Blank Playtest frame');
     for (const step of steps) {
       index++;
       callbackMs = 0;
@@ -156,7 +149,18 @@ function replay(v: Note4Vm, spec: any, steps: PlaytestStep[]) {
           invoke('on_net', () => v.net(key, response?.status ?? 0, body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body)));
         }
       } else if (v.netQueue.length > 8) throw Error('Playtest network queue exceeds eight pending requests');
-      evidence.push({index: index + 1, type: step.type, ...frame(step)});
+      const measured = frame(step);
+      evidence.push({index: index + 1, type: step.type, ...measured});
+      if (!measured.non_blank) throw Error('Blank Playtest frame');
+      const expectedChange = step.expect?.changed ?? (step.type === 'net_mock' ? undefined : true);
+      if (expectedChange !== undefined && measured.changed !== expectedChange) {
+        throw Error(expectedChange ? 'Frozen Playtest frame: expected screen change' : 'Unexpected Playtest screen change');
+      }
+      for (const [key, value] of Object.entries(step.expect?.state ?? {})) {
+        if (!measured.state || !Object.hasOwn(measured.state, key) || measured.state[key] !== value) {
+          throw Error('Playtest state mismatch: ' + key);
+        }
+      }
     }
     return {ok: true as const, initial, steps: evidence, einkSummary: summarizeEink(evidence.flatMap(step => step.eink ? [step.eink] : []))};
   } catch (e) {

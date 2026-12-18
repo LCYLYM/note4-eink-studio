@@ -94,6 +94,20 @@ try {
   assert.equal(realVm.playtestState(), 0);
   assert.equal(JSON.parse(realVm.playtestStateJson()).bestScore, 85);
   console.log('ok dungeon save: true WASM reload retains best floor and high score');
+  const failureSteps = [{type: 'key', key: 'ok'}, {type: 'key', key: 'ok'}];
+  for (const [expect, error] of [[{state: {keys: 99}}, 'Playtest state mismatch: keys'], [{changed: false}, 'Unexpected Playtest screen change']]) {
+    const failed = await platform.callTool('run_playtest', {work_id: work.id, base_rev: work.rev,
+      steps: [failureSteps[0], {...failureSteps[1], expect}, failureSteps[1]]}, auth);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.failed_step, 2);
+    assert.equal(failed.error, error);
+    assert.equal(failed.steps.length, 2);
+    assert.equal(failed.steps[1].state.keys, 1);
+    assert.ok(failed.steps[1].eink.dirtyRect && failed.steps[1].eink.changedPixelRatio > 0);
+    assert.equal(failed.steps[1].eink.refreshClass, 'partial');
+    assert.equal(failed.einkSummary.partialCount, 1);
+  }
+  console.log('ok failed replay: state and screen assertions retain the failing frame and count its refresh');
 
   platform.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
   const turns = [

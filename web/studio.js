@@ -1617,7 +1617,8 @@ async function replayPlaytest() {
     const result = await api(`/works/${encodeURIComponent(work.id)}/playtest`, 'POST', {base_rev: work.rev, case_id: caseId});
     if (result.revision !== replay.revision) throw Error('回放版本已更新，请重新运行');
     replay.result = result;
-    replay.selected = result.steps.findIndex(step => step.eink?.dirtyRect);
+    const failingIndex = result.steps.findIndex(step => step.index === result.failed_step);
+    replay.selected = failingIndex >= 0 ? failingIndex : result.steps.findIndex(step => step.eink?.dirtyRect);
   } catch (error) {
     replay.error = error.message;
   } finally {
