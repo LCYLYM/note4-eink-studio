@@ -19,6 +19,7 @@ const suites = [
   'v34-studio-device',
   'v35-studio-ecosystem',
   'v40-dual-target',
+  'v40-studio-targets',
 ];
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const results = suites.map(name => {

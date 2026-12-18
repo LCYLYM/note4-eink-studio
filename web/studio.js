@@ -9,6 +9,7 @@ import {createApiAdapter} from './api-adapter.js';
 import {createDevicePublisher} from './device-publish.js?v=2';
 import {createStudioEcosystem} from './studio-ecosystem.js?v=2';
 import {createStudioTargets} from './studio-targets.js?v=1';
+import {createTargetPackageImporter} from './studio-target-import.js?v=1';
 import {verifyPublishArtifact} from './device-transfer.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 
@@ -132,7 +133,7 @@ const S = {
 };
 
 const usb = new Note4USB();
-let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false, projectTargets;
+let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false, projectTargets, targetPackageImporter;
 let followUpTimer, followUpDeadlineTimer, repairExpiryTimer, followUpGeneration = 0, workOpenGeneration = 0;
 let devicePublisher;
 let heroStarting = false;
@@ -502,6 +503,7 @@ function animateLoop() {
   clearTimeout(tickTimer);
   const step = () => {
     if (!vm || S.recording?.active || S.recording?.stopping) return;
+    if (S.view === 'app' && (projectTargets?.usesTargetPublish || projectTargets?.state.compare)) return;
     const ms = vm.tickMs();
     if (ms && !document.hidden) {
       inAutoTick = true;
@@ -518,6 +520,7 @@ function animateLoop() {
 }
 
 function press(k) {
+  if (S.view === 'app' && (projectTargets?.usesTargetPublish || projectTargets?.state.compare)) return;
   if (!vm || S.recording?.stopping || (S.recording?.active && !currentRecording())) return;
   if (S.view === 'app') {
     if (k === 'wave' && !S.work?.spec.js.wave) return;
@@ -2070,6 +2073,7 @@ async function importProjectBundle(input) {
   }
   else {
     const {name = '', size} = input;
+    if (/\.zxa$/i.test(name)) return targetPackageImporter?.open(input);
     if (size > 1024 * 1024) throw Error('工程文件过大（上限 1 MB）');
     const title = name.replace(/\.(nd4a|js)$/i, '');
     if (/\.nd4a$/i.test(name)) {
@@ -2351,7 +2355,7 @@ function appHtml() {
               <div id="recorderMount">${recorderHtml(recording)}</div>
               <div id="playtestResults" aria-live="polite">${playtestResultsHtml(replay)}</div>
             </div></details>` : ''}
-          <details id="detSettings"${S.openDet.settings ? ' open' : ''}>
+          <details id="detSettings"${w.spec.unified_project ? ' hidden' : ''}${S.openDet.settings ? ' open' : ''}>
             <summary>应用设置</summary>
             <div class="quiet-body">
               <div class="setting-row"><span>兼容与联网</span><div class="ecosystem-links">
@@ -2458,6 +2462,7 @@ function renderLive() {
     b.disabled = !!S.push || (!projectTargets?.usesTargetPublish && !!S.error) || aiBusy;
   }
   projectTargets?.sync();
+  targetPackageImporter?.sync();
 }
 
 // True when the source editor holds text the user has not saved yet.
@@ -2506,6 +2511,7 @@ function render() {
     render.srcSeen = undefined;
     render.unifiedSeen = undefined;
     projectTargets?.sync();
+    targetPackageImporter?.sync();
     runHero(S.heroId, true).catch(() => {});
   } else {
     renderStream();
@@ -2534,6 +2540,7 @@ function render() {
       try { if (keep.start != null) el.setSelectionRange(keep.start, keep.end); } catch {}
     }
   }
+  projectTargets?.paint();
 }
 
 // ---- Actions & Event Delegation ----
@@ -2567,15 +2574,17 @@ const ACTS = {
   unifiedProject: async () => {
     if (sourceDirty()) return tell('请先保存源码草稿，再创建双代作品');
     const from = {view: S.view, work: S.work?.id, user: S.user?.id};
-    const {benchmarks} = await api('/benchmarks');
+    const {dual_target_starters = []} = await api('/benchmarks');
     if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty()) return;
-    const templates = benchmarks.filter(item => item.unified_project?.version === 1);
+    const templates = dual_target_starters.filter(item => item.unified_project?.version === 1);
     openModal('新建双代作品', templates.length ? templates.map(item => `<button type="button" class="btn" data-act="loadUnifiedProject" data-id="${esc(item.id)}">${esc(item.title)}</button>`).join('') + '<p class="small">一个工程，分别生成两个目标；未支持的生成器不会自动转换。</p>' : '<p>当前服务没有提供可用的统一工程起点。</p>');
   },
   loadUnifiedProject: async b => {
     if (sourceDirty()) return;
     const from = {view: S.view, work: S.work?.id, user: S.user?.id};
-    const data = await api('/benchmarks/' + encodeURIComponent(b.dataset.id));
+    const {dual_target_starters = []} = await api('/benchmarks');
+    const data = dual_target_starters.find(item => item.id === b.dataset.id);
+    if (!data) return;
     if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty() || !data.unified_project) return;
     const work = await api('/works', 'POST', {spec: {kind: 'js', title: data.title, js: {source: '', refresh: 'fast'}, unified_project: data.unified_project}});
     if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty()) return tell('双代作品已创建，当前草稿保留');
@@ -3462,7 +3471,10 @@ async function boot() {
   projectTargets = createStudioTargets({api: (...args) => api(...args), openModal,
     getContext: () => ({view: S.view, userId: S.user?.id, work: S.work, task: currentAgentTask(), devices: S.devices,
       dirty: sourceDirty(), busy: !!S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)}),
-    onSelection: () => { renderAgentWorkspace(); renderLive(); },
+    onSelection: () => { if (projectTargets.usesTargetPublish || projectTargets.state.compare) clearTimeout(tickTimer); else animateLoop(); renderAgentWorkspace(); renderLive(); },
+    download: (url, name) => { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }});
+  targetPackageImporter = createTargetPackageImporter({api: (...args) => api(...args), openModal,
+    getContext: () => ({view: S.view, userId: S.user?.id, work: S.work, dirty: sourceDirty(), busy: !!S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)}),
     download: (url, name) => { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }});
   // Independent reads go out together: first paint no longer waits for four sequential round-trips.
   const [, , taskList] = await Promise.all([loadWorks(), loadDevices().catch(() => {}), api('/ai/tasks')]);

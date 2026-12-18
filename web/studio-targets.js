@@ -111,7 +111,7 @@ const CHECK_NAMES = {source: '源文件', project: '统一工程', profile: '生
   artifact: '安装包', digest: '摘要', sdk: 'SDK', abi: 'ABI', preview: '预览回放', wasm: '浏览器执行', native: '实体设备',
   native_device: '实体设备', device: '目标设备', transport: '连接方式', size: '安装包大小', state: '状态兼容', revision: '修订版本'};
 function checksHtml(checks) {
-  return `<ul class="target-checks">${list(checks).map(check => `<li><span>${esc(CHECK_NAMES[check?.id] || '目标检查')}${check?.code ? `<small>${esc(check.code)}</small>` : ''}</span><b>${({pass: '通过', fail: '未通过', not_checked: '未验证'})[check?.status] || '未验证'}</b></li>`).join('') || '<li>暂无检查记录</li>'}</ul>`;
+  return `<ul class="target-checks">${list(checks).map(check => `<li><span>${esc(own(CHECK_NAMES, check?.id) ? CHECK_NAMES[check.id] : '目标检查')}${check?.code ? `<small>${esc(check.code)}</small>` : ''}</span><b>${({pass: '通过', fail: '未通过', not_checked: '未验证'})[check?.status] || '未验证'}</b></li>`).join('') || '<li>暂无检查记录</li>'}</ul>`;
 }
 const keyOf = context => JSON.stringify([context.view, context.userId, context.work?.id, context.work?.rev]);
 
@@ -143,8 +143,10 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
   function frameHtml(target, context) {
     const response = state.frames[target];
     const ready = validTargetPreview(response, context.work, target, origin);
+    const capability = list(state.cap?.v40?.targets).find(c => c?.target === target);
+    const reason = target === 'next-zxa' && !context.work.spec.unified_project ? 'WORK_TARGET_UNAVAILABLE' : !capability?.supported ? capability?.reason : state.records[target]?.preview?.reason || state.records[target]?.reason;
     return `<section class="target-frame"><div class="target-caption"><b>${STUDIO_TARGETS[target]}</b><span>${ready ? response.screen.width + ' × ' + response.screen.height + ' · 帧快照' : '暂无安装包预览'}</span></div>
-      ${ready ? `<div class="target-next-screen"><img src="${response.preview.image}" width="${response.screen.width}" height="${response.screen.height}" alt="${STUDIO_TARGETS[target]} 已保存版本的执行帧快照；非实时交互"></div>` : `<div class="target-empty">${icon('screen')}<p>${state.loading ? '正在读取目标状态…' : unavailableReason(state.records[target]?.reason || 'NO_BUILD')}</p>${state.selected !== target ? `<button type="button" class="btn sm" data-target-pick="${target}">查看 ${STUDIO_TARGETS[target]}</button>` : ''}</div>`}</section>`;
+      ${ready ? `<div class="target-next-screen"><img src="${response.preview.image}" width="${response.screen.width}" height="${response.screen.height}" alt="${STUDIO_TARGETS[target]} 已保存版本的执行帧快照；非实时交互"></div>` : `<div class="target-empty">${icon('screen')}<p>${state.loading ? '正在读取目标状态…' : unavailableReason(reason || 'NO_BUILD')}</p>${state.selected !== target ? `<button type="button" class="btn sm" data-target-pick="${target}">查看 ${STUDIO_TARGETS[target]}</button>` : ''}</div>`}</section>`;
   }
   function paint() {
     if (!current()) return;
@@ -190,6 +192,7 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
     const context = getContext(), next = keyOf(context);
     if (next === bound) { paint(); return; }
     const sameWork = bound && JSON.parse(bound)[2] === context.work?.id && JSON.parse(bound)[1] === context.userId;
+    if (doc.getElementById('targetDialogMount') && doc.getElementById('dialog')?.open) doc.getElementById('dialog').close();
     bound = next; const run = ++generation;
     modal = null; modalGeneration++; operationId++; clearTimer(expiryTimer);
     Object.assign(state, {records: {}, frames: {}, busy: false, loading: context.view === 'app', error: ''});
@@ -200,8 +203,9 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
   }
   function setSelection(target) {
     if (!own(STUDIO_TARGETS, target) || !current()) return;
+    if (modal && doc.getElementById('dialog')?.open) doc.getElementById('dialog').close();
     selectionGeneration++;
-    state.selected = target; modal = null; modalGeneration++; clearTimer(expiryTimer);
+    state.selected = target; state.error = ''; modal = null; modalGeneration++; clearTimer(expiryTimer);
     paint(); onSelection(target);
   }
   async function operation(target, fn) {
@@ -269,14 +273,14 @@ export function createStudioTargets({api, getContext, openModal, onSelection = (
       if (!current(run)) return;
       keepRecord(response, target);
       if (!validTargetPreview(response, getContext().work, target, origin)) {
-        delete state.frames[target]; state.error = unavailableReason(response.preview?.reason || 'PREVIEW_RUNTIME_UNAVAILABLE'); return;
+        delete state.frames[target]; state.error = response.preview?.status === 'unsupported' ? unavailableReason(response.preview.reason) : '预览与目标或安装包不匹配，未显示'; return;
       }
       state.frames[target] = response;
     });
   }
   async function act(name) {
     const target = modal?.target || state.selected;
-    if (name === 'compare') { state.compare = !state.compare; paint(); return; }
+    if (name === 'compare') { state.compare = !state.compare; paint(); onSelection(state.selected); return; }
     if (name === 'preview') return preview(target);
     if (name === 'evidence') return openDecision('evidence', target, state.records[target] || {work_id: getContext().work.id, rev: getContext().work.rev, target});
     if (name === 'download') {
