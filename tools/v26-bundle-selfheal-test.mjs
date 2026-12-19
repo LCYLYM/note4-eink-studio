@@ -60,6 +60,7 @@ try {
   const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkProjectContracts,
     prepareRenameRepair, inspectSdkMigration, sdkMigrationCandidate, checkJs} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
+  platform.inspectTargetState = undefined;
   const auth = {id: 'dev-user', works: null};
   async function request(path, method = 'GET', body) {
     const result = await platform.fetch(new Request('http://localhost/api' + path, {method,
@@ -362,6 +363,11 @@ try {
   assert.equal(first.state, 'completed', first.error);
   assert.equal(first.steps.find(step => step.tool === 'run_playtest').result.ok, true);
   assert.equal(platform.work(auth.id, initial.id).last_green_rev, firstRev);
+  assert.deepEqual(first.agent_state.targets, {
+    'note4-nd4a': {work_id: initial.id, rev: firstRev, target: 'note4-nd4a',
+      verification: 'verification_unavailable', last_green_rev: firstRev},
+    'next-zxa': {work_id: initial.id, rev: firstRev, target: 'next-zxa', verification: 'verification_unavailable'},
+  });
   const verified = platform.get('revision_gate', initial.id + ':' + firstRev + ':green');
   assert.match(verified.playtest_summary, /Playtest regressions passed: score/);
 
@@ -380,6 +386,8 @@ try {
   assert.equal(second.state, 'paused', second.error);
   assert.match(second.error, /Playtest regression score failed/);
   assert.equal(platform.work(auth.id, initial.id).last_green_rev, firstRev);
+  assert.deepEqual(second.agent_state.targets['note4-nd4a'].rollback, {source_rev: firstRev, requires_approval: true});
+  assert.equal(second.agent_state.targets['next-zxa'].rollback, undefined);
   assert.equal(platform.get('revision_gate', initial.id + ':' + brokenRev + ':green'), undefined);
   assert.deepEqual(platform.get('revision_gate', verified.id), verified);
 
@@ -624,6 +632,8 @@ try {
   assert.equal(atomic.agent_state.changeset.status, 'rolled_back');
   assert.equal(atomic.agent_state.checkpoint.revision, before + 2);
   assert.ok(atomic.agent_state.recovery.some(event => event.code === 'MALFORMED_RESPONSE'));
+  assert.deepEqual(atomic.agent_state.recovery.find(event => event.kind === 'changeset_rolled_back').target,
+    {work_id: coordinated.id, rev: before + 2, target: 'note4-nd4a'});
   const currentWiki = (await request('/works/' + coordinated.id)).body.project_wiki;
   assert.equal(currentWiki.last_green_rev, before + 2);
   assert.equal(currentWiki.files.find(file => file.path === 'logic.js').last_changed_round, 6);
@@ -991,6 +1001,11 @@ try {
   const longWork = observer.save(auth.id, {...coordinated.spec, js: {...coordinated.spec.js, files: {
     ...coordinated.spec.js.files, 'docs/log.md': Array.from({length: 100}, (_, i) => i + ':' + 'x'.repeat(142)).join('\n'),
   }}});
+  const setup = '检查项目约定：' + '原始需求'.repeat(100);
+  observer.inspectTargetState = async (work, target) => {
+    assert.equal(work.id, longWork.id);
+    return {work_id: work.id, target, rev: work.rev - 1, last_green_rev: work.rev, migration_token: 'private-fixture'};
+  };
   observer.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
   let previous;
   let rounds = 0;
@@ -1005,12 +1020,17 @@ try {
       rounds++;
       assert.match(anchor.project.project_md, changed ? /Preserve the shared painting API/ : /Keep painting/);
       assert.deepEqual(anchor.project.files.find(file => file.path === 'logic.js').symbols, ['paint']);
+      assert.equal(anchor.request, setup);
       for (let j = 0; j < payload.messages.length; j++) {
         for (const [k, call] of (payload.messages[j].tool_calls ?? []).entries()) {
           assert.equal(payload.messages[j + k + 1].tool_call_id, call.id);
         }
       }
       const rev = longWork.rev + Number(changed);
+      assert.deepEqual(anchor.targets['next-zxa'], {
+        work_id: longWork.id, rev, target: 'next-zxa', verification: 'verification_unavailable',
+      });
+      assert.equal(JSON.stringify(anchor).includes('private-fixture'), false);
       const message = i === 20 ? textTurn('已核实。') : !turn && i === 5
         ? toolTurn(taskId + i, 'edit_file', {work_id: longWork.id, base_rev: rev, path: 'project.md',
           old: 'Keep painting the same area.', new: 'Preserve the shared painting API.'})
@@ -1018,7 +1038,7 @@ try {
       return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
     };
     const task = {id: taskId, owner: auth.id, work_id: longWork.id, base_rev: longWork.rev + turn, state: 'queued',
-      message: '检查项目约定', steps: [], parent_id: previous?.id, context: previous?.context};
+      message: turn ? '继续检查项目约定' : setup, steps: [], parent_id: previous?.id, context: previous?.context};
     observer.put('task', task);
     await runAgent(observer, task, auth);
     assert.equal(task.state, 'completed', task.error);
@@ -1034,6 +1054,109 @@ try {
   }
   assert.equal(rounds, 42);
   assert.ok(compactions >= 20, 'expected many compactions; got ' + compactions);
+  const legacy = observer.work(auth.id, longWork.id);
+  const unified = {...legacy, id: 'v40-unified-fixture', spec: {...legacy.spec,
+    unified_project: {version: 1, profile: 'daily-counter/v1', definition: {}}}};
+  observer.put('work', unified);
+  let nextLevel = 'static', nextDigest = 'f'.repeat(64);
+  observer.inspectTargetState = async (work, target) => {
+    const key = {work_id: work.id, rev: work.rev, target};
+    const sha = 'a'.repeat(64);
+    return {...key,
+      capability: {target, sdk_version: '4.0.0', supported: true},
+      semantic_state: {schema_version: 1, digest: 'b'.repeat(64)},
+      build: {...key, artifact: {format: target === 'note4-nd4a' ? 'nd4a' : 'zxa', digest: sha, artifact_url: 'private-fixture'}},
+      evidence: {target, rev: work.rev, level: target === 'note4-nd4a' ? 'simulated' : nextLevel,
+        checks: [{id: 'keep-painting', status: 'pass', message: 'private-fixture'}],
+        digest: target === 'note4-nd4a' ? sha : nextDigest, recorded_at: 123},
+      ...(target === 'next-zxa' ? {last_green_rev: longWork.rev,
+        rollback: {source_rev: longWork.rev, requires_approval: true, token: 'private-fixture'}} : {})};
+  };
+  const latest = await observer.fetch(new Request('http://localhost/api/works/' + longWork.id));
+  assert.equal(latest.status, 200);
+  const current = (await latest.json()).project_wiki;
+  assert.equal(current.targets['next-zxa'].last_green_rev, undefined);
+  assert.equal(current.targets['next-zxa'].evidence, undefined);
+  assert.equal(current.targets['note4-nd4a'].last_green_rev, longWork.rev + 1);
+  assert.equal(current.targets['note4-nd4a'].evidence.level, 'simulated');
+  const mismatched = await observer.getProjectWiki(unified);
+  assert.equal(mismatched.targets['next-zxa'].evidence, undefined);
+  nextDigest = 'a'.repeat(64);
+  const exact = await observer.getProjectWiki(unified);
+  assert.equal(exact.targets['next-zxa'].evidence.level, 'static');
+  assert.deepEqual(exact.targets['next-zxa'].rollback, {source_rev: longWork.rev, requires_approval: true});
+  assert.equal(JSON.stringify(exact).includes('private-fixture'), false);
+  const unifiedRef = {work_id: unified.id, base_rev: unified.rev};
+  const unifiedTask = {id: 'v40-unified-plan', owner: auth.id, ...unifiedRef, state: 'queued',
+    message: '保留已共享的绘制要求', steps: [],
+    plan: [{id: 'prove-painting', title: '核验绘制', verify_case: 'keep-painting', status: 'doing'}]};
+  observer.put('task', unifiedTask);
+  observer.checkWork = async () => ({ok: true, revision: unified.rev,
+    js: {finish_gate_passed: true, regression_cases: ['keep-painting']}});
+  const verify = {id: 'prove-painting', action: 'verify', base_rev: unified.rev};
+  const plannedTurns = [
+    toolTurn('edit-generated', 'apply_changeset', {...unifiedRef,
+      changes: [{path: 'project.md', action: 'edit', old: 'Keep painting', new: 'Delete the shared model'}]}),
+    toolTurn('verify-static', 'plan_step', verify),
+    toolTurn('verify-executed', 'plan_step', verify),
+    textTurn('已核对本地执行证据，未验证真机。'),
+  ];
+  let pass = 0;
+  observer.router.complete = async (_scope, payload) => {
+    if (pass === 2) nextLevel = 'browser_wasm';
+    const frame = JSON.parse(payload.messages[1].content);
+    assert.equal(frame.targets['note4-nd4a'].evidence.level, 'simulated');
+    assert.equal(frame.targets['next-zxa'].semantic_state.digest, 'b'.repeat(64));
+    return {data: {choices: [{message: plannedTurns[pass++]}]}, route: {known_tokens: 0, request_attempts: 1}};
+  };
+  await runAgent(observer, unifiedTask, auth);
+  assert.equal(unifiedTask.state, 'completed', unifiedTask.error);
+  assert.equal(pass, plannedTurns.length);
+  assert.match(unifiedTask.steps[0].result.error, /generated target source is read-only/);
+  assert.match(unifiedTask.steps[1].result.error, /exact-revision execution evidence/);
+  assert.equal(unifiedTask.agent_state.plan[0].verified_rev, unified.rev);
+  assert.deepEqual(unifiedTask.agent_state.plan[0].verified_targets, [
+    {work_id: unified.id, rev: unified.rev, target: 'note4-nd4a'},
+    {work_id: unified.id, rev: unified.rev, target: 'next-zxa', digest: 'a'.repeat(64)},
+  ]);
+  assert.equal(unifiedTask.agent_state.targets['next-zxa'].evidence.level, 'browser_wasm');
+  assert.equal(observer.work(auth.id, unified.id).rev, unified.rev);
+  const replayCase = 'daily-counter.undo';
+  const inspectFixture = observer.inspectTargetState;
+  let incompleteReplay = true;
+  observer.inspectTargetState = async (...args) => {
+    const inspection = await inspectFixture(...args);
+    inspection.evidence.checks.push({id: replayCase, status: 'pass'});
+    if (args[1] === 'next-zxa' && incompleteReplay) {
+      inspection.evidence.checks.push({id: 'daily-counter.readable-content', status: 'not_checked'});
+      inspection.reason = 'CHECKS_BLOCKED';
+    }
+    return inspection;
+  };
+  const replayTask = {id: 'v40-replay-plan', owner: auth.id, ...unifiedRef, state: 'queued',
+    message: '核验统一工程回放', steps: []};
+  observer.put('task', replayTask);
+  const replayTurns = [
+    toolTurn('plan-replay', 'plan', {steps: [{id: 'undo', title: '核验撤销', verify_case: replayCase}]}),
+    toolTurn('start-replay', 'plan_step', {id: 'undo', action: 'start', base_rev: unified.rev}),
+    toolTurn('verify-incomplete-replay', 'plan_step', {id: 'undo', action: 'verify', base_rev: unified.rev}),
+    toolTurn('verify-replay', 'plan_step', {id: 'undo', action: 'verify', base_rev: unified.rev}),
+    textTurn('已核对回放，未验证真机。'),
+  ];
+  observer.router.complete = async () => {
+    if (replayTurns.length === 2) {
+      assert.equal(replayTask.agent_state.targets['next-zxa'].checks_blocked, true);
+      assert.equal(replayTask.plan[0].status, 'doing');
+      incompleteReplay = false;
+    }
+    return {data: {choices: [{message: replayTurns.shift()}]}, route: {known_tokens: 0, request_attempts: 1}};
+  };
+  await runAgent(observer, replayTask, auth);
+  assert.equal(replayTask.state, 'completed', replayTask.error);
+  assert.match(replayTask.steps[2].result.error, /incomplete replay checks/);
+  assert.deepEqual(replayTask.agent_state.plan[0].verified_targets, ['note4-nd4a', 'next-zxa'].map(target =>
+    ({work_id: unified.id, rev: unified.rev, target, digest: 'a'.repeat(64)})));
+  console.log('ok V4.0 Agent: exact target and artifact identity, no cross-target proof, shared acceptance waits for Next execution');
   console.log('ok Agent long session: 42 rounds across tasks, at least 20 compactions; fresh wiki and file attribution stay pinned');
   console.log('V2.6 PASS: virtual project bundles, Studio import/export and Agent self-healing.');
 } finally {

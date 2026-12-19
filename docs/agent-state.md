@@ -106,3 +106,54 @@ work explicitly and offer resume for any outstanding acceptance. Rejection
 leaves the task paused with `repair.status: "rejected"` and no work change.
 Never approve from a poll or an Agent tool. Existing `follow_up.proposal`
 remains advisory.
+
+## V4.0 target-scoped verification and recovery
+
+`task.agent_state.targets` and `work.project_wiki.targets` are optional maps
+keyed by `note4-nd4a` and `next-zxa`. Every entry includes
+`{work_id, rev, target}`. Only join an entry to the exact selected work
+and revision. The map covers at most the two known targets. A missing entry
+means the Agent did not report that target, not that the target passed.
+The entry's `verification` is `reported` when the shared inspector
+returned a matching target snapshot, or `verification_unavailable` when
+the hook is absent, fails, or returns mismatched coordinates. `reported`
+alone does not mean any check passed.
+
+The optional `capability` reports build support independently from proof,
+omitting toolchain details. Build and execution `evidence` uses the canonical
+[`v40-dual-target-api.md`](v40-dual-target-api.md) shape:
+`{target, rev, level, checks, digest, recorded_at}`, retrieved by
+`{work_id, rev, target}`. Agent/Wiki only copies the proof when it matches
+the selected build's full key and artifact digest. It includes at most 32
+checks with bounded IDs/status/codes, no free-text diagnostics, artifact URLs
+or device authority. Use the SDK target routes for full build records and
+delivery status. Match all three coordinates, not just the revision.
+`static`, `simulated` and `browser_wasm` are never `native_device` evidence.
+Do not infer build or device evidence from Agent checkpoint or recovery metadata.
+
+Opted-in unified works may carry `semantic_state: {schema_version, digest}`
+from the shared inspector, not a copy of model data or private runtime state.
+Their one plan uses the exact same named acceptance case on both targets,
+including namespaced replay IDs such as `daily-counter.undo`. The NOTE4
+Finish Gate still runs. NOTE4 can prove a case through a local Playtest or
+an exact-artifact execution replay. Next must prove it through execution,
+and both reports must agree on the semantic-state identity. The inspector's
+`CHECKS_BLOCKED` appears as `checks_blocked: true` next to matching evidence:
+a failed or incomplete required replay blocks acceptance even if the plan's
+named case passed. Static/package checks do not satisfy it. Verified
+unified plan steps add `verified_targets` (up to two exact target keys);
+each target verified through replay includes its artifact `digest`.
+If the artifact changes at the same revision, the old proof is historical,
+not verification of the replacement build. The Agent never edits generated target sources or opts
+an ES5 project into the unified model; make model changes through Studio.
+
+Each Agent target entry may include `last_green_rev` (the target's last known
+good **local check**, not a device receipt), `migration` (the revision-bound
+SDK migration record summary), and `rollback: {source_rev, requires_approval:true}`
+(a historical candidate, not an executable decision or a publish receipt).
+Scoped entries in `task.agent_state.recovery` include
+`target: {work_id, rev, target}`. Unscoped events concern the conversation
+only. Existing V3.x gate, follow-up, repair, migration and last-green fields
+remain compatible and apply only to the legacy NOTE4 path; never use them
+to populate Next evidence or approve a Next rollback. The Agent adds no
+device authority, build credentials, raw source, or confirmation tokens.

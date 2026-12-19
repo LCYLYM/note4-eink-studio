@@ -6,10 +6,15 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-async function replay() {
+async function replay(snapshot, checkGoalRange) {
   const {readZxa} = await import('/sdk/zxa.js');
+  const {matchesCounterText} = await import('/counter-glyphs.mjs');
+  const {hasWhiteGaps, hasWhiteMargins, matchNumberLine, matchesCupGauge} = await import('/counter-presentation.mjs');
+  const font = new Uint8Array(await (await fetch('/counter-font')).arrayBuffer());
   const abi = await import('/sdk/app-abi.js');
-  const {ids, startTime, scenario, expected} = await (await fetch('/fixture')).json();
+  const {ids, startTime, scenario, expected} = snapshot
+    ? {startTime: Date.UTC(2026, 11, 17, 15, 59)}
+    : await (await fetch('/fixture')).json();
   const {CALL_OFFSETS: off, RESOURCE_OPS, ABI_VERSION, CALL_SIZE, RX_BYTES, TX_BYTES, PIXEL_BYTES, PIXEL_BLOCKS} = abi;
   const events = {start: 0, close: 3, tick: 4, reply: 5, key: 7};
   const keys = {up: 1, down: 2, ok: 3};
@@ -20,6 +25,28 @@ async function replay() {
   const frames = [];
   const report = [];
   let now;
+  const pixel = (frame, x, y) => (frame[y * stride + (x >> 2)] >> (6 - (x & 3) * 2)) & 3;
+  const expect = (frame, str, x, y, scale, fg = 0, bg = 3) => !!frame && matchesCounterText(font,
+    (px, py) => pixel(frame, px, py), str, x, y, scale, fg, bg);
+  const countText = (frame, count, target) => !!frame && matchNumberLine(
+    (x, y) => pixel(frame, x, y), count + ' / ' + target, 32, 178, 3, true);
+  const cups = (frame, count, target) => !!frame && matchesCupGauge(
+    (x, y) => pixel(frame, x, y), count, target, 32, 290, 416, 60, 3);
+  const readable = (frame, labels, actions, count, target, focus) =>
+    !!frame && hasWhiteMargins((x, y) => pixel(frame, x, y), width, height, 32, 40, 756, 3) &&
+    hasWhiteGaps((x, y) => pixel(frame, x, y), 32, 416, 3,
+      [[88, 106], [108, 134], [166, 178], [242, 250], [282, 290], [350, 359], [391, 404], [406, 424]]) &&
+    expect(frame, labels[0], 32, 40, 3) && expect(frame, labels[1], 32, 134, 2) &&
+    countText(frame, count, target) &&
+    expect(frame, labels[2], 32, 250, 2) && (!labels[3] || expect(frame, labels[3], 32, 359, 2)) &&
+    actions.length > 0 &&
+    actions.every((label, i) => {
+      const y = 424 + i * 68, selected = i === focus;
+      return pixel(frame, 32, y) === (selected ? 0 : 3) &&
+        pixel(frame, 447, y + 59) === (selected ? 0 : 1) &&
+        hasWhiteGaps((x, y) => pixel(frame, x, y), 32, 416, 3, [[y + 60, y + 68]]) &&
+        expect(frame, label, 78, y + 14, 2, selected ? 3 : 0, selected ? 0 : 3);
+    });
 
   function check(value, message) {
     if (!value) throw new Error(message);
@@ -28,6 +55,11 @@ async function replay() {
     message + ': ' + JSON.stringify({actual, want}));
   const hash = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
     .map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const pack = pixels => {
+    let binary = '';
+    for (let i = 0; i < pixels.length; i += 8192) binary += String.fromCharCode(...pixels.subarray(i, i + 8192));
+    return btoa(binary);
+  };
 
   function state(bytes) {
     check(bytes?.length === 696 && decoder.decode(bytes.subarray(0, 4)) === 'WTR1', 'Invalid state file');
@@ -96,6 +128,7 @@ async function replay() {
         arg2: get(r + 28), bytes: call.slice(off.tx + offset, off.tx + offset + length)};
     };
     return {
+      pixels: () => pixels,
       drive(event) {
         const prior = frameId;
         let request = callback(events[event] ?? events.key, keys[event]);
@@ -146,6 +179,94 @@ async function replay() {
     };
   }
 
+  if (snapshot) {
+    const response = await fetch('/packages/snapshot');
+    check(response.ok, 'Package not found');
+    const bytes = await response.arrayBuffer();
+    const pkg = await readZxa(new File([bytes], 'snapshot.zxa'));
+    now = startTime;
+    const player = session(await WebAssembly.instantiate(pkg.module), pkg);
+    const pixels = player.drive('start');
+    const checks = [];
+    const goalFrames = {};
+    const asset = pkg.assets.find(item => item.path === 'water-tracker.ink')?.content;
+    if (asset) {
+      const operations = [];
+      const labels = [], actions = [];
+      let offset = 14;
+      const label = () => {
+        const length = asset[offset++];
+        const result = decoder.decode(asset.subarray(offset, offset + length));
+        offset += length;
+        return result;
+      };
+      for (let i = 0; i < 4; i++) labels.push(label());
+      for (let i = 0; i < asset[13]; i++) {
+        operations.push(asset[offset]);
+        offset += 3;
+        actions.push(label());
+      }
+      const observe = () => state(files.get(pkg.info.id)?.bytes);
+      const header = new DataView(asset.buffer, asset.byteOffset);
+      const target = header.getUint16(4, true);
+      const coldState = checkGoalRange && files.get(pkg.info.id).bytes.slice();
+      const record = (id, test) => {
+        try { checks.push({id, status: test() ? 'pass' : 'fail'}); }
+        catch { checks.push({id, status: 'fail'}); }
+      };
+      record('daily-counter.cold-start', () => observe().count === 0 && observe().params.dailyTarget === target);
+      let focus = 0;
+      const tap = index => {
+        for (let steps = 0; focus !== index && steps < operations.length; steps++) {
+          player.drive('down');
+          focus = (focus + 1) % operations.length;
+        }
+        player.drive('ok');
+      };
+      const increment = operations.indexOf(1), undo = operations.indexOf(2);
+      let incrementPixels, undoPixels;
+      if (increment !== -1) record('daily-counter.increment', () => {
+        tap(increment);
+        incrementPixels = player.pixels();
+        return observe().count === 1 && observe().undoStack[0] === 0;
+      });
+      if (increment !== -1 && undo !== -1) record('daily-counter.undo', () => {
+        tap(undo);
+        undoPixels = player.pixels();
+        return observe().count === 0 && observe().undoStack.length === 0;
+      });
+      record('daily-counter.readable-content', () => readable(pixels, labels, actions, 0, target, 0) &&
+        (increment === -1 || readable(incrementPixels, labels, actions, 1, target, increment)) &&
+        (undo === -1 || increment === -1 || readable(undoPixels, labels, actions, 0, target, undo)));
+      if (increment !== -1 && undo !== -1) record('daily-counter.visible-count-change', () =>
+        countText(pixels, 0, target) && countText(incrementPixels, 1, target) && countText(undoPixels, 0, target) &&
+        cups(pixels, 0, target) && cups(incrementPixels, 1, target) && cups(undoPixels, 0, target));
+      if (checkGoalRange) {
+        const min = header.getUint16(6, true), max = header.getUint16(8, true);
+        const capture = async (n, target, save) => {
+          const bytes = coldState.slice(), state = new DataView(bytes.buffer);
+          state.setUint16(10, n, true);
+          state.setUint16(12, target, true);
+          files.set(pkg.info.id, {bytes, writes: 0});
+          const app = session(await WebAssembly.instantiate(pkg.module), pkg);
+          app.drive('start');
+          const focus = actions.length - 1;
+          for (let i = 0; i < focus; i++) app.drive('down');
+          const frame = app.pixels();
+          check(readable(frame, labels, actions, n, target, focus) && cups(frame, n, target),
+            'Next goal-range frame failed: ' + n + ' / ' + target);
+          if (save) goalFrames[n + '-of-' + target] = pack(frame);
+        };
+        for (let goal = min; goal <= max; goal++) await capture(0, goal, [min, 8, 9, max].includes(goal));
+        await capture(max, max, true);
+        if (max < 999) await capture(999, max, true);
+      }
+    }
+    const target = pkg.info.targets.find(item => item.series === 'note' && item.model === 'zectrix-note');
+    return {digest: await hash(bytes), wasm_sha256: pkg.info.sha256[target.simulator], packed_frame: pack(pixels), checks,
+      ...(checkGoalRange ? {goalFrames} : {})};
+  }
+
   for (const [variant, id] of Object.entries(ids)) {
     const packages = {};
     for (const version of [1, 2]) {
@@ -153,7 +274,8 @@ async function replay() {
       const bytes = await (await fetch('/packages/' + name)).arrayBuffer();
       const pkg = await readZxa(new File([bytes], name + '.zxa'));
       check(pkg.info.id === id && pkg.info.version_code === version && pkg.info.heap_bytes === 262144, 'Wrong package ' + name);
-      equal(pkg.assets.map(asset => asset.path), variant === 'A' ? ['water-tracker.ink'] : [], 'Package assets');
+      equal(pkg.assets.map(asset => asset.path).sort(), variant === 'A' ?
+        ['INTER-OFL.txt', 'water-tracker.ink'] : ['INTER-OFL.txt'], 'Package assets');
       packages[version] = pkg;
       report.push('load ' + name + ': ' + pkg.sha256 + ' (' + bytes.byteLength + ' B)');
     }
@@ -174,16 +296,12 @@ async function replay() {
         check(appId === 'water-tracker', 'Unexpected M2 fixture app ID');
         equal(state(record.bytes), logicalState, variant + ' ' + name + ' state');
         equal(record.writes, snapshot.writes, variant + ' ' + name + ' writes');
-        const {focus, count, target} = snapshot.display;
-        const pixel = (x, y) => pixels[y * stride + (x >> 2)] >> (6 - 2 * (x & 3)) & 3;
+        const {focus, count, target, labels} = snapshot.display;
+        check(readable(pixels, labels.slice(0, 4), labels.slice(4), count, target, focus), 'Missing displayed text');
         for (let action = 0; action < 5; action++) {
-          equal(pixel(240, Math.ceil(height * (410 + action * 95) / 1000)), action === focus ? 0 : 3, 'Focus pixel');
+          equal(pixel(pixels, 240, 444 + action * 68), action === focus ? 0 : 3, 'Focus pixel');
         }
-        const progress = Math.floor(620 * Math.min(count, target) / target);
-        for (const x of [100, 125, 150, 240, 385]) {
-          const dx = Math.floor(1000 * x / width);
-          equal(pixel(x, 244), dx >= 805 || dx < 190 + progress ? 0 : 3, 'Progress pixel');
-        }
+        check(cups(pixels, count, target), 'Wrong cup outlines or fill');
         const digest = await hash(pixels);
         if (variant === 'A') frames[index] = digest;
         else equal(digest, frames[index], variant + ' ' + name + ' packed frame');
@@ -201,9 +319,9 @@ async function replay() {
   return report;
 }
 
-const [sdk, artifacts, chrome] = process.argv.slice(2);
-if (!sdk || !artifacts || !chrome) throw new Error('Usage: node tools/m3-replay-wasm.mjs SDK_ROOT ARTIFACT_ROOT CHROME_BIN');
-const fixture = execFileSync(process.execPath, [fileURLToPath(new URL('./m3-run-host.mjs', import.meta.url)),
+const [sdk, artifacts, chrome, snapshot, mode] = process.argv.slice(2);
+if (!sdk || !artifacts || !chrome) throw new Error('Usage: node tools/m3-replay-wasm.mjs SDK_ROOT ARTIFACT_ROOT CHROME_BIN [SNAPSHOT_ZXA]');
+const fixture = snapshot ? null : execFileSync(process.execPath, [fileURLToPath(new URL('./m3-run-host.mjs', import.meta.url)),
   '--wasm-fixture']);
 const paths = new Map(['zxa.js', 'app-abi.js', 'app-preview-wasm.js'].map(name =>
   ['/sdk/' + name, [join(sdk, 'docs/note/simulator', name), 'text/javascript']]));
@@ -211,9 +329,15 @@ for (const variant of ['A', 'B', 'C']) for (const version of [1, 2]) {
   const dir = variant + '-v' + version;
   paths.set('/packages/' + dir, [join(artifacts, dir, 'build/note_app.zxa'), 'application/octet-stream']);
 }
+if (snapshot) paths.set('/packages/snapshot', [snapshot, 'application/octet-stream']);
+paths.set('/counter-glyphs.mjs', [fileURLToPath(new URL('./m3-counter-glyphs.mjs', import.meta.url)), 'text/javascript']);
+for (const name of ['counter-presentation.mjs', 'counter-display.mjs']) {
+  paths.set('/' + name, [fileURLToPath(new URL('../shared/unified-app/' + name, import.meta.url)), 'text/javascript']);
+}
+paths.set('/counter-font', [fileURLToPath(new URL('../firmware/main/js_font16.bin', import.meta.url)), 'application/octet-stream']);
 const server = createServer(async (request, response) => {
   if (request.url === '/') return response.writeHead(200, {'Content-Type': 'text/html'}).end('<meta charset="utf-8">');
-  if (request.url === '/fixture') return response.writeHead(200, {'Content-Type': 'application/json'}).end(fixture);
+  if (request.url === '/fixture' && fixture) return response.writeHead(200, {'Content-Type': 'application/json'}).end(fixture);
   if (!paths.has(request.url)) return response.writeHead(404).end();
   const [path, type] = paths.get(request.url);
   try {
@@ -265,9 +389,10 @@ try {
   onLoad = loaded.resolve;
   await send('Page.navigate', {url: 'http://127.0.0.1:' + server.address().port});
   await loaded.promise;
-  const result = await send('Runtime.evaluate', {expression: '(' + replay + ')()', awaitPromise: true, returnByValue: true});
+  const result = await send('Runtime.evaluate', {expression: '(' + replay + ')(' + Boolean(snapshot) + ',' +
+    (mode === '--goal-range') + ')', awaitPromise: true, returnByValue: true});
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception.description);
-  console.log(result.result.value.join('\n'));
+  console.log(snapshot ? JSON.stringify(result.result.value) : result.result.value.join('\n'));
 } finally {
   socket?.close();
   server.close();

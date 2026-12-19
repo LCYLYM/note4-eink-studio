@@ -7,6 +7,9 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {encode} from '../server/node_modules/fast-png/lib/index.js';
 import sdk from '../web/note4-sdk.json' with {type: 'json'};
+import {qualityProject, resolveNamedRows, checkQualityViews, legacyQualitySource, nextQualityData, resolveRoomGrid} from '../shared/unified-app/quality-project.mjs';
+import {displayGlyphs} from '../shared/unified-app/counter-display.mjs';
+import {fixtures, views} from './dual-quality-fixtures.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
@@ -55,6 +58,55 @@ try {
     readFileSync(join(repo, 'firmware/main/js_font16.bin')), 300, readFileSync(join(repo, 'firmware/main/js_fonts_aa.bin')));
   const helpers = api.JS_LAYOUT_RECIPES.split('\n').filter(line => line.startsWith('function ')).join('\n');
   if (stage && !live && repo === resolve(here)) {
+    for (const {rows} of Object.values(fixtures)) assert.deepEqual(qualityProject(rows), rows);
+    for (const [name, {rows, ids}] of Object.entries(fixtures)) {
+      const named = Object.fromEntries(rows.map(([title, value, ...keys], i) => [ids[i], [title, value, ...keys.map(k => ids[k])]]).reverse());
+      assert.deepEqual(resolveNamedRows(named, ids), rows);
+      named[ids[0]][2] = 'missing';
+      assert.throws(() => resolveNamedRows(named, ids), /name a state/);
+      assert.deepEqual(checkQualityViews(rows, views[name]), views[name]);
+    }
+    const badView = structuredClone(views.cockpit);
+    const asciiFont = readFileSync(join(here, 'firmware/main/zectrix_ascii_font_8x16.h'), 'utf8');
+    const nextData = nextQualityData(fixtures.water.rows, views.water, asciiFont, {ids: ['drop', 'plus'], paths: [[[1,1,2,2]]]});
+    assert.ok(nextData.includes(displayGlyphs['8'][1].match(/../g).map(byte => '0x' + byte).join(',')));
+    assert.match(nextData, /text_font\[\]\[16\].*\n\{0x0000,0x0000,0x4000/);
+    badView[0][4] = '>';
+    assert.throws(() => checkQualityViews(fixtures.cockpit.rows, badView), /SDK pictogram/);
+    badView[0][4] = 'clock';
+    badView[0][2] = 101;
+    assert.throws(() => checkQualityViews(fixtures.cockpit.rows, badView), /gauge/);
+    assert.throws(() => qualityProject([['Start', '0', 0, 1, 0], ['One', '1', 1, 2, 1],
+      ['Two', '2', 1, 2, 2]]), /back to state 0/);
+    assert.throws(() => qualityProject([['Start', '0', 0, 1, 0], ['One', '1', 0, 1, 3]]), /existing state/);
+    const {rows: roomRows, rooms, grid} = fixtures.game;
+    assert.deepEqual(resolveRoomGrid(grid, roomRows, rooms).map(view => view[2]), [1, 5, 9, 6]);
+    assert.throws(() => resolveRoomGrid(['#A##', '#B#T', '#C##'], roomRows, rooms), /share an edge/);
+    assert.throws(() => resolveRoomGrid(['####', 'ABC#', '#T##'], roomRows, rooms), /one cell down/);
+    assert.throws(() => resolveRoomGrid(['#A##', '#BT#', '#A##'], roomRows, rooms), /exactly once/);
+    const changedPlace = roomRows.map((row, i) => i === 1 ? ['Room B', ...row.slice(1)] : row);
+    assert.throws(() => resolveRoomGrid(grid, changedPlace, rooms), /same place title/);
+    const noOpen = roomRows.map((row, i) => i === 1 ? [...row.slice(0, 4), i] : row);
+    assert.throws(() => resolveRoomGrid(grid, noOpen, rooms), /open adjacent treasure/);
+    const wrongIcon = structuredClone(views.game);
+    wrongIcon[1][6] = 'next';
+    assert.throws(() => checkQualityViews(roomRows, wrongIcon), /invalid room view/);
+    const titleStems = title => {
+      const rows = roomRows.map(row => [title, ...row.slice(1)]);
+      assert.equal(vm.start(legacyQualitySource(rows, views.game, api.APP_UI_SOURCE), {}, 'clear'), 0, vm.log());
+      const pixels = vm.pixels(false);
+      return Math.max(...Array.from({length: 20}, (_, y) => {
+        let stems = 0, previous = false;
+        for (let x = 66; x < 86; x++) {
+          const ink = pixels[(17+y)*400+x] < 8;
+          if (ink && !previous) stems++;
+          previous = ink;
+        }
+        return stems;
+      }));
+    };
+    assert.equal(titleStems('m'), 3, 'lowercase m in the NOTE4 title must show three stems');
+    assert.equal(titleStems('n'), 2, 'lowercase n in the NOTE4 title must show two stems');
     const long = '很长的远程标题 '.repeat(60);
     const adapters = [
       ['repo', 'public', 'https://api.github.com/repos/owner/repo', 'full_name', {full_name: long, stargazers_count: 4}, {full_name: '', stargazers_count: 0}],
@@ -103,6 +155,10 @@ try {
           error.fix_hints?.[0]?.code === 'SDK_UNSUPPORTED_ABI');
         const unknown = {...spec, js: {...spec.js, files: {...spec.js.files, 'ui.js': source + '\nfunction future(){ui.futureDraw();}'}}};
         await assert.rejects(api.runCheckDirect(unknown), error => error.fix_hints?.[0]?.subject === 'ui.futureDraw');
+        const missingHelper = {...spec, js: {...spec.js, files: {...spec.js.files,
+          'ui.js': 'function on_start(){label(16,16,368,"Title",0,false);}'} }};
+        await assert.rejects(api.runCheckDirect(missingHelper), error =>
+          error.fix_hints?.[0]?.code === 'JS_UNDEFINED_HELPER' && error.fix_hints[0].subject === 'label');
       }
     }
     console.log('ok adapter quality: three public adapters and relay pass 13-step WASM regressions; long-text overflow, malformed stale fixtures and unsupported SDK fail with repair hints');
@@ -182,7 +238,8 @@ try {
 
   if (interactions && !live) {
     const sdk = await platform.callTool('get_ui_kit', {}, auth);
-    assert.equal(sdk.icons.length, 11);
+    assert.equal(sdk.icons.length, repo === resolve(here) ? 14 : 11);
+    if (repo === resolve(here)) for (const icon of ['gauge', 'chest', 'restart']) assert.ok(sdk.icons.includes(icon));
     assert.equal(sdk.components.length, 6);
     const layoutSpec = layout('计时', 'display_lg');
     const second = {...structuredClone(layoutSpec.screens[0]), id: 'detail'};

@@ -15,5 +15,5 @@ export function generateLegacyShim(app, runtimeVersion = '2.0.0') {
   validateRuntime(app, 'note4-legacy', runtimeVersion);
   const source = declarationFrameSource(app);
   checkLegacySource(source);
-  return { source, refresh: 'fast', appId: createHash('sha256').update(app.id).digest('hex').slice(0, 8) };
+  return { source, refresh: 'gray', appId: createHash('sha256').update(app.id).digest('hex').slice(0, 8) };
 }

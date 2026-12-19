@@ -224,6 +224,7 @@ terminalElements.set('#root', {set innerHTML(value) {
 const {render: renderTerminal} = runInNewContext(
   source.slice(source.indexOf('const KEEP_FOCUS_IDS'), source.indexOf('// ---- Actions & Event Delegation ----')) + '\n({render});',
   {S: {view: 'app', agentTab: 'recovery', work: {id: 'one', spec: {js: {source: 'var x = 1;'}}}},
+    projectTargets: null, targetPackageImporter: null,
     document: terminalDoc, $: selector => terminalElements.get(selector), requestAnimationFrame() {},
     appHtml: () => '<main>completed task</main>', renderStream() {}, renderInspectorBody() {}, renderLive() {}, paint() {}, autoGrowPrompt() {}});
 renderTerminal.at = 'appone';

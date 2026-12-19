@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { Note4Vm } from '../web/vm.js';
 import { STATE_KEY, checkLegacySource, generateLegacyShim } from '../shared/unified-app/es5-shim-generator.mjs';
+import { matchNumberLine, matchesCupGauge } from '../shared/unified-app/counter-presentation.mjs';
 import { createUnifiedRuntime } from '../shared/unified-app/runtime.mjs';
 import { validateApp } from '../shared/unified-app/validate.mjs';
 import v1 from '../shared/unified-app/water-tracker-v1.json' with { type: 'json' };
@@ -106,16 +107,16 @@ function verify(expected, focus, version = 1) {
     ],
   });
   assert.deepEqual(screen.text.map(x => [x.y, x.text, x.gray]), [
-    [8, header, 0], [41, '今日杯数', 0], [64, expected.count + ' / ' + target, 0],
-    [102, '饮水进度', 0], [135, hint, 0],
-    ...labels.map((label, i) => [158 + i * 28, label, i === focus ? 15 : 0]),
+    [8, header, 0], [38, '今日杯数', 0], [110, '饮水进度', 0], [158, hint, 0],
+    ...labels.map((label, i) => [181 + i * 22, label, i === focus ? 15 : 0]),
   ]);
-  assert.deepEqual(screen.rect.filter(rect => rect.y >= 154), [
-    { x: 10, y: 154 + 28 * focus, width: 380, height: 26, gray: 0 },
+  assert.deepEqual(screen.rect.filter(rect => rect.y >= 179), [
+    { x: 10, y: 179 + 22 * focus, width: 380, height: 20, gray: 0 },
   ]);
-  const progress = Math.floor(380 * Math.min(expected.count, target) / target);
-  assert.deepEqual(screen.rect.filter(rect => rect.y === 122 && rect.gray === 0).map(rect => rect.width),
-    progress ? [progress] : []);
+  const sandboxPixels = new Uint8Array(400 * 300).fill(15);
+  for (const { x, y, width, height, gray } of screen.rect) {
+    for (let row = y; row < y + height; row++) sandboxPixels.fill(gray, row * 400 + x, row * 400 + x + width);
+  }
   const raw = legacyKv.get(STATE_KEY);
   assert.deepEqual(JSON.parse(raw), expected);
   assert.equal(local.get('water-tracker'), raw);
@@ -124,6 +125,11 @@ function verify(expected, focus, version = 1) {
   const pixels = wasm.pixels(false);
   assert.equal(pixels.length, 400 * 300);
   assert.ok(pixels.includes(0) && pixels.includes(15), 'WASM has ink and paper');
+  for (const [renderer, frame] of [['ES5 sandbox', sandboxPixels], ['NOTE4 WASM', pixels]]) {
+    const pixel = (x, y) => frame[y * 400 + x];
+    assert.ok(matchNumberLine(pixel, expected.count + ' / ' + target, 10, 58, 15), renderer + ': displayed count and target');
+    assert.ok(matchesCupGauge(pixel, expected.count, target, 10, 130, 380, 24, 15), renderer + ': cup outlines and fill');
+  }
   return pixels;
 }
 

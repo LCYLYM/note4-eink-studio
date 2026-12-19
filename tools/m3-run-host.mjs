@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createUnifiedRuntime } from '../shared/unified-app/runtime.mjs';
 import { validateApp } from '../shared/unified-app/validate.mjs';
+import { glyphAt } from './m3-counter-glyphs.mjs';
+import { displayGlyphs, displayNotice } from '../shared/unified-app/counter-display.mjs';
 import v1 from '../shared/unified-app/water-tracker-v1.json' with { type: 'json' };
 import v2 from '../shared/unified-app/water-tracker-v2.json' with { type: 'json' };
 
@@ -20,12 +23,11 @@ const run = (program, args, options) => execFileSync(program, args, { encoding: 
 function profile(app) {
   validateApp(app);
   const { targetParam, utcOffsetMinutes, historyLimit } = app.stateSchema;
-  assert.deepEqual(Object.keys(app.params), ['dailyTarget']);
-  assert.equal(targetParam, 'dailyTarget');
+  assert.deepEqual(Object.keys(app.params), [targetParam]);
   const text = type => app.components.find(c => c.type === type);
   const labels = [text('header').text, text('metric').label, text('progress').label, text('text')?.text ?? ''];
   const items = text('actionList').items.map(({ action, label }) => ({ label, ...app.actions[action] }));
-  return { utcOffsetMinutes, historyLimit, param: app.params[targetParam], labels, items };
+  return { utcOffsetMinutes, historyLimit, targetParam, param: app.params[targetParam], labels, items };
 }
 function inkDefinition(app) {
   const { utcOffsetMinutes, historyLimit, param, labels, items } = profile(app);
@@ -48,9 +50,9 @@ function inkDefinition(app) {
   })]);
 }
 function nativeConstants(app) {
-  const { utcOffsetMinutes, historyLimit, param, labels, items } = profile(app);
+  const { utcOffsetMinutes, historyLimit, targetParam, param, labels, items } = profile(app);
   assert.deepEqual(items.map(({ op, delta }) => delta ?? op), ['increment', 'undo', 1, -1, 'save']);
-  assert.ok(items.filter(item => item.op === 'setParam').every(item => item.param === 'dailyTarget'));
+  assert.ok(items.filter(item => item.op === 'setParam').every(item => item.param === targetParam));
   const [header, metric, progress, hint] = labels.map(value => JSON.stringify(value));
   return [
     'enum { WATER_INITIAL = ' + param.default + ', WATER_TARGET_MIN = ' + param.min +
@@ -62,7 +64,25 @@ function nativeConstants(app) {
     '};', '',
   ].join('\n');
 }
-function materialize(variant, app, includeDir, assetDir) {
+function materialize(variant, app, includeDir, assetDir, glyphApps = [app]) {
+  const font = readFileSync(join(root, 'firmware/main/js_font16.bin'));
+  const chars = new Set(glyphApps.map(definition => {
+    const {labels, items} = profile(definition);
+    return labels.join('') + items.map(item => item.label).join('');
+  }).join(''));
+  const glyphs = [...chars].map(char => {
+    const code = char.codePointAt(0), glyph = glyphAt(font, code);
+    assert.ok(glyph?.length === 32 && (char.trim() === '' || glyph.some(Boolean)), 'Unsupported display glyph: ' + char);
+    return '{' + code + ',{' + [...glyph].join(',') + '}}';
+  });
+  writeFileSync(join(includeDir, 'water-glyphs.inc'),
+    'static const struct { uint32_t code; uint8_t rows[32]; } water_glyphs[] = {\n' + glyphs.join(',\n') + '\n};\n');
+  const display = [...'0123456789/ '].map(char => {
+    const [advance, hex] = displayGlyphs[char];
+    return '{' + advance + ',{' + [...Buffer.from(hex, 'hex')].join(',') + '}}';
+  });
+  writeFileSync(join(includeDir, 'water-display.inc'),
+    'static const struct { uint8_t advance, pixels[816]; } display[] = {\n' + display.join(',\n') + '\n};\n');
   if (variant === 'C') writeFileSync(join(includeDir, 'water-native.inc'), nativeConstants(app));
   else {
     const binary = inkDefinition(app);
@@ -74,9 +94,18 @@ function materialize(variant, app, includeDir, assetDir) {
 function implementation(variant) {
   return ['water-store.c', 'preview.c', ...(variant === 'C' ? [] : ['ink-player.c']), variants[variant] + '/app.c'];
 }
-function sdkProject(variant, version, path) {
-  assert.ok(Object.hasOwn(variants, variant) && ['1', '2'].includes(version) && path,
-    'usage: --prepare-sdk A|B|C 1|2 <new-project-directory-outside-repo>');
+export function nextGeneratorRevision() {
+  const hash = createHash('sha256');
+  for (const file of [fileURLToPath(import.meta.url), join(root, 'tools/m3-counter-glyphs.mjs'),
+    join(root, 'shared/unified-app/counter-display.mjs'),
+    join(root, 'firmware/main/js_font16.bin'), ...['water.h', 'preview.h', 'ink-player.h', 'sdk-entry.c',
+      ...implementation('A')].map(name => join(source, name))]) {
+    hash.update(createHash('sha256').update(readFileSync(file)).digest());
+  }
+  return hash.digest('hex');
+}
+export function prepareSdkProject(variant, app, path, glyphApps) {
+  assert.ok(Object.hasOwn(variants, variant) && path);
   const output = resolve(path);
   const actual = join(realpathSync(dirname(output)), relative(dirname(output), output));
   const repo = realpathSync(root);
@@ -90,11 +119,11 @@ function sdkProject(variant, version, path) {
     ...(variant === 'C' ? [] : ['ink-player.h'])]) {
     cpSync(join(source, file), join(src, file.endsWith('/app.c') ? 'app.c' : file));
   }
-  materialize(variant, version === '1' ? v1 : v2, src, assets);
+  materialize(variant, app, src, assets, glyphApps);
+  writeFileSync(join(assets, 'INTER-OFL.txt'), displayNotice);
   writeFileSync(join(actual, 'note-app.json'), JSON.stringify({
     source_dirs: ['src'], include_dirs: ['src'], heap_bytes: limits.defaultHeap, wasm_stack_bytes: 32768,
   }, null, 2) + '\n');
-  console.log('Prepared %s v%s (%s), no SDK files copied.', variant, version, ids[variant]);
 }
 
 const startTime = Date.UTC(2026, 11, 17, 15, 59);
@@ -143,7 +172,7 @@ function staticSize(path) {
 }
 function build(variant, version, dir) {
   mkdirSync(dir);
-  materialize(variant, version === 1 ? v1 : v2, dir, dir);
+  materialize(variant, version === 1 ? v1 : v2, dir, dir, variant === 'A' ? [v1, v2] : undefined);
   const driver = join(dir, 'water');
   const objects = implementation(variant).map((file, i) => {
     const output = join(dir, 'app-' + i + '.o');
@@ -233,12 +262,25 @@ function compare() {
     writeFileSync(invalidAsset, Buffer.from('INK1'));
     assert.deepEqual(native({ ...packages.A[0], asset: invalidAsset }, sharedDisk, event('start'), 'reject'), ['rejected']);
 
+    const titleAsset = join(scratch, 'title.ink');
+    const titleFrame = title => {
+      const app = structuredClone(v1);
+      app.components.find(block => block.type === 'header').text = title;
+      writeFileSync(titleAsset, inkDefinition(app));
+      return native({ ...packages.A[0], asset: titleAsset }, sharedDisk, event('start'))[0].pixels;
+    };
+    for (const length of [9, 18]) {
+      const prefix = '喝'.repeat(length - 1);
+      assert.notEqual(titleFrame(prefix + '水'), titleFrame(prefix + '录'), 'last title glyph at length ' + length);
+    }
+    console.log('ok Next title: frame includes the final glyph at 9 and 18 Chinese characters');
+
     let index = 0;
     scenario.forEach(({ name, steps }, i) => {
       index += steps.filter(key => key !== 'close').length;
       const { state, display } = expected[index - 1];
       console.log('ok %s %s: A/B/C = M2, %d / %d, focus %d, history %d',
-        String(i + 1).padStart(2, '0'), name, state.count, state.params.dailyTarget, display.focus, state.history.length);
+        String(i + 1).padStart(2, '0'), name, state.count, display.target, display.focus, state.history.length);
     });
     console.log('ok bounds: isolated app IDs, no network port, rejected corrupt state/asset, failed writes leave state unchanged, heap released');
     console.log('Limits: file I/O 2048 B; default/max heap %d/%d B; .zxa %d B (not measured)',
@@ -262,8 +304,14 @@ function compare() {
   }
 }
 
-const [mode, ...args] = process.argv.slice(2);
-if (mode === '--prepare-sdk') sdkProject(...args);
-else if (mode === '--wasm-fixture' && !args.length) console.log(JSON.stringify({ids, startTime, scenario, expected: reference()}));
-else if (mode === undefined) compare();
-else throw new Error('Expected no arguments, --wasm-fixture, or --prepare-sdk A|B|C 1|2 <new-project-directory>');
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const [mode, ...args] = process.argv.slice(2);
+  if (mode === '--prepare-sdk') {
+    const [variant, version, path] = args;
+    assert.ok(['1', '2'].includes(version));
+    prepareSdkProject(variant, version === '1' ? v1 : v2, path, variant === 'A' ? [v1, v2] : undefined);
+    console.log('Prepared %s v%s (%s), no SDK files copied.', variant, version, ids[variant]);
+  } else if (mode === '--wasm-fixture' && !args.length) console.log(JSON.stringify({ids, startTime, scenario, expected: reference()}));
+  else if (mode === undefined) compare();
+  else throw new Error('Expected no arguments, --wasm-fixture, or --prepare-sdk A|B|C 1|2 <new-project-directory>');
+}

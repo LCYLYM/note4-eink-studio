@@ -8,6 +8,9 @@ import {lineageHtml} from './lineage.js?v=2';
 import {createApiAdapter} from './api-adapter.js';
 import {createDevicePublisher} from './device-publish.js?v=2';
 import {createStudioEcosystem} from './studio-ecosystem.js?v=2';
+import {createStudioTargets, unifiedStarterSpec} from './studio-targets.js?v=6';
+import {createTargetPackageImporter} from './studio-target-import.js?v=3';
+import {createQualityExamples} from './studio-quality-examples.js?v=2';
 import {verifyPublishArtifact} from './device-transfer.js';
 import {openVoiceCredDialog, runSimulatorVoiceTurn, setSimLed, readLocalVoiceCred, clearLocalVoiceCred, verifyLocalVoiceCred, createSimHardwareVoice, interruptSimulatorVoice, voiceCredHeaders, syncVoiceCredOverUsb} from './voice-ui.js?v=43';
 
@@ -131,7 +134,7 @@ const S = {
 };
 
 const usb = new Note4USB();
-let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false;
+let vm, tickTimer, elapsedTimer, pollTimer, taskES = null, frameCache, inAutoTick = false, projectTargets, targetPackageImporter, qualityExamples;
 let followUpTimer, followUpDeadlineTimer, repairExpiryTimer, followUpGeneration = 0, workOpenGeneration = 0;
 let devicePublisher;
 let heroStarting = false;
@@ -154,13 +157,14 @@ function autoGrowPrompt(el = $('#prompt')) {
 const API_TIMEOUT_MS = 90000;
 async function api(path, method = 'GET', body) {
   const extra = path.startsWith('/ai-cred') || path.startsWith('/ai/tasks') ? voiceCredHeaders() : {};
+  const timeout = /\/targets\/(?:note4-nd4a|next-zxa)\/build$/.test(path) ? 260000 : API_TIMEOUT_MS;
   let r;
   try {
     r = await fetch('/api' + path, {
       method,
       headers: body === undefined ? extra : {'Content-Type': 'application/json', ...extra},
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(API_TIMEOUT_MS) : undefined,
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeout) : undefined,
     });
   } catch (e) {
     const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError';
@@ -501,6 +505,7 @@ function animateLoop() {
   clearTimeout(tickTimer);
   const step = () => {
     if (!vm || S.recording?.active || S.recording?.stopping) return;
+    if (S.view === 'app' && (projectTargets?.usesTargetPublish || projectTargets?.state.compare)) return;
     const ms = vm.tickMs();
     if (ms && !document.hidden) {
       inAutoTick = true;
@@ -517,6 +522,7 @@ function animateLoop() {
 }
 
 function press(k) {
+  if (S.view === 'app' && (projectTargets?.usesTargetPublish || projectTargets?.state.compare)) return;
   if (!vm || S.recording?.stopping || (S.recording?.active && !currentRecording())) return;
   if (S.view === 'app') {
     if (k === 'wave' && !S.work?.spec.js.wave) return;
@@ -1176,7 +1182,7 @@ async function publish() {
       dirty: sourceDirty(), error: S.error, busy: !!S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)})});
   return devicePublisher.open();
 }
-async function push() { return publish(); }
+async function push() { return projectTargets?.usesTargetPublish ? projectTargets.runPrimary() : publish(); }
 let ecosystem;
 function studioEcosystem() {
   return ecosystem ||= createStudioEcosystem({api: (...args) => api(...args), openModal,
@@ -1481,8 +1487,8 @@ function homeHtml() {
         <span class="small num">${(S.templates ?? []).length} 款模板，点开即可改装</span>
       </div>
       <div class="filter-row">
-        <button type="button" class="btn sm" data-act="benchmarks">复杂应用示例</button>
-        <button type="button" class="btn sm" data-act="chooseProjectBundle">导入工程</button>
+        <button type="button" class="btn sm" data-act="benchmarks">示例</button>
+        <button type="button" class="btn sm" data-act="chooseProjectBundle">导入工程</button><button type="button" class="btn sm" data-act="loadUnifiedProject" data-id="water-tracker-dual">双代喝水记录器</button>
         <div class="clip-tabs" id="catTabs" role="tablist">
           ${cats.map(c => `<button type="button" class="clip-tab" role="tab" data-act="catFilter" data-cat="${esc(c)}" aria-selected="${S.catFilter === c}">${esc(c)}</button>`).join('')}
         </div>
@@ -1704,12 +1710,13 @@ function agentWorkspaceHtml() {
   const plan = snapshot?.plan || t?.plan;
   const busy = !!S.pendingMsg || ACTIVE.includes(t?.state);
   const recoverable = !busy && ['failed', 'paused'].includes(t?.state);
-  const green = w.last_green_rev === w.rev;
+  const targetScoped = projectTargets?.usesTargetPublish;
+  const green = !targetScoped && w.last_green_rev === w.rev;
   const check = snapshot?.follow_up;
-  const followStatus = t?.state === 'completed' && check?.target?.work_id === w.id && check.target.revision === w.rev ? check.status : '';
+  const followStatus = !targetScoped && t?.state === 'completed' && check?.target?.work_id === w.id && check.target.revision === w.rev ? check.status : '';
   const checking = followStatus === 'pending' && Number.isFinite(check.observe_until) && check.observe_until > Date.now();
   const blocked = followStatus === 'blocked';
-  const state = busy ? '制作中' : recoverable ? '待修复' : checking ? '复核中' : blocked ? '待处理' : green ? '已验证' : '草稿';
+  const state = busy ? '制作中' : recoverable ? '待修复' : checking ? '复核中' : blocked ? '待处理' : targetScoped ? projectTargets.proofLabel : green ? '已验证' : '草稿';
   const tone = busy || checking ? 'working' : recoverable || blocked ? 'attention' : green ? 'verified' : 'draft';
   const files = w.spec.js.files;
   const paths = files ? Object.keys(files).sort() : [];
@@ -1731,7 +1738,7 @@ function agentWorkspaceHtml() {
     body = `${wiki ? `<div class="agent-wiki-head">${studioIcon('wiki')}<div><b>${esc(wiki.purpose || w.spec.title)}</b><small>Wiki · v${esc(wiki.revision)}${wiki.revision !== w.rev ? ' · 历史快照' : ''}</small></div></div>
       ${docs.length ? `<div class="agent-documents">${docs.map(d => `<button type="button" id="agentFile-${esc(encodeURIComponent(d.path))}" class="agent-file" data-act="agentFile" data-path="${esc(d.path)}"${!Object.hasOwn(files || {}, d.path) ? ' disabled' : ''}>${studioIcon('file')}<span>${esc(d.path)}</span>${studioIcon('chevron')}</button>`).join('')}</div>` : '<p class="small agent-note">暂无项目笔记</p>'}` : `<div class="agent-empty">${studioIcon('wiki')}<span>尚无 Wiki 快照</span></div>`}
       ${contracts.length ? `<details class="agent-contracts"><summary id="agentContractsToggle">${contracts.length} 处文件关联</summary><ul>${contracts.map(c => `<li><span>${esc(c.from)}:${c.line}</span><span aria-hidden="true">→</span><span>${esc(c.to)}${c.kind === 'symbol' && typeof c.symbol === 'string' ? ' · ' + esc(c.symbol) : c.kind === 'store' ? ' · 存储关联' : ''}</span></li>`).join('')}</ul></details>` : ''}
-      ${agentContextHtml(snapshot, busy)}`;
+      ${targetScoped ? projectTargets.agentHtml() : ''}${agentContextHtml(snapshot, busy)}`;
   } else if (S.agentTab === 'recovery') {
     body = `<div class="agent-checkpoint">${studioIcon('recovery')}<div><b>${w.last_green_rev ? '已验证版本 v' + w.last_green_rev : '还没有已验证版本'}</b><small>${green ? '当前版本已通过核验' : w.last_green_rev ? '当前草稿 v' + w.rev : '完成制作后保留恢复点'}</small></div></div>
       ${recoverable ? `<p class="agent-error">${esc(friendlyTaskError(t.error))}</p><button type="button" class="btn sm solid" data-act="resumeTask" data-id="${esc(t.id)}">继续修复</button>` : ''}
@@ -1740,9 +1747,9 @@ function agentWorkspaceHtml() {
       <ol class="agent-events">${(Array.isArray(snapshot?.recovery) ? snapshot.recovery.filter(e => e && Object.hasOwn(RECOVERY_LABELS, e.kind)).slice(-12).reverse() : []).map(e => `<li>${studioIcon(e.kind === 'resumed' ? 'check' : 'recovery')}<span>${RECOVERY_LABELS[e.kind]}</span>${nonnegativeInt(e.round) ? `<small class="num">第 ${e.round} 轮</small>` : ''}</li>`).join('') || '<li class="small">暂无恢复记录</li>'}</ol>${agentFollowUpHtml(t)}${agentRepairHtml(t)}`;
   } else {
     body = agentPlanHtml(plan, true) || `<div class="agent-empty">${studioIcon('plan')}<span>${busy ? '正在整理计划' : '还没有制作计划'}</span></div>`;
-    body += agentFollowUpHtml(t);
-    body += agentRepairHtml(t);
+    if (!targetScoped) { body += agentFollowUpHtml(t); body += agentRepairHtml(t); }
   }
+  if (targetScoped && S.agentTab === 'recovery') body = projectTargets.agentHtml();
   const steps = Array.isArray(plan) ? plan.filter(s => typeof s?.title === 'string' && typeof s.verify_case === 'string' && ['pending', 'doing', 'done'].includes(s.status)).slice(0, 6) : [];
   const count = steps.length ? steps.filter(s => s.status === 'done').length + '/' + steps.length : '';
   return `<section class="agent-workspace" aria-label="Agent 制作记录">
@@ -1962,8 +1969,22 @@ function renderInspectorBody() {
   const box = $('#inspectorBody');
   if (!box || !S.work) return;
   const tab = S.inspectorTab, j = S.work.spec.js;
+  render.unifiedDraft = unifiedDraft();
 
   if (tab === 'code') {
+    if (S.work.spec.unified_project) {
+      const model = JSON.stringify(S.work.spec.unified_project, null, 2);
+      box.innerHTML = `<div class="setting-row"><span>统一模型</span><button type="button" class="btn sm soft" data-act="saveUnifiedProject">保存模型</button></div>
+        <textarea id="unifiedSource" class="code-ed" spellcheck="false" maxlength="65536" aria-label="统一工程模型">${esc(model)}</textarea>
+        <details><summary>NOTE4 生成源码 · 只读</summary><textarea id="source" class="code-ed" readonly aria-label="NOTE4 生成源码">${esc(j.source)}</textarea></details>
+        <div class="project-bundle-actions"><button type="button" class="btn sm soft" data-act="chooseProjectBundle">导入工程</button></div>`;
+      render.unifiedSeen = model;
+      if (render.unifiedDraft) {
+        $('#unifiedSource').value = render.unifiedDraft.value;
+        $('#unifiedSource').scrollTop = render.unifiedDraft.top;
+      }
+      return;
+    }
     const files = j.files;
     const path = files && Object.hasOwn(files, S.inspectorFile) ? S.inspectorFile : '';
     const filePicker = files ? `<label class="virtual-picker">虚拟文件
@@ -2058,6 +2079,7 @@ async function importProjectBundle(input) {
   }
   else {
     const {name = '', size} = input;
+    if (/\.zxa$/i.test(name)) return targetPackageImporter?.open(input);
     if (size > 1024 * 1024) throw Error('工程文件过大（上限 1 MB）');
     const title = name.replace(/\.(nd4a|js)$/i, '');
     if (/\.nd4a$/i.test(name)) {
@@ -2289,6 +2311,9 @@ function appHtml() {
 
       <div class="ws-right" id="previewPane" role="region" aria-label="设备预览">
         <div class="mobile-preview-head"><b>${esc(w.spec.title)}</b><button type="button" class="btn solid" id="previewPushBtn" data-act="push">发布到设备</button></div>
+        <div id="targetToolbarMount"></div>
+        <div id="targetFrameMount" class="target-preview-grid" hidden></div>
+        <div id="legacyPreview">
         <div class="bezel">
           <div class="screen-well">
             <div class="playtest-surface">
@@ -2320,6 +2345,8 @@ function appHtml() {
           </form>` : ''}` : ''}
         </div>
 
+        </div>
+        <div id="targetStatusMount"></div>
         <div class="err-box" id="errBox" hidden>
           <pre id="log"></pre>
           <button type="button" class="btn sm solid" data-act="fixError">让 AI 修复</button>
@@ -2334,7 +2361,7 @@ function appHtml() {
               <div id="recorderMount">${recorderHtml(recording)}</div>
               <div id="playtestResults" aria-live="polite">${playtestResultsHtml(replay)}</div>
             </div></details>` : ''}
-          <details id="detSettings"${S.openDet.settings ? ' open' : ''}>
+          <details id="detSettings"${w.spec.unified_project ? ' hidden' : ''}${S.openDet.settings ? ' open' : ''}>
             <summary>应用设置</summary>
             <div class="quiet-body">
               <div class="setting-row"><span>兼容与联网</span><div class="ecosystem-links">
@@ -2437,18 +2464,30 @@ function renderLive() {
               : `v${pub.rev} 等待设备回执`;
   }
   for (const b of [$('#pushBtn'), $('#previewPushBtn')].filter(Boolean)) {
+    if (projectTargets?.usesTargetPublish) continue;
     b.textContent = S.push || (aiBusy ? 'AI 制作中...' : '发布到设备');
-    b.disabled = !!S.push || !!S.error || aiBusy;
+    b.disabled = !!S.push || (!projectTargets?.usesTargetPublish && !!S.error) || aiBusy;
   }
+  projectTargets?.sync();
+  targetPackageImporter?.sync();
 }
 
 // True when the source editor holds text the user has not saved yet.
 function sourceDirty() {
+  if (unifiedDraft()) return true;
   const ed = $('#source');
   return !!ed && !ed.readOnly && S.view === 'app' && !!S.work && ed.value !== String(render.srcSeen ?? S.work.spec.js.source ?? '').replace(/\r\n?/g, '\n');
 }
 
-const KEEP_FOCUS_IDS = ['prompt', 'source', 'title', 'tplSearch', 'voiceSimInput'];
+const KEEP_FOCUS_IDS = ['prompt', 'source', 'unifiedSource', 'title', 'tplSearch', 'voiceSimInput'];
+function unifiedDraft() {
+  if (S.view !== 'app' || !S.work?.spec.unified_project) return null;
+  const field = $('#unifiedSource');
+  if (!field) return render.unifiedDraft;
+  return field.value === (render.unifiedSeen ?? JSON.stringify(S.work.spec.unified_project, null, 2))
+    ? null : {value: field.value, top: field.scrollTop};
+}
+
 function render() {
   const typed = $('#prompt')?.value;
   const at = S.view + (S.work?.id ?? '');
@@ -2466,6 +2505,7 @@ function render() {
   const contractsOpen = !enter ? $('.agent-contracts')?.open : undefined;
   const repairOpen = !enter ? $('.agent-repair-details')?.open : undefined;
   const oldEd = $('#source');
+  render.unifiedDraft = enter ? null : unifiedDraft();
   const draft = !enter && oldEd && !oldEd.readOnly && S.work && !S.work.spec.js.files && render.srcSeen === S.work.spec.js.source && oldEd.value !== render.srcSeen
     ? {value: oldEd.value, top: oldEd.scrollTop}
     : null;
@@ -2481,6 +2521,9 @@ function render() {
 
   if (S.view === 'home') {
     render.srcSeen = undefined;
+    render.unifiedSeen = undefined;
+    projectTargets?.sync();
+    targetPackageImporter?.sync();
     runHero(S.heroId, true).catch(() => {});
   } else {
     renderStream();
@@ -2488,6 +2531,7 @@ function render() {
     renderLive();
     paint();
     render.srcSeen = S.work.spec.js.source;
+    render.unifiedSeen = S.work.spec.unified_project ? JSON.stringify(S.work.spec.unified_project, null, 2) : undefined;
     const ed = $('#source');
     if (draft && ed) { ed.value = draft.value; ed.scrollTop = draft.top; }
     const chat = $('.chat-list');
@@ -2507,6 +2551,7 @@ function render() {
       try { if (keep.start != null) el.setSelectionRange(keep.start, keep.end); } catch {}
     }
   }
+  projectTargets?.paint();
 }
 
 // ---- Actions & Event Delegation ----
@@ -2537,6 +2582,19 @@ function act(key, el, fn) {
 }
 
 const ACTS = {
+  loadUnifiedProject: async b => {
+    if (sourceDirty()) return;
+    const from = {view: S.view, work: S.work?.id, user: S.user?.id};
+    const [{dual_target_starters = []}, capabilities] = await Promise.all([api('/benchmarks'), api('/capabilities')]);
+    const data = dual_target_starters.find(item => item.id === b.dataset.id);
+    if (!data) return;
+    if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty() || !data.unified_project) return;
+    const spec = unifiedStarterSpec(data, capabilities);
+    if (!spec) throw Error('当前服务未提供兼容的工程模板');
+    const work = await api('/works', 'POST', {spec});
+    if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty()) return tell('双代作品已创建，当前草稿保留');
+    $('#dialog').close(); await openWork(work.id, work); await loadWorks();
+  },
   importShared: () => openWishImport(),
   sdkCompatibility: () => studioEcosystem().open('sdk'),
   adapterDiagnostics: () => studioEcosystem().open('adapters'),
@@ -2616,16 +2674,16 @@ const ACTS = {
     render();
     tell('已保存回归用例 ' + response.case_id);
   },
-  benchmarks: async () => {
-    const {benchmarks} = await api('/benchmarks');
-    openModal('复杂应用示例', benchmarks.map(item =>
-      `<button type="button" class="btn" data-act="loadBenchmark" data-id="${esc(item.id)}">试玩${esc(item.title)}</button>`).join(' '));
-  },
+  benchmarks: () => qualityExamples?.open(),
   loadBenchmark: async button => {
+    if (sourceDirty()) return tell('请先保存当前草稿');
+    const from = {view: S.view, work: S.work?.id, user: S.user?.id};
     const {files, title} = await api('/benchmarks/' + encodeURIComponent(button.dataset.id));
+    if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty()) return;
     const {runtime, ...manifest} = JSON.parse(files['manifest.json']);
     const work = await api('/works', 'POST', {spec: {...manifest, title,
       js: {...manifest.js, app_id: crypto.randomUUID().slice(0, 8), files}}});
+    if (S.view !== from.view || S.work?.id !== from.work || S.user?.id !== from.user || sourceDirty()) return tell('示例已创建，当前草稿保留');
     $('#dialog')?.close();
     await openWork(work.id, work);
   },
@@ -3010,20 +3068,45 @@ const ACTS = {
   },
   restore: async b => {
     const green = b.dataset.rev === 'last_green';
-    if (!S.work || S.pendingMsg || ACTIVE.includes(S.task?.state)) return;
-    if (green && S.work.last_green_rev === S.work.rev) return;
-    await api(`/works/${S.work.id}/restore`, 'POST', {rev: green ? 'last_green' : Number(b.dataset.rev), base_rev: S.work.rev});
+    const work = S.work;
+    if (!work || S.pendingMsg || ACTIVE.includes(S.task?.state)) return;
+    if (green && work.last_green_rev === work.rev) return;
+    await api(`/works/${work.id}/restore`, 'POST', {rev: green ? 'last_green' : Number(b.dataset.rev), base_rev: work.rev});
+    if (S.work !== work || S.view !== 'app') return;
+    if (work.spec.unified_project) {
+      render.unifiedDraft = null;
+      const field = $('#unifiedSource');
+      if (field) field.value = render.unifiedSeen ?? JSON.stringify(work.spec.unified_project, null, 2);
+    }
     await reload(false);
     tell(green ? '已恢复上次通过验证的版本' : `已恢复到 v${b.dataset.rev}`);
   },
   saveSource: async () => {
-    if (S.work?.spec.js?.files) return;
+    if (S.work?.spec.js?.files || S.work?.spec.unified_project) return;
     const src = $('#source')?.value ?? '';
     await save(s => { s.js.source = src; });
     render();
     await run(false);
     paint();
     tell('代码已保存并重新运行');
+  },
+  saveUnifiedProject: async () => {
+    const work = S.work, field = $('#unifiedSource'), user = S.user?.id;
+    if (!work?.spec.unified_project || !field || S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)) return;
+    const submitted = field.value;
+    let model;
+    try { model = JSON.parse(submitted); } catch { throw Error('统一模型不是有效的 JSON，草稿已保留'); }
+    const spec = structuredClone(work.spec); spec.unified_project = model;
+    let updated;
+    try { updated = await api('/works/' + encodeURIComponent(work.id), 'PATCH', {base_rev: work.rev, spec}); }
+    catch (error) { throw Error(error.code === 'REVISION_CONFLICT' ? '工程已换版，草稿已保留；请先核对最新版本' : '统一模型未保存，请核对模型版本、生成器与字段；草稿已保留'); }
+    if (S.view !== 'app' || S.work !== work || S.user?.id !== user) return;
+    if (unifiedDraft()?.value === submitted) {
+      render.unifiedSeen = submitted;
+      render.unifiedDraft = null;
+    }
+    S.work = updated; render(); await run(true); await history();
+    tell('统一模型已保存；两个目标需分别重新构建');
   },
   flash: () => {
     if (setupBusy()) return tell('配网进行中，请等待当前步骤完成');
@@ -3106,6 +3189,7 @@ document.addEventListener('input', e => {
     if (mount) mount.innerHTML = renderGalleryCards();
   }
   if (e.target.id === 'prompt') autoGrowPrompt(e.target);
+  if (['source', 'unifiedSource'].includes(e.target.id)) projectTargets?.paint();
 });
 
 document.addEventListener('submit', e => {
@@ -3399,6 +3483,16 @@ async function boot() {
   S.config = await api('/config');
   S.user = (await api('/auth/me')).user;
   S.aiCred = readLocalVoiceCred();
+  projectTargets = createStudioTargets({api: (...args) => api(...args), openModal, notify: message => tell(message),
+    getContext: () => ({view: S.view, userId: S.user?.id, work: S.work, task: currentAgentTask(), devices: S.devices,
+      dirty: sourceDirty(), busy: !!S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)}),
+    onSelection: () => { if (projectTargets.usesTargetPublish || projectTargets.state.compare) clearTimeout(tickTimer); else animateLoop(); renderAgentWorkspace(); renderLive(); },
+    download: (url, name) => { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }});
+  targetPackageImporter = createTargetPackageImporter({api: (...args) => api(...args), openModal,
+    getContext: () => ({view: S.view, userId: S.user?.id, work: S.work, dirty: sourceDirty(), busy: !!S.pendingMsg || ACTIVE.includes(currentAgentTask()?.state)}),
+    download: (url, name) => { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); }});
+  qualityExamples = createQualityExamples({api: (...args) => api(...args), openModal,
+    getContext: () => ({view: S.view, userId: S.user?.id, work: S.work})});
   // Independent reads go out together: first paint no longer waits for four sequential round-trips.
   const [, , taskList] = await Promise.all([loadWorks(), loadDevices().catch(() => {}), api('/ai/tasks')]);
   const active = taskList.tasks.find(t => ACTIVE.includes(t.state));

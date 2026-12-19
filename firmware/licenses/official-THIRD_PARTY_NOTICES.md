@@ -11,6 +11,13 @@ TRMNL16 Regular by Heavyweight Digital Type Foundry. The font is licensed under
 the SIL Open Font License, Version 1.1, included at
 `licenses/TRMNL_FONT_LICENSE.txt`.
 
+## Inter 4.1
+
+The dual-target daily-counter's display numerals are rasterized from Inter 4.1
+SemiBold, licensed under the SIL Open Font License 1.1 in
+`licenses/INTER-OFL.txt`. The pinned upstream font and generation settings
+are in `tools/build-counter-display.py`.
+
 ## Espressif ESP-IDF
 
 ESP-IDF is provided by Espressif Systems under its respective open-source

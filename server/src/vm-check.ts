@@ -1,6 +1,7 @@
 import wasm from '../../wasm/note4_vm.wasm';
 import {encode as encodePng} from 'fast-png';
 import {declarationFrameSource} from '../../shared/unified-app/eink-frame.mjs';
+import {hasWhiteGaps, hasWhiteMargins, matchNumberLine, matchesCupGauge} from '../../shared/unified-app/counter-presentation.mjs';
 import {Note4Vm} from '../../web/vm.js';
 import {fontData} from './font';
 import {ensureVoiceComponentSource, buildFontPreamble} from './compiler';
@@ -16,7 +17,131 @@ import {sdkPreamble} from '../../web/sdk-compat.js';
 import {assertSdkSource} from './sdk-check';
 import {finishError, finishHints} from './finish-diagnostic';
 import {adapterResponseMatches, publicAdapter} from '../../web/public-adapters.js';
+import {dailyCounterChecks, type Check} from './target-state';
 const sdkScreen = sdk.screen;
+
+export function grayscalePng(width: number, height: number, data: Uint8Array) {
+  const png = encodePng({width, height, data, channels: 1});
+  let binary = '';
+  for (let i = 0; i < png.length; i += 8192) binary += String.fromCharCode(...png.subarray(i, i + 8192));
+  return 'data:image/png;base64,' + btoa(binary);
+}
+
+export async function note4TargetFrame(bytes: ArrayBuffer, definition?: any, checkGoalRange = false) {
+  const view = new DataView(bytes);
+  const manifestEnd = 12 + view.getUint32(4, true);
+  const decoder = new TextDecoder();
+  const manifest = JSON.parse(decoder.decode(bytes.slice(12, manifestEnd)));
+  if (manifest.template !== 'js') throw Error('JS preview is required');
+  const v = await load();
+  const source = decoder.decode(bytes.slice(manifestEnd, bytes.byteLength - (manifest.asset_bytes ?? 0)));
+  v.setClock(definition ? Date.UTC(2026, 11, 17, 15, 59) : 0);
+  try {
+    if (v.start(source, {}, manifest.refresh, manifest.frames ?? 0) !== 0 || !v.dirty() || v.oob().count) {
+      throw Error('The NOTE4 VM did not produce an in-bounds frame');
+    }
+    const initial = v.pixels(false);
+    const image = grayscalePng(sdkScreen.width, sdkScreen.height, initial.map(gray => gray * 17));
+    const checks: Check[] = [];
+    const goalFrames: Record<string, string> = {};
+    if (definition) {
+      const block = (type: string) => definition.components.find((c: any) => c.type === type);
+      const actions: {action: string; label: string}[] = block('actionList').items;
+      const operations = actions.map(({action}) => definition.actions[action].op);
+      const observe = () => JSON.parse(v.store().unified_state);
+      const coldState = checkGoalRange ? observe() : undefined;
+      const record = (id: string, test: () => boolean) => {
+        try { checks.push({id, status: test() ? 'pass' : 'fail'}); }
+        catch { checks.push({id, status: 'fail'}); }
+      };
+      record(dailyCounterChecks[0], () => observe().count === 0 &&
+        observe().params[definition.stateSchema.targetParam] === definition.params[definition.stateSchema.targetParam].default);
+      let focus = 0;
+      const tap = (index: number) => {
+        for (; focus !== index; focus = (focus + 1) % operations.length) {
+          if (v.key('down') !== 0 || v.oob().count) return false;
+        }
+        return v.key('ok') === 0 && !v.oob().count;
+      };
+      const increment = operations.indexOf('increment'), undo = operations.indexOf('undo');
+      let incrementFrame: Uint8Array | undefined, undoFrame: Uint8Array | undefined;
+      if (increment !== -1) record(dailyCounterChecks[1], () => {
+        if (!tap(increment)) return false;
+        incrementFrame = v.pixels(false);
+        return observe().count === 1 && observe().undoStack[0] === 0;
+      });
+      if (increment !== -1 && undo !== -1) record(dailyCounterChecks[2], () => {
+        if (!tap(undo)) return false;
+        undoFrame = v.pixels(false);
+        return observe().count === 0 && !observe().undoStack.length;
+      });
+      const matches = (frame: Uint8Array | undefined, text: string, x: number, y: number,
+        scale: number, width: number, inverted = false) => {
+        if (!frame) return false;
+        const bg = inverted ? 0 : 15, fg = inverted ? 15 : 0;
+        const commands = `ui.clear(${bg});ui.text(${x},${y},${JSON.stringify(text)},${scale},${fg},${width});ui.present();`;
+        if (v.start('function on_start(){' + commands + '}', {}, 'fast', 0) !== 0 || v.oob().count) return false;
+        const expected = v.pixels(false);
+        let ink = 0;
+        for (let row = y; row < y + 16 * scale; row++) for (let col = x; col < x + width; col++) {
+          const i = row * sdkScreen.width + col;
+          if (expected[i] !== bg) ink++;
+          if (frame[i] !== expected[i]) return false;
+        }
+        return ink > 0;
+      };
+      const targetParam = definition.stateSchema.targetParam;
+      const {default: goal, min, max} = definition.params[targetParam];
+      const pixels = (frame: Uint8Array) => (x: number, y: number) => frame[y * sdkScreen.width + x];
+      const count = (frame: Uint8Array | undefined, n: number, target = goal) =>
+        !!frame && matchNumberLine(pixels(frame), n + ' / ' + target, 10, 58, 15);
+      const cups = (frame: Uint8Array | undefined, n: number, target = goal) =>
+        !!frame && matchesCupGauge(pixels(frame), n, target, 10, 130, 380, 24, 15);
+      const hint = block('text')?.text;
+      const readable = (frame: Uint8Array | undefined, n: number, focus: number, target = goal) =>
+        !!frame && hasWhiteMargins(pixels(frame), sdkScreen.width, sdkScreen.height, 10, 8, 287, 15) &&
+        hasWhiteGaps(pixels(frame), 10, 380, 15,
+          [[24, 31], [32, 38], [54, 58], [106, 110], [126, 130], [154, 158], [174, 179]]) &&
+        matches(frame, block('header').text, 10, 8, 1, 380) &&
+        matches(frame, block('metric').label, 10, 38, 1, 380) && count(frame, n, target) &&
+        matches(frame, block('progress').label, 10, 110, 1, 380) &&
+        (!hint || matches(frame, hint, 10, 158, 1, 380)) &&
+        actions.every(({label}, i) => {
+          const y = 179 + i * 22, selected = i === focus, pixel = pixels(frame);
+          return pixel(10, y) === (selected ? 0 : 15) &&
+            pixel(389, y + 19) === (selected ? 0 : 15) &&
+            hasWhiteGaps(pixel, 10, 380, 15, [[y + 20, y + 22]]) &&
+            matches(frame, label, 18, y + 2, 1, 364, selected);
+        });
+      record(dailyCounterChecks[3], () => readable(initial, 0, 0) &&
+        (increment === -1 || readable(incrementFrame, 1, increment)) &&
+        (undo === -1 || increment === -1 || readable(undoFrame, 0, undo)));
+      if (increment !== -1 && undo !== -1) record(dailyCounterChecks[4], () =>
+        count(initial, 0) && count(incrementFrame, 1) && count(undoFrame, 0) &&
+        cups(initial, 0) && cups(incrementFrame, 1) && cups(undoFrame, 0));
+      if (checkGoalRange) {
+        const capture = (n: number, target: number, save: boolean) => {
+          const fail = () => { throw Error(`NOTE4 goal-range frame failed: ${n} / ${target}`); };
+          const state = {...coldState, count: n, params: {...coldState.params, [targetParam]: target}};
+          if (v.start(source, {unified_state: JSON.stringify(state)}, manifest.refresh, manifest.frames ?? 0) !== 0 ||
+              !v.dirty() || v.oob().count) fail();
+          const focus = actions.length - 1;
+          for (let i = 0; i < focus; i++) if (v.key('down') !== 0 || v.oob().count) fail();
+          const frame = v.pixels(false);
+          if (!readable(frame, n, focus, target) || !cups(frame, n, target)) fail();
+          if (save) goalFrames[`${n}-of-${target}`] =
+            grayscalePng(sdkScreen.width, sdkScreen.height, frame.map(gray => gray * 17));
+        };
+        for (let target = min; target <= max; target++) capture(0, target, [min, 8, 9, max].includes(target));
+        capture(max, max, true);
+        if (max < 999) capture(999, max, true);
+      }
+    }
+    return checkGoalRange ? {image, checks, goalFrames} : {image, checks};
+  } finally {
+    v.setClock(undefined);
+  }
+}
 
 // wasm takes about 8 ms on the benchmark the device runs in 292 ms.
 export const DEVICE_SLOWDOWN = 36;
@@ -42,12 +167,7 @@ export async function shareSnapshot(definition: unknown) {
   if (v.start(declarationFrameSource(definition), {}, 'clear') !== 0 || !v.dirty() || v.oob().count) {
     throw Error('Declaration cannot render in the simulator');
   }
-  const {width, height} = sdkScreen;
-  const data = v.pixels(false).map(gray => gray * 17);
-  const png = encodePng({width, height, data, channels: 1});
-  let binary = '';
-  for (let i = 0; i < png.length; i += 8192) binary += String.fromCharCode(...png.subarray(i, i + 8192));
-  return 'data:image/png;base64,' + btoa(binary);
+  return grayscalePng(sdkScreen.width, sdkScreen.height, v.pixels(false).map(gray => gray * 17));
 }
 
 function checkPublicRequest(request: Note4Vm['netQueue'][number], spec: any) {
@@ -100,6 +220,11 @@ const fail = (where: string, log: string, srcForCtx?: string, locate?: (line: nu
     if (/unexpected character/i.test(log) && /[^\x00-\x7f]/.test(lines[ln - 1] ?? '')) {
       msg += `\nHint: MicroQuickJS (strict ES5) identifiers and unquoted object keys MUST be ASCII (a-zA-Z0-9_$); quote Chinese keys like {'主题': val} or use ASCII keys like {topic: val}!`;
     }
+  }
+  const helper = log.match(/ReferenceError: variable '(label|block|fit|prefix)' is not defined/)?.[1];
+  if (helper) {
+    const fix = `"${helper}" is example code, not an SDK function. Reuse an existing project function or add its complete ES5 definition and dependencies in the same edit. For a short fixed string, use ui.text directly.`;
+    throw finishError(msg + '\n' + fix, {code: 'JS_UNDEFINED_HELPER', subject: helper, fix});
   }
   throw Error(msg);
 };
