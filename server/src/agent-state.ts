@@ -1,5 +1,19 @@
 import type {PlanStep} from './project-agent';
 
+export type AgentProjectSdk = {source_abi: number; current_abi: number; registry_version?: string; abi: number; version?: string};
+
+export type AgentSdkMigration = {
+  target: {work_id: string; revision: number};
+  source_rev: number;
+  from_abi: number;
+  to_abi: number;
+  status: 'guidance' | 'verified' | 'blocked';
+  requires_approval: true;
+  files: {path: string; line?: number}[];
+  compatibility: {path: string; line?: number; api: string; replacement?: string}[];
+  evidence: 'not_checked' | 'finish_gate_passed' | 'finish_gate_failed' | 'verification_unavailable';
+};
+
 export type AgentWiki = {
   revision: number;
   purpose: string;
@@ -7,6 +21,20 @@ export type AgentWiki = {
   files: {path: string; role: string; bytes: number; hash: string; last_changed_round?: number; symbols?: string[]}[];
   contracts?: {kind: 'symbol' | 'file' | 'store'; from: string; to: string; line: number; symbol?: string}[];
   last_green_rev?: number;
+  sdk?: AgentProjectSdk;
+  lineage?: {
+    kind: 'source' | 'nd4a' | 'project'; digest: string; artifactId?: string; source_abi?: number;
+    lineageId?: string; rootId?: string; parentId?: string; generation?: number; ancestorIds?: string[];
+  };
+  sdk_migration?: {
+    source_rev: number; from_abi: number; to_abi: number; diagnostics_digest: string;
+    applied_fixes: {path: string; line?: number; api: string; replacement: string}[];
+  };
+  adapters?: {
+    id: string; kind?: 'public' | 'custom'; permission: 'browser-anonymous-read';
+    method: string; response: Record<string, string>; max_bytes: number; min_interval_ms: number;
+    fresh_ms?: number; max_age_ms?: number;
+  }[];
 };
 
 export type AgentChangeset = {
@@ -59,6 +87,7 @@ export type AgentRepair = {
 
 export type AgentState = {
   round: number;
+  sdk?: AgentProjectSdk;
   context?: {used_tokens: number; budget_tokens: number; compactions: number; pinned: boolean; deduped_tokens?: number};
   wiki?: {revision: number; files: number; has_notes: boolean};
   project_wiki?: AgentWiki;
@@ -68,6 +97,7 @@ export type AgentState = {
   recovery: AgentRecoveryEvent[];
   follow_up?: AgentFollowUp;
   repair?: AgentRepair;
+  sdk_migration?: AgentSdkMigration;
 };
 
 export function appendAgentRecovery(state: AgentState, kind: AgentRecoveryEvent['kind'], round: number, code?: string) {

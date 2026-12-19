@@ -6,6 +6,7 @@ import {join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {build} from '../server/node_modules/esbuild/lib/main.js';
 import {encode} from '../server/node_modules/fast-png/lib/index.js';
+import sdk from '../web/note4-sdk.json' with {type: 'json'};
 
 const here = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
@@ -53,6 +54,59 @@ try {
   const vm = await api.Note4Vm.create(readFileSync(join(repo, 'wasm/note4_vm.wasm')),
     readFileSync(join(repo, 'firmware/main/js_font16.bin')), 300, readFileSync(join(repo, 'firmware/main/js_fonts_aa.bin')));
   const helpers = api.JS_LAYOUT_RECIPES.split('\n').filter(line => line.startsWith('function ')).join('\n');
+  if (stage && !live && repo === resolve(here)) {
+    const long = '很长的远程标题 '.repeat(60);
+    const adapters = [
+      ['repo', 'public', 'https://api.github.com/repos/owner/repo', 'full_name', {full_name: long, stargazers_count: 4}, {full_name: '', stargazers_count: 0}],
+      ['weather', 'public', 'https://api.open-meteo.com/v1/forecast', 'current.title', {current: {title: long}}, {current: {}}],
+      ['hotboard', 'public', 'https://uapis.cn/api/v1/misc/hotboard', 'list.0', {list: [long]}, {list: []}],
+      ['push', 'relay', null, 'state.title', {ok: true, state: {title: long}, messages: []}, {ok: true, state: {}, messages: []}],
+    ];
+    for (const [id, mode, url, path, fresh, empty] of adapters) {
+      const source = helpers + `
+        var state="loading",title="",last=0,count=0;
+        function draw(){ui.clear(15);ui.font("serif");label(16,16,368,state,0,false);
+          ui.font("sans");block(16,56,368,96,title,0);label(16,250,368,String(count),0,false);ui.present();}
+        function request(){net.request({key:"feed",url:${url ? JSON.stringify(url) : 'N4_RELAY'}});}
+        function on_start(){draw();request();}
+        function on_key(k){if(k==="ok"){count++;draw();request();}}
+        function on_net(k,s,b){var r=net.result(s),v=r.ok?JSON.parse(b):null,p=${JSON.stringify(path.split('.'))};
+          for(var i=0;v&&i<p.length;i++)v=v[p[i]];
+          title=typeof v==="string"?v:"";state=r.stale?"stale":r.ok?(title?"fresh":"empty"):(s===0?"offline":"error");
+          if(state==="fresh")last++;draw();}
+        function on_playtest_state(){return JSON.stringify({state:state,last:last,count:count});}`;
+      const response = (status, body, expect) => ({type: 'net_mock', online: true, responses: {feed: {status, body}}, expect: {state: expect}});
+      const key = (count, state, last) => ({type: 'key', key: 'ok', expect: {state: {state, last, count}}});
+      const steps = [response(200, fresh, {state: 'fresh', last: 1}),
+        response(sdk.adapterStatuses.stale, fresh), key(1, 'stale', 1), response(200, empty),
+        key(2, 'empty', 1), response(408), key(3, 'error', 1), response(429), key(4, 'error', 1),
+        response(403), key(5, 'error', 1), {type: 'net_mock', online: false}, key(6, 'offline', 1)];
+      const spec = {js: {conn_mode: mode, sdk_abi: sdk.abi, files: {'ui.js': source,
+        'tests/playtest.json': JSON.stringify({cases: [{id: 'adapter-states', regression: true, steps}]})}}};
+      const green = await api.runCheckDirect(spec);
+      assert.equal(green.finish_gate_passed, true, green.layout_errors?.join('\n'));
+      assert.deepEqual(green.regression_cases, ['adapter-states']);
+      const evidence = await api.runCheckDirect(spec, undefined, {steps});
+      assert.equal(evidence.initial.state.state, 'loading');
+      assert.equal(evidence.ok, true, evidence.error);
+      if (mode === 'public') {
+        const bad = await api.runCheckDirect(spec, undefined, {steps: [response(sdk.adapterStatuses.stale, {})]});
+        assert.equal(bad.ok, false);
+        assert.equal(bad.fix_hints[0].code, 'API_INVALID_FIXTURE');
+      }
+      const overflow = {...spec, js: {...spec.js, files: {...spec.js.files,
+        'ui.js': source.replace('block(16,56,368,96,title,0)', 'ui.text(16,270,title,1,0,368)')}}};
+      await assert.rejects(api.runCheckDirect(overflow), error =>
+        error.fix_hints?.[0]?.code === 'SCREEN_BOUNDS' && /remote text/.test(error.fix_hints[0].fix));
+      if (id === 'repo') {
+        await assert.rejects(api.runCheckDirect({...spec, js: {...spec.js, sdk_abi: sdk.abi + 1}}), error =>
+          error.fix_hints?.[0]?.code === 'SDK_UNSUPPORTED_ABI');
+        const unknown = {...spec, js: {...spec.js, files: {...spec.js.files, 'ui.js': source + '\nfunction future(){ui.futureDraw();}'}}};
+        await assert.rejects(api.runCheckDirect(unknown), error => error.fix_hints?.[0]?.subject === 'ui.futureDraw');
+      }
+    }
+    console.log('ok adapter quality: three public adapters and relay pass 13-step WASM regressions; long-text overflow, malformed stale fixtures and unsupported SDK fail with repair hints');
+  }
   const box = (region, kind, y, h, purpose, chars, font) =>
     ({region, kind, x: 16, y, w: 368, h, purpose, text: {font, chars, lines: 1}});
   const layout = (title, font) => ({screens: [{id: 'main', components: [
@@ -72,6 +126,13 @@ try {
 
   if (stage && !live) {
     const valid = layout('计时', 'display_lg');
+    if (repo === resolve(here)) {
+      const iconBudget = structuredClone(valid);
+      iconBudget.screens[0].components[2] = {...iconBudget.screens[0].components[2], kind: 'icon', icon: 'plus'};
+      assert.equal(api.validateAppLayout(iconBudget).screens[0].components[2].text, undefined);
+      iconBudget.screens[0].components[2].y = 270;
+      assert.throws(() => api.validateAppLayout(iconBudget), /inside the footer region/);
+    }
     for (const [edit, error] of [
       [spec => { spec.screens[0].components[1].w = 390; }, /fit x=16..384/],
       [spec => { spec.screens[0].components[1].y = 89; }, /2px grid/],
@@ -161,6 +222,8 @@ try {
     assert.match(textOnly.layout_hints.join('\n'), /Pictogram detail/);
     const broken = await verify(source.replace('on_key("up");', 'return;'));
     assert.match(broken.layout_errors[0], /Interaction detail tap.*Frozen Playtest frame/);
+    const frozenKey = await verify(source.replace('if(k==="up"&&screen==="detail"){screen="main";on_start();}', ''));
+    assert.match(frozenKey.layout_errors[0], /Interaction detail up → main: replay step 2 \(key "up" on "detail"\).*Expected screen "main"; observed "detail".*on_key\("up"\).*without waiting for a tick or network response/);
     const touchSpec = structuredClone(layoutSpec);
     Object.assign(touchSpec.screens[1].actions[2], {x: 16, y: 250, w: 40, h: 40});
     touchSpec.screens[1].actions.push({input: 'back', target: 'main'}, {input: 'long_ok', target: 'main'});

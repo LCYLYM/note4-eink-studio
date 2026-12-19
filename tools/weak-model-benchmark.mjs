@@ -14,6 +14,7 @@ const option = name => process.argv.find(arg => arg.startsWith(name + '='))?.sli
 const repo = resolve(option('--repo') ?? root);
 const output = option('--output');
 const only = option('--case');
+const adapters = process.argv.includes('--adapters');
 const model = process.env.MODEL_NAME;
 const key = process.env.MODEL_API_KEY;
 const base = process.env.MODEL_BASE_URL;
@@ -35,6 +36,10 @@ const cases = [
   ['books', 'recovery', '修复阅读记录，保留确认加一和上下在两页之间导航。'],
   ['practice', 'recovery', '修复练习计数器，保留确认加一和上下在两页之间导航。'],
 ];
+if (adapters) cases.push(
+  ['api-repo', 'create', '用注册 GitHub repo 适配器做收藏仓库卡；确认键可切页。加载、空、离线、429、旧数据都能用，长名称不越界。用目标 NOTE4 SDK 并保存 API 状态回放为锁定回归。'],
+  ['push-doc', 'create', '做推送文档看板，只读 relay state.title，确认键切换概要与正文。加载、空、离线和旧数据要能翻页，长文本限宽限行。用目标 NOTE4 SDK 并保存对应锁定回归。'],
+);
 const seed = (spec, id) => ({...spec, title: id, js: {...spec.js, files: {
   'project.md': '# Counter\nOK increments; up and down switch overview and detail. Keep the regression.',
   'logic.js': 'var n=0,screen="main";function add(){n+=1;}',
@@ -54,7 +59,7 @@ function usesSdkIcon(node) {
   if (!node || typeof node !== 'object') return false;
   if (/^Function/.test(node.type ?? '') && /^n4/.test(node.id?.name ?? '')) return false;
   if (node.type === 'CallExpression') {
-    const arg = node.arguments[{n4Icon: 0, n4Header: 4, n4KeyHints: 3, n4Dialog: 6}[node.callee.name]];
+    const arg = node.arguments[{n4Icon: 0, n4TimerMark: 0, n4Header: 4, n4KeyHints: 3, n4Dialog: 6}[node.callee.name]];
     if (arg && (arg.type !== 'Literal' || arg.value)) return true;
   }
   return Object.values(node).some(usesSdkIcon);
@@ -103,11 +108,15 @@ try {
     let calls = 0, fault = false;
     const checks = [];
     const modelTurnErrors = [];
+    const toolRounds = [];
     platform.router.complete = async (...args) => {
       if (calls >= limit.calls) throw Error('BENCHMARK_CALL_LIMIT');
       calls++;
       try {
-        return await originalComplete(...args);
+        const response = await originalComplete(...args);
+        const calls = response.data?.choices?.[0]?.message?.tool_calls;
+        toolRounds.push(calls?.map(call => call.function?.name) ?? []);
+        return response;
       } catch (e) {
         modelTurnErrors.push({round: calls, code: safe(e.code ?? e.message), maxOutput: args[1].max_tokens});
         throw e;
@@ -141,24 +150,30 @@ try {
       const js = final.spec.js;
       const {source} = bundleProject(js);
       try { sdkIconSource = usesSdkIcon(parse(source, {ecmaVersion: 5})); } catch {}
-      const src = sdkPreamble(js.sdk_abi) + buildFontPreamble(js.font) + ensureVoiceComponentSource(source);
+      const relay = js.conn_mode === 'relay' ? 'var N4_RELAY="https://sandbox.note4.invalid/api/relay/mock",SECRET=N4_RELAY;\n' : '';
+      const src = relay + sdkPreamble(js.sdk_abi) + buildFontPreamble(js.font) + ensureVoiceComponentSource(source);
       if (vm.start(src, {}, js.refresh, js.asset ? 64 : (js.photos?.length ?? 0)) === 0 && vm.dirty()) {
         const pixels = vm.pixels(false);
         usable = !vm.oob().count && pixels.some(pixel => pixel !== pixels[0]);
         await writeFile(join(output, id + '.png'), encode({width: 400, height: 300, data: pixels.map(gray => gray * 17), channels: 1}));
       }
     }
+    const adapterCase = id === 'api-repo' || id === 'push-doc';
+    const adapterRegression = !adapterCase || (report?.regression_cases?.length > 0 &&
+      final.spec.js?.conn_mode === (id === 'api-repo' ? 'public' : 'relay'));
     const row = {id, category, calls, fault, firstPass: checks[0]?.ok === true,
       repairRounds: new Set(checks.filter(check => !check.ok).map(check => check.round)).size,
       overflowChecks: checks.filter(check => check.errors.some(error => /out.of.bounds|文字超出|text.*overflow/i.test(error))).length,
       interactionChecks: report?.verified_actions?.length ?? 0, lockedRegressions: report?.regression_cases?.length ?? 0,
       sdkIconSource, usable, httpRequests: done.http_requests ?? 0,
       verifiedIconSlots: report?.verified_icons?.length ?? 0,
+      ...(adapterCase ? {adapterRegression} : {}),
+      ...(!done.changed || done.state !== 'completed' ? {toolRounds} : {}),
       ...(modelTurnErrors.length ? {modelTurnErrors} : {}),
       ...(checks.some(check => !check.ok) ? {firstGateError: safe(checks.find(check => !check.ok).errors[0])} : {}),
       ...(!done.changed || done.state !== 'completed' ? {toolFailures: [...new Set(done.steps.filter(step => step.result?.ok === false)
         .map(step => safe(step.tool + ': ' + (step.result.error ?? step.result.engine_check?.layout_errors?.[0] ?? 'failed'))))].slice(-8)} : {}),
-      passed: done.state === 'completed' && done.changed && usable && report?.finish_gate_passed === true && (!report?.fix_hints?.length) &&
+      passed: done.state === 'completed' && done.changed && usable && report?.finish_gate_passed === true && (!report?.fix_hints?.length) && adapterRegression &&
         (category === 'create' || report?.regression_cases?.includes('navigate')) &&
         (category !== 'recovery' || fault),
       ...(!done.changed || done.state !== 'completed' ? {error: safe(done.error ?? 'No source edit completed')} : {})};

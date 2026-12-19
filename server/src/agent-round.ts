@@ -2,6 +2,7 @@ import {projectTree} from '../../shared/unified-app/virtual-project.mjs';
 import {modelWork, redactReply, sanitizeMessages, textBytes, toolReceipt} from './context';
 import type {AgentWiki} from './agent-state';
 import {virtualSymbols, wikiContracts} from './agent-symbols';
+import {agentProjectSdk, wikiSdkAdapters, wikiSdkLineage, wikiSdkMigration} from './agent-sdk';
 
 export const estimate = (value: unknown) => Math.ceil(textBytes(value) / 2) + 128;
 
@@ -18,23 +19,31 @@ function fileRole(path: string) {
 
 export async function projectWiki(work: any, prior?: AgentWiki, round?: number, priorFiles?: Record<string, string>): Promise<AgentWiki | undefined> {
   const files = work.spec.js?.files;
-  if (!files) return;
-  if (prior?.contracts && prior.revision === work.rev && prior.last_green_rev === work.last_green_rev) return prior;
-  const tree = projectTree(files);
+  const sdk = agentProjectSdk(work.spec);
+  if (!sdk || (!files && !work.lineage)) return;
+  const lineage = wikiSdkLineage(work.lineage), sdk_migration = wikiSdkMigration(work.sdk_migration);
+  const sameSdk = JSON.stringify(prior?.sdk) === JSON.stringify(sdk);
+  const sameRevision = prior?.revision === work.rev;
+  if (sameSdk && sameRevision && prior?.contracts && prior.last_green_rev === work.last_green_rev &&
+      JSON.stringify(prior.lineage) === JSON.stringify(lineage) && JSON.stringify(prior.sdk_migration) === JSON.stringify(sdk_migration)) return prior;
+  const tree = files ? projectTree(files) : {files: [{path: 'source', bytes: new TextEncoder().encode(work.spec.js.source).length}]};
   return {
     revision: work.rev,
     purpose: redactReply(work.spec.title).slice(0, 120),
     last_green_rev: work.last_green_rev,
+    sdk, lineage, sdk_migration,
+    adapters: sameSdk && sameRevision ? prior?.adapters : wikiSdkAdapters(work.spec.js),
     documents: tree.files.filter(file => file.path.endsWith('.md')),
-    contracts: prior && prior.revision === work.rev && prior.contracts ? prior.contracts : wikiContracts(files),
+    contracts: sameSdk && sameRevision && prior?.contracts ? prior.contracts : files ? wikiContracts(files) : [],
     files: await Promise.all(tree.files.map(async file => {
       const prev = prior?.files.find(item => item.path === file.path);
-      if (prev && priorFiles?.[file.path] === files[file.path]) return prev;
-      const bytes = new TextEncoder().encode(files[file.path]);
+      const source = files ? files[file.path] : work.spec.js.source;
+      if (sameSdk && prev && priorFiles?.[file.path] === source) return prev;
+      const bytes = new TextEncoder().encode(source);
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
       const hash = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
       return {...file, role: fileRole(file.path), hash,
-        symbols: file.path.endsWith('.js') ? (prev?.hash === hash ? prev.symbols : undefined) ?? virtualSymbols(files[file.path]) : undefined,
+        symbols: file.path.endsWith('.js') ? (sameSdk && prev?.hash === hash ? prev.symbols : undefined) ?? virtualSymbols(source) : undefined,
         last_changed_round: prev?.hash === hash ? prev.last_changed_round : round};
     })),
   };
@@ -152,14 +161,20 @@ export function buildAgentRound({system, work, wiki, transcript, summary, requir
   const current = modelWork(work);
   const frame = wiki && {purpose: wiki.purpose, files: wiki.files.map(({path, role, bytes, symbols}) => ({path, role, bytes, symbols})),
     contracts: wiki.contracts,
-    project_md: work.spec.js.files['project.md'] ?? '', last_green_rev: wiki.last_green_rev,
+    project_md: work.spec.js.files?.['project.md'] ?? '', last_green_rev: wiki.last_green_rev,
     contract: 'ES5 files share one global scope; preserve shared APIs and locked Playtest regressions.'};
-  if (frame) delete current.spec.js.project;
+  if (frame && current.spec.js) {
+    delete current.spec.js.project;
+    delete current.lineage;
+    delete current.sdk_migration;
+  }
   const prefix = {source: wiki ? 'project-checkpoint' : 'persistent-checkpoint',
     work_id: work.id, rev: work.rev, request: originalRequest ?? latestRequest,
     ...(originalRequest === undefined ? {} : {resume_instruction: latestRequest}),
     pinned_requirements: pinned, current_work: current,
-    project: frame, service_ids: services, plan, layout_spec: layoutSpec, generation_stage: generationStage};
+    project: frame, sdk: wiki?.sdk ?? agentProjectSdk(work.spec),
+    lineage: wiki?.lineage, sdk_migration: wiki?.sdk_migration, adapters: wiki?.adapters,
+    service_ids: services, plan, layout_spec: layoutSpec, generation_stage: generationStage};
   let receipts = dedupeReceipts(blocks);
   const payload = (extra: Record<string, unknown>, snapshot: object) => [
     {role: 'system', content: correctionHint ? system + '\n' + correctionHint : system},

@@ -52,6 +52,35 @@ without cancelling the completed task. A `review_repair` proposal requires a
 new, explicit user request; the scheduler never edits, publishes, or performs
 external actions.
 
+## SDK context and read-only migration proposals
+
+Optional `task.agent_state.sdk` and `project_wiki.sdk` record resolved
+`source_abi`, registry `current_abi`, and `registry_version` when available
+(`abi` and `version` are aliases). This is `spec.js.sdk_abi`, not the ND4A
+container ABI. Agent rounds pin the SDK identity even without virtual files.
+If the SDK identity changes on resume or between rounds, the Agent drops the
+old model transcript and summary, retains user requirements, and emits
+`resumed` with code `SDK_CONTEXT_REBUILT`. It does not replay old tool calls.
+
+The Wiki projects `work.lineage` (including verified root, parent and immutable
+import ABI when present) and `work.sdk_migration` from the shared
+`docs/v35-sdk-adapters-lineage-api.md` contract. It does not infer verified
+ancestry from content digests. For statically identifiable public
+`net.request` calls, `project_wiki.adapters` lists matching registry IDs,
+browser permission, method, response schema and limits; computed requests
+are not inferred. None of these fields include credentials, request URLs,
+payloads, or import/remix tokens.
+
+`preview_sdk_migration` takes exact `work_id`, `base_rev` and `to_abi` (the
+registry's current ABI). Optional `task.agent_state.sdk_migration` publishes
+the read-only planner's `source_rev`, `from_abi`, `to_abi`, affected
+files, compatibility guidance and local Finish Gate evidence. There is no
+apply token or Agent apply tool; use the explicit Studio SDK migration flow.
+When the SDK planner is not wired in, the Agent returns guidance with
+`verification_unavailable` and does not guess at a candidate. Ordinary
+Agent writes reject unknown/removed direct SDK references before saving;
+supported aliases are advisory, and SDK ABI changes require the Studio flow.
+
 ## Contract repair
 
 Each diagnostic is `{kind,path,line,related_paths,symbol?}`. The kind is

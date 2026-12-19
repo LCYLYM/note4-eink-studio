@@ -63,8 +63,10 @@ function checkPublicRequest(request: Note4Vm['netQueue'][number], spec: any) {
 
 function checkPublicResponse(adapter: ReturnType<typeof publicAdapter>, status: number, body: string) {
   if (adapter && (new TextEncoder().encode(body).length > adapter.maxBytes ||
-      (status >= 200 && status < 300 && !adapterResponseMatches(adapter, body)))) {
-    throw Error('Invalid fixture for ' + adapter.id + ': use its response shape and byte limit from lookup_public_api.');
+      ((status >= 200 && status < 300 || status === sdk.adapterStatuses.stale) && !adapterResponseMatches(adapter, body)))) {
+    const fix = 'Use the response shape and byte limit from lookup_public_api for fresh and stale fixtures.';
+    throw finishError('Invalid fixture for ' + adapter.id + ': ' + fix,
+      {code: 'API_INVALID_FIXTURE', subject: adapter.id, fix});
   }
 }
 
@@ -116,19 +118,21 @@ function mockNetPreamble(connMode: string | undefined) {
 function assertScreenFit(v: Note4Vm, where: string) {
   const off = v.oob();
   if (off.count) {
-    const fix = 'Keep shapes (including stroke/radius) within x=0..399, y=0..299; measure text with ui.measure() in its active font, then fit it to the available width and line count.';
+    const fix = 'Keep shapes (including stroke/radius) within x=0..399, y=0..299; measure text with ui.measure() in its active font, then fit it to the available width and line count.' +
+      (where.startsWith('on_net') ? ' For remote text, use label()/block() from the layout recipe in a fixed slot; replay the same status with long text.' : '');
     throw finishError(`${where}: out-of-bounds drawing near x=${off.x}, y=${off.y} on the 400x300 screen. ${fix}`,
       {code: 'SCREEN_BOUNDS', subject: where, x: off.x, y: off.y, fix});
   }
 }
 
 function replay(v: Note4Vm, spec: any, steps: PlaytestStep[], mockNet?: MockNetMap,
-  inspectFrame?: (pixels: Uint8Array, screen: unknown) => void) {
+  inspectFrame?: (pixels: Uint8Array, screen: unknown) => void, provisionRelay = false) {
   const bundle = spec.js.files ? bundleProject(spec.js) : undefined;
   const source = bundle?.source ?? spec.js.source;
   assertSdkSource(source, spec.js.sdk_abi);
   const fixtures = mockNet && Object.keys(mockNet).length ? mockNet : undefined;
-  const src = (fixtures || steps.some(step => step.type === 'net_mock') ? mockNetPreamble(spec.js.conn_mode) : '') +
+  const src = (fixtures || steps.some(step => step.type === 'net_mock') ||
+    (provisionRelay && spec.js.conn_mode === 'relay') ? mockNetPreamble(spec.js.conn_mode) : '') +
     sdkPreamble(spec.js.sdk_abi) + buildFontPreamble(spec.js.font) + ensureVoiceComponentSource(source);
   const prefixLines = src.slice(0, src.length - source.length).split('\n').length - 1;
   const locate = bundle ? (line: number) => {
@@ -467,7 +471,9 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   };
 
   // 1. Offline + interactive check
-  timed(() => v.start(jsSrc, {}, mode, frames), 'on_start', true);
+  const offlineSrc = spec.js.conn_mode === 'relay' ? mockNetPreamble('relay') + jsSrc : jsSrc;
+  activeSrc = offlineSrc;
+  timed(() => v.start(offlineSrc, {}, mode, frames), 'on_start', true);
   if (!v.dirty()) throw Error('on_start must draw the first screen and call ui.present()');
   const firstPixels = v.pixels(false);
   mergeLayout('on_start', firstPixels);
@@ -522,8 +528,8 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
   // 3. Declarative Voice Agent (agent.config) tool-probe & Finish Gate verification
   let agentToolsProbed = 0;
   let agentRole = '';
-  activeSrc = jsSrc;
-  timed(() => v.start(jsSrc, {}, mode, frames), 'on_start(agent_probe)', true);
+  activeSrc = offlineSrc;
+  timed(() => v.start(offlineSrc, {}, mode, frames), 'on_start(agent_probe)', true);
   v.dirty();
   const agInfo = (v as any).agent?.() ?? {configured: false, toolCount: 0, role: '', tools: []};
   if (spec.js.voice && spec.js.voice.mode && spec.js.voice.mode !== 'off' && !agInfo.configured) {
@@ -601,19 +607,26 @@ export async function runCheckDirect(spec: any, mockNet?: MockNetMap, options?: 
       verifiedIcons.add(screen);
     };
     for (const action of interactionCases(layout)) {
-      const result = replay(v, spec, action.steps, mockNet, slots.size ? inspectFrame : undefined);
+      const result = replay(v, spec, action.steps, mockNet, slots.size ? inspectFrame : undefined, true);
       for (const hint of result.einkSummary.waveformBudget.hints) refreshHints.add(hint);
       if (result.initial && result.initial.state?.screen !== root) {
         layoutErrors.push(`Interaction: on_start must render screen "${root}" and on_playtest_state() must return its actual ID as screen.`);
         break;
       }
       if (!result.ok) {
-        const step = Math.max(0, result.failed_step - 1);
-        const expected = action.steps[step - 1]?.expect?.state?.screen ?? root;
-        layoutErrors.push(`Interaction ${action.label}: replay step ${step} from "${expected}" failed: ${result.error}. Match the declared action and target screen.`);
+        const step = result.failed_step;
+        const from = step > 1 ? action.steps[step - 2]?.expect?.state?.screen ?? root : root;
+        const input = step ? action.steps[step - 1] : undefined;
+        const target = input?.expect?.state?.screen;
+        const actual = result.steps.at(-1)?.state?.screen;
+        const where = input?.type === 'key' ? `key "${input.key}" on "${from}"` : input ? `input on "${from}"` : 'on_start';
+        const fix = input?.type === 'key' && result.error.startsWith('Frozen Playtest frame')
+          ? ` Update on_key("${input.key}") on "${from}" to render a visibly different frame for "${target}" immediately, without waiting for a tick or network response. Do not declare refresh-only or no-op keys as navigation.`
+          : ' Match the declared action and target screen.';
+        layoutErrors.push(`Interaction ${action.label}: replay step ${step} (${where}) failed: ${result.error}.${target ? ` Expected screen "${target}"; observed ${JSON.stringify(actual ?? null)}.` : ''}${fix}`);
         break;
       }
-      const failedEdge = action.edgeSteps.find(steps => !replay(v, spec, steps, mockNet).ok);
+      const failedEdge = action.edgeSteps.find(steps => !replay(v, spec, steps, mockNet, undefined, true).ok);
       if (failedEdge) {
         const point = failedEdge.at(-1);
         if (point?.type === 'touch') layoutErrors.push(`Interaction ${action.label}: tap at (${point.x},${point.y}) did not verify. Implement the whole declared touch target, not just its center.`);

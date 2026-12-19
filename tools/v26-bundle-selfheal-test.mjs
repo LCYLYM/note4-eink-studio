@@ -52,17 +52,24 @@ try {
       "export {checkProjectContracts} from './server/src/agent-symbols.ts';",
       "export {prepareRenameRepair} from './server/src/agent-changeset.ts';",
       "export {defaults, compile} from './server/src/compiler.ts';",
+      "export {inspectSdkMigration, sdkMigrationCandidate} from './server/src/sdk-migration.ts';",
+      "export {checkJs} from './server/src/vm-check.ts';",
     ].join('\n')}}),
     build({...opts, outfile: join(temp, 'vm-check-worker.mjs'), entryPoints: [join(root, 'server/src/vm-check-worker.ts')]}),
   ]);
   const {Platform, runAgent, defaults, compile, buildAgentRound, projectWiki, boundToolResult, checkProjectContracts,
-    prepareRenameRepair} = await import(pathToFileURL(outfile));
+    prepareRenameRepair, inspectSdkMigration, sdkMigrationCandidate, checkJs} = await import(pathToFileURL(outfile));
   const platform = new Platform(storage.ctx, {DEV_MODE: 'true'});
   const auth = {id: 'dev-user', works: null};
   async function request(path, method = 'GET', body) {
     const result = await platform.fetch(new Request('http://localhost/api' + path, {method,
       ...(body === undefined ? {} : {headers: {'content-type': 'application/json'}, body: JSON.stringify(body)})}));
     return {status: result.status, body: await result.json()};
+  }
+  async function importProject(payload) {
+    const preview = await request('/project-bundles/preview', 'POST', payload);
+    if (preview.status !== 200) return preview;
+    return request('/project-bundles', 'POST', {preview_token: preview.body.preview_token});
   }
   for (const transport of ['wifi', 'usb']) {
     const device_id = 'offline-ring-' + transport;
@@ -78,7 +85,7 @@ try {
   assert.equal(platform.all('operation').length, 0);
   const imported = [];
   for (const item of packages) {
-    const result = await request('/project-bundles', 'POST', {bundle: item.raw});
+    const result = await importProject({bundle: item.raw});
     assert.equal(result.status, 201, JSON.stringify(result.body));
     const work = result.body;
     assert.equal(work.spec.title, item.title);
@@ -89,41 +96,61 @@ try {
     assert.equal(exported.body.bundle, exportVirtualProjectBundle(item.files, {title: item.title}));
     imported.push(work);
   }
-  const bad = await request('/project-bundles', 'POST', {bundle: '{"broken":true}'});
+  const bad = await importProject({bundle: '{"broken":true}'});
   assert.equal(bad.status, 400);
   assert.match(bad.body.error, /工程文件格式/);
   assert.equal(platform.owned('work', auth.id).length, 3);
   const source = 'function on_start(){ui.clear(15);ui.rect(25,25,50,30,0);ui.refresh();}function on_key(){on_start();}';
-  const pasted = await request('/project-bundles', 'POST', {source});
+  const countBefore = platform.owned('work', auth.id).length;
+  const preview = await request('/project-bundles/preview', 'POST', {source});
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.equal(platform.owned('work', auth.id).length, countBefore);
+  const pasted = await request('/project-bundles', 'POST', {preview_token: preview.body.preview_token});
   assert.equal(pasted.status, 201, JSON.stringify(pasted.body));
   assert.equal(pasted.body.spec.js.sdk_abi, 3);
-  assert.deepEqual(pasted.body.lineage, {kind: 'source', digest: createHash('sha256').update(source).digest('hex')});
+  assert.equal(pasted.body.lineage.kind, 'source');
+  assert.equal(pasted.body.lineage.digest, createHash('sha256').update(source).digest('hex'));
+  assert.equal(pasted.body.lineage.rootId, pasted.body.lineage.lineageId);
+  assert.equal(pasted.body.lineage.generation, 0);
+  assert.equal(pasted.body.lineage.source_abi, 3);
+  assert.deepEqual(pasted.body.lineage, preview.body.lineage);
+  assert.equal((await request('/project-bundles', 'POST', {preview_token: preview.body.preview_token})).body.code, 'IMPORT_STALE');
+  const shortLived = await request('/project-bundles/preview', 'POST', {source});
+  storage.db.prepare('UPDATE studio_confirm SET expires=0 WHERE token=?').run(shortLived.body.preview_token);
+  assert.equal((await request('/project-bundles', 'POST', {preview_token: shortLived.body.preview_token})).body.code, 'IMPORT_EXPIRED');
   const artifact = compile(pasted.body.spec, 'import-fixture');
   assert.equal(artifact.manifest.sdk_abi, 3);
-  const dropped = await request('/project-bundles', 'POST', {nd4a: Buffer.from(artifact.bytes).toString('base64')});
+  const dropped = await importProject({nd4a: Buffer.from(artifact.bytes).toString('base64')});
   assert.equal(dropped.status, 201, JSON.stringify(dropped.body));
   assert.notEqual(dropped.body.spec.js.app_id, pasted.body.spec.js.app_id);
   assert.equal(dropped.body.spec.js.source, source);
-  assert.deepEqual(dropped.body.lineage, {kind: 'nd4a', digest: createHash('sha256').update(artifact.bytes).digest('hex'), artifactId: pasted.body.spec.js.app_id});
-  const invalid = await request('/project-bundles', 'POST', {source: source.replace('ui.refresh()', 'ui["refreshh"]()')});
+  assert.equal(dropped.body.lineage.kind, 'nd4a');
+  assert.equal(dropped.body.lineage.digest, createHash('sha256').update(artifact.bytes).digest('hex'));
+  assert.equal(dropped.body.lineage.artifactId, pasted.body.spec.js.app_id);
+  assert.notEqual(dropped.body.lineage.rootId, pasted.body.lineage.rootId);
+  const importedWiki = (await request('/works/' + dropped.body.id)).body.project_wiki;
+  assert.equal(importedWiki.sdk.source_abi, dropped.body.spec.js.sdk_abi);
+  assert.deepEqual(importedWiki.lineage, dropped.body.lineage);
+  assert.deepEqual(importedWiki.files.map(({path}) => path), ['source']);
+  const invalid = await importProject({source: source.replace('ui.refresh()', 'ui["refreshh"]()')});
   assert.equal(invalid.status, 400);
   assert.match(invalid.body.error, /Unknown NOTE4 SDK API ui\.refreshh.*ui\.present|Unknown NOTE4 SDK API ui\.refreshh.*present\(mode\)/);
   const shadows = '\nfunction helper(ui){return ui.custom();}' +
     '\nfunction nested(){function inner(){net["custom"]();}var net={custom:function(){}};inner();}' +
     '\nfunction caught(){try{throw {custom:function(){}};}catch(store){store.custom();}}';
-  assert.equal((await request('/project-bundles', 'POST', {source: source + shadows})).status, 201);
-  const globalTypo = await request('/project-bundles', 'POST', {source: source + shadows + '\nfunction globalTypo(){net.custom();}'});
+  assert.equal((await importProject({source: source + shadows})).status, 201);
+  const globalTypo = await importProject({source: source + shadows + '\nfunction globalTypo(){net.custom();}'});
   assert.equal(globalTypo.status, 400);
   assert.match(globalTypo.body.error, /Unknown NOTE4 SDK API net\.custom at line 5/);
   console.log('ok review: SDK checks distinguish local names and inherited scopes from global device namespaces');
-  assert.equal((await request('/project-bundles', 'POST', {nd4a: 'TkQ0QQ=='})).status, 400);
+  assert.equal((await importProject({nd4a: 'TkQ0QQ=='})).status, 400);
   const paddedSource = source + '\n//';
   const maxSource = paddedSource.padEnd(65536, 'a');
-  const tooLarge = await request('/project-bundles', 'POST', {source: maxSource});
+  const tooLarge = await importProject({source: maxSource});
   assert.equal(tooLarge.status, 400);
   assert.match(tooLarge.body.error, /App source exceeds 64KiB/);
   const sdkBytes = Buffer.from(artifact.bytes).readUInt32LE(8) - Buffer.byteLength(source);
-  const fits = await request('/project-bundles', 'POST', {source: maxSource.slice(0, -sdkBytes)});
+  const fits = await importProject({source: maxSource.slice(0, -sdkBytes)});
   assert.equal(fits.status, 201, JSON.stringify(fits.body.error));
   assert.equal(Buffer.from(compile(fits.body.spec, 'size-fixture').bytes).readUInt32LE(8), 65536);
   console.log('ok review: Studio import uses the compiled source limit including the SDK preamble');
@@ -140,9 +167,15 @@ try {
   backupHeader.writeUInt32LE(backupManifest.length, 4);
   backupHeader.writeUInt32LE(backupPayload.length, 8);
   const legacyArtifact = Buffer.concat([backupHeader, backupManifest, backupPayload]);
-  const importBackup = artifact => platform.fetch(new Request('http://localhost/api/import', {method: 'POST',
-    body: zipSync({'manifest.json': Buffer.from('{"format":"note4.work/1"}'),
-      'work.json': Buffer.from(JSON.stringify(backupSpec)), 'artifact.nd4a': artifact})}));
+  const importBackup = async artifact => {
+    const preview = await platform.fetch(new Request('http://localhost/api/import/preview', {method: 'POST',
+      body: zipSync({'manifest.json': Buffer.from('{"format":"note4.work/1"}'),
+        'work.json': Buffer.from(JSON.stringify(backupSpec)), 'artifact.nd4a': artifact})}));
+    if (preview.status !== 200) return preview;
+    const {preview_token} = await preview.json();
+    return platform.fetch(new Request('http://localhost/api/import', {method: 'POST',
+      headers: {'content-type': 'application/json'}, body: JSON.stringify({preview_token})}));
+  };
   const legacyBackup = await importBackup(legacyArtifact);
   assert.equal(legacyBackup.status, 201, await legacyBackup.clone().text());
   assert.equal((await legacyBackup.json()).spec.js.source, backupSpec.js.source);
@@ -160,18 +193,62 @@ try {
   assert.equal((await importBackup(Buffer.concat([aliasHeader, aliasManifest, aliasPayload]))).status, 201);
   assert.equal((await importBackup(compile(backupSpec, 'portable').bytes)).status, 201);
   assert.equal((await importBackup(legacyArtifact)).status, 400);
+  backupSpec.js.sdk_abi = 4;
+  const currentBackup = await (await importBackup(compile(backupSpec, 'portable').bytes)).json();
+  assert.equal(currentBackup.spec.js.sdk_abi, 4);
+  assert.equal((await request('/works/' + currentBackup.id, 'DELETE')).status, 200);
   console.log('ok review: legacy and current ZIP artifacts import only when bytes exactly match their definition');
+
+  const beforeMigration = pasted.body, migrationPath = '/works/' + beforeMigration.id + '/sdk-migration';
+  const inspection = await inspectSdkMigration(beforeMigration, 4);
+  assert.equal(inspection.status, 'verified', JSON.stringify(inspection));
+  assert.equal(inspection.compatibility[0].replacement, 'ui.present');
+  assert.equal(Object.hasOwn(inspection, 'migration_token'), false);
+  const ambiguous = await inspectSdkMigration({...beforeMigration, spec: {...beforeMigration.spec,
+    js: {...beforeMigration.spec.js, source: source + 'function dormant(){ return this.ui.refresh(); }'}}}, 4);
+  assert.equal(ambiguous.status, 'guidance');
+  const oversizedMigrationSource = source + '\n/*' + 'x'.repeat(65530 - Buffer.byteLength(source)) + '*/';
+  const oversized = {...beforeMigration, id: 'sdk-oversized', spec: {...beforeMigration.spec,
+    js: {...beforeMigration.spec.js, source: oversizedMigrationSource}}};
+  const {candidate} = sdkMigrationCandidate(oversized.spec, 3, 4);
+  assert.ok(Buffer.byteLength(candidate.js.source) < 65536);
+  assert.equal((await checkJs(candidate)).finish_gate_passed, true);
+  assert.throws(() => compile(candidate, 'check'), /App source exceeds 64KiB/);
+  platform.put('work', oversized);
+  const blockedMigration = await request('/works/' + oversized.id + '/sdk-migration/preview', 'POST',
+    {base_rev: oversized.rev, to_abi: 4});
+  assert.equal(blockedMigration.body.status, 'blocked', JSON.stringify(blockedMigration.body));
+  assert.equal(blockedMigration.body.evidence, 'finish_gate_failed');
+  assert.equal(Object.hasOwn(blockedMigration.body, 'migration_token'), false);
+  const proposal = await request(migrationPath + '/preview', 'POST', {base_rev: beforeMigration.rev, to_abi: 4});
+  assert.equal(proposal.body.evidence, 'finish_gate_passed', JSON.stringify(proposal.body));
+  assert.equal(platform.work(auth.id, beforeMigration.id).spec.js.source, source);
+  const applied = await request(migrationPath + '/apply', 'POST', {migration_token: proposal.body.migration_token});
+  assert.equal(applied.status, 200, JSON.stringify(applied.body));
+  assert.equal(applied.body.spec.js.sdk_abi, 4);
+  assert.match(applied.body.spec.js.source, /ui\.present\(\)/);
+  assert.equal(applied.body.sdk_migration.source_rev, beforeMigration.rev);
+  assert.equal(applied.body.lineage.source_abi, 3);
+  assert.equal((await request(migrationPath + '/apply', 'POST', {migration_token: proposal.body.migration_token})).body.code, 'MIGRATION_STALE');
+  assert.equal((await request(migrationPath + '/preview', 'POST', {base_rev: beforeMigration.rev, to_abi: 4})).body.code, 'MIGRATION_STALE');
+  assert.equal((await request(migrationPath + '/preview', 'POST', {base_rev: applied.body.rev, to_abi: 99})).body.fix_hints[0].code, 'SDK_UNSUPPORTED_ABI');
+  console.log('ok V3.5 SDK: read-only exact-revision inspection, explicit and single-use apply, preserved source ABI and both backup ABIs');
 
   const browserCode = await readFile(join(root, 'web/studio.js'), 'utf8');
   const downloads = [], toasts = [], opened = [], confirmations = [];
-  let downloadedBlob, revoked, editor, confirmSwitch = false;
+  let downloadedBlob, revoked, editor, review;
   const browser = runInNewContext(browserCode.slice(0, browserCode.indexOf('\nboot().catch(')).replace(/^import .*;$/gm, '') + `
     ({S, exportProjectBundle, importProjectBundle, ACTS,
       wire(request, open, notify) { api = request; openWork = open; tell = notify; }});
   `, {
     document: {body: {insertAdjacentHTML() {}}, querySelector: selector => selector === '#source' ? editor : null, addEventListener() {},
       createElement: () => ({click() { downloads.push({href: this.href, filename: this.download}); }})},
-    window: {addEventListener() {}, confirm(message) { confirmations.push(message); return confirmSwitch; }},
+    window: {addEventListener() {}, confirm(message) { confirmations.push(message); return false; }},
+    createStudioEcosystem: options => ({open: async (mode, payload) => {
+      assert.equal(mode, 'project');
+      const preview = await options.api('/project-bundles/preview', 'POST', payload);
+      review = {options, preview};
+    }}),
     Note4USB: EventTarget, createSimHardwareVoice: () => ({}), Blob,
     setTimeout: callback => callback(),
     URL: {createObjectURL(blob) { downloadedBlob = blob; return 'blob:project'; }, revokeObjectURL(url) { revoked = url; }},
@@ -186,6 +263,12 @@ try {
     if (response.status >= 400) throw Error(response.body.error);
     return response.body;
   }, (id, work) => opened.push({id, work}), text => toasts.push(text));
+  const confirmProject = async () => {
+    if (review.options.getContext().dirty || review.options.getContext().busy) return false;
+    const work = await review.options.api('/project-bundles', 'POST', {preview_token: review.preview.preview_token});
+    await review.options.changed(work);
+    return true;
+  };
   await browser.ACTS.exportProjectBundle();
   assert.deepEqual(downloads, [{href: 'blob:project', filename: imported[2].id + '.note4proj.json'}]);
   assert.equal(revoked, 'blob:project');
@@ -201,11 +284,14 @@ try {
   assert.equal(browser.S.recording, recording);
   assert.equal(opened.length, 0);
   await browser.importProjectBundle({size: packages[0].raw.length, text: async () => packages[0].raw});
+  assert.equal(opened.length, 0, 'a valid file opens a preview, never creates or switches works');
+  assert.equal(typeof review.preview.preview_token, 'string');
+  await confirmProject();
   assert.deepEqual(opened[0].work.spec.js.files, packages[0].files);
   assert.notEqual(opened[0].id, imported[2].id);
-  assert.deepEqual(toasts, ['已导入为新作品']);
+  assert.deepEqual(toasts, []);
   assert.equal(confirmations.length, 0);
-  console.log('ok Studio: download, canceled and oversized picks, invalid import preserves recording, valid import opens new work');
+  console.log('ok Studio: downloads and invalid picks preserve recording; valid imports preview before explicit token confirmation');
 
   const initial = platform.save(auth.id, defaults('js'));
   browser.S.work = initial;
@@ -216,16 +302,18 @@ try {
   const importing = browser.importProjectBundle(file);
   editor.value = draft;
   await importing;
-  assert.deepEqual(confirmations, ['源码框中有未保存的修改，确定放弃修改切换作品吗？']);
+  assert.equal(await confirmProject(), false);
+  assert.deepEqual(confirmations, []);
   assert.equal(opened.length, 1);
   assert.equal(browser.S.work, initial);
   assert.equal(editor.value, draft);
-  confirmSwitch = true;
+  editor.value = initial.spec.js.source;
   await browser.importProjectBundle(file);
-  assert.equal(confirmations.length, 2);
+  assert.equal(confirmations.length, 0);
+  await confirmProject();
   assert.equal(opened.length, 2);
   assert.deepEqual(opened[1].work.spec.js.files, packages[0].files);
-  console.log('ok review: import prompts for unsaved source before switching, preserves the draft on cancel, and switches on confirmation');
+  console.log('ok review: unsaved source blocks confirmation without replacing the draft; clean source permits the explicit import');
 
   const clean = 'score = 2; ui.clear(15); ui.rect(80,10,20,20,0); cue(0);';
   const broken = 'score = 1; ui.clear(0); ui.rect(80,10,20,20,15); cue(15);';
@@ -314,7 +402,7 @@ try {
   const textTurn = text => ({role: 'assistant', content: text});
   const toolTurn = (id, name, args) => ({role: 'assistant', tool_calls: [{id, type: 'function',
     function: {name, arguments: JSON.stringify(args)}}]});
-  const repair = platform.save(auth.id, {...defaults('js'), js: {...defaults('js').js, source}});
+  const repair = platform.save(auth.id, {...defaults('js'), js: {...defaults('js').js, sdk_abi: 3, source}});
   const repairTask = {id: 'sdk-repair-task', owner: auth.id, work_id: repair.id, base_rev: repair.rev,
     state: 'queued', message: '修好并验证绘图', steps: []};
   platform.put('task', repairTask);
@@ -324,24 +412,87 @@ try {
     if (++repairRound === 1) message = toolTurn('break-sdk', 'edit_source', {
       work_id: repair.id, base_rev: repair.rev, edits: [{old_text: 'ui.refresh()', new_text: 'ui.refreshh()'}],
     });
-    else if (repairRound === 2 || repairRound === 4) message = textTurn('已完成。');
-    else if (repairRound === 3 || repairRound === 5) {
-      const hint = payload.messages.map(item => {
-        try { return JSON.parse(item.content); } catch { return null; }
-      }).findLast(item => item?.source === 'deterministic-final-check')?.fix_hints?.[0];
-      assert.equal(hint?.code, repairRound === 3 ? 'SDK_UNKNOWN_API' : 'SDK_DEPRECATED_API');
+    else if (repairRound === 2) {
+      assert.equal(platform.work(auth.id, repair.id).rev, repair.rev);
+      const receipt = JSON.parse(payload.messages.findLast(item => item.role === 'tool').content);
+      assert.equal(receipt.fix_hints[0].code, 'SDK_UNKNOWN_API');
+      assert.match(receipt.fix_hints[0].fix, /present/);
+      message = toolTurn('keep-compatible-sdk', 'edit_source', {
+        work_id: repair.id, base_rev: repair.rev, edits: [{old_text: 'ui.rect(25,', new_text: 'ui.rect(26,'}],
+      });
+    } else if (repairRound === 3) message = toolTurn('check-compatible-sdk', 'check_work', {
+      work_id: repair.id, base_rev: repair.rev + 1,
+    });
+    else if (repairRound === 4) {
+      const receipt = JSON.parse(payload.messages.findLast(item => item.role === 'tool').content);
+      const hint = receipt.js?.fix_hints?.[0] ?? receipt.fix_hints?.[0];
+      assert.equal(hint?.code, 'SDK_DEPRECATED_API');
       assert.match(hint.fix, /present/);
       message = toolTurn('repair-sdk-' + repairRound, 'edit_source', {
         work_id: repair.id, base_rev: platform.work(auth.id, repair.id).rev,
-        edits: [{old_text: hint.subject + '()', new_text: repairRound === 3 ? 'ui.refresh()' : 'ui.present()'}],
+        edits: [{old_text: hint.subject + '()', new_text: 'ui.present()'}],
       });
     } else message = textTurn('已修复并验证。');
     return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
   };
   await runAgent(platform, repairTask, auth);
   assert.equal(repairTask.state, 'completed', repairTask.error);
-  assert.equal(repairRound, 6);
+  assert.equal(repairRound, 5);
   assert.match(platform.work(auth.id, repair.id).spec.js.source, /ui\.present\(\)/);
+  const digest = char => char.repeat(64);
+  const remixed = {
+    ...dropped.body,
+    lineage: {...dropped.body.lineage, lineageId: digest('a'), rootId: digest('b'), parentId: digest('c'),
+      generation: 3, ancestorIds: [digest('b')], source_abi: 3, remix_receipt: 'private-remix-fixture'},
+    sdk_migration: {source_rev: 1, from_abi: 3, to_abi: 4, diagnostics_digest: digest('d'),
+      applied_fixes: [{path: 'source', api: 'ui.refresh', replacement: 'ui.present', line: 1}]},
+  };
+  const remixedWiki = await projectWiki(remixed, importedWiki);
+  assert.equal(remixedWiki.lineage.rootId, digest('b'));
+  assert.equal(remixedWiki.lineage.parentId, digest('c'));
+  assert.equal(remixedWiki.lineage.source_abi, 3);
+  assert.equal(remixedWiki.sdk_migration.to_abi, 4);
+  assert.doesNotMatch(JSON.stringify(remixedWiki), /private-remix-fixture/);
+  const networkWork = {...remixed, spec: {...remixed.spec, js: {...remixed.spec.js, conn_mode: 'public',
+    source: 'function probe(){ net.request({url:"https://api.open-meteo.com/v1/forecast?latitude=1",method:"GET"}); }'}}};
+  const adapterWiki = await projectWiki(networkWork);
+  assert.equal(adapterWiki.adapters[0].id, 'open_meteo_weather');
+  assert.equal(adapterWiki.adapters[0].permission, 'browser-anonymous-read');
+  assert.deepEqual(adapterWiki.adapters[0].response, {current: 'object'});
+  assert.doesNotMatch(JSON.stringify(adapterWiki), /latitude=/);
+  const {id: work_id, rev: base_rev} = dropped.body;
+  const migrationRef = {work_id, base_rev, to_abi: importedWiki.sdk.current_abi};
+  const migrationTask = {id: 'v35-migration-preview', owner: auth.id, ...migrationRef,
+    is_resume: true, state: 'queued', message: '请只检查 SDK 迁移，不写入', steps: [],
+    context: {sdk: {...importedWiki.sdk, registry_version: 'old-fixture'},
+      messages: [{role: 'user', content: 'old SDK transcript fixture'}]}};
+  platform.put('task', migrationTask);
+  const platformInspection = platform.inspectSdkMigration;
+  assert.equal(platformInspection, inspectSdkMigration);
+  platform.inspectSdkMigration = async (work, abi) => {
+    assert.equal(work.id, work_id);
+    assert.equal(work.rev, base_rev);
+    return {...await platformInspection(work, abi), migration_token: 'must-not-leak'};
+  };
+  let migrationRound = 0;
+  platform.router.complete = async (_key, payload) => {
+    const conversation = JSON.stringify(payload.messages);
+    assert.doesNotMatch(conversation, /old SDK transcript fixture|must-not-leak/);
+    const checkpoint = JSON.parse(payload.messages.find(item => item.role === 'user').content);
+    assert.equal(checkpoint.sdk.source_abi, dropped.body.spec.js.sdk_abi);
+    assert.equal(checkpoint.lineage.digest, dropped.body.lineage.digest);
+    const message = ++migrationRound === 1 ? toolTurn('preview-sdk', 'preview_sdk_migration', migrationRef) : textTurn('已检查，未写入。');
+    return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
+  };
+  await runAgent(platform, migrationTask, auth);
+  platform.inspectSdkMigration = platformInspection;
+  assert.equal(migrationTask.state, 'completed', migrationTask.error);
+  assert.ok(migrationTask.agent_state.recovery.some(event => event.code === 'SDK_CONTEXT_REBUILT'));
+  assert.equal(migrationTask.agent_state.sdk_migration.evidence, 'finish_gate_passed');
+  assert.equal(migrationTask.agent_state.sdk_migration.source_rev, base_rev);
+  assert.doesNotMatch(JSON.stringify(migrationTask.agent_state), /must-not-leak/);
+  assert.equal(platform.work(auth.id, work_id).rev, base_rev);
+  console.log('ok V3.5 SDK Agent: pre-save rejection, imported lineage and adapters, stale context reset, read-only WASM migration evidence');
   const wiki = await projectWiki(coordinated);
   const old = Array.from({length: 24}, (_, i) => [
     {role: 'user', content: 'Earlier constraint ' + i},

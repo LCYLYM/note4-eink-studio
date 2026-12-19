@@ -18,6 +18,7 @@ export const SKILLS = {
       '布局中的 actions 是验收契约：首屏用第一项 ID，每屏用实体键声明一个主要动作，其他屏能用键返回首屏。每个已声明动作要产生可见变化；同屏动作 target 填自身 ID。实现 function on_playtest_state(){return JSON.stringify({screen:screen});}，screen 是当前实际画面的 ID；不要写死测试回执。tap 仅供有触控的预览，不能替代实体键。\n' +
       '主操作用一个熟悉的象形，不重复按键说明。选一个图标，照下方例 C 只复制一行，不必获取整套 UI SDK。图标建议不阻塞验收。\n' +
       JS_LAYOUT_RECIPES + '\n' +
+      'label、block、fit、prefix 是示例源码，不是 SDK 函数。增量编辑复用项目已有的绘制函数；短固定文字直接 ui.text。若新用了示例辅助函数，同一次写入加入其定义及依赖。\n' +
       '当前作品与版本已由平台提供，不要重复读取未变化数据。' +
       '对已有 JS 代码做增量修改时优先用 edit_source（精准查找替换，避免整文件重写丢功能、也更省额度）；新建或整体换模板时用 patch_fields；改完用 check_work 验证通过后简短结束，不要重复成功校验，也不要自行 build（用户网页按钮会构建）。' +
       '复杂应用或游戏先用 plan，再按 plan_step 的 start → verify 推进。用 patch_fields 建立 js.files（例如 project.md、state.js、logic.js、ui.js），现有虚拟文件先用 read_file 单独阅读，关联多文件修改用 apply_changeset 一次提交；不改生成的 js.source。计划确立和验证里程碑时更新 project.md：记录目标、不变量、跨文件契约、决定和待办，不超过 4 KiB。绿灯版本可用 next_suggestions 附上至多三条可执行短建议。' +
@@ -64,7 +65,7 @@ const JS_SKILL = {
     '限制：单次处理必须在 1 秒内结束（on_net 3 秒），内存 512KB；没有 setTimeout、没有 DOM。' +
     '联网与连接模式（js.conn_mode）：local 为纯本地应用；public 为直连免密钥公开接口；relay 为本站数据推送通道（当用户想从电脑、脚本、手机或机器人传数据到墨水屏，或把按键动作回传电脑时，设 js.conn_mode=\'relay\'，并在 js.source 第一行写 // RELAY_JSON: {...} 标明读取的 JSON 字段示例；代码里读全局 RELAY 变量：GET RELAY 返回 {ok:true,state:{...},messages:[{id,from,who,text}]}，回传按键动作时 POST RELAY+\'/outbox\' 并设 keep:true 发 JSON 如 {action:\'ack\',text:\'已收到\'}；首次打开必须先展示好看的示例数据，不能空白）；apikey 为第三方平台密钥（设 js.conn_mode=\'apikey\' 与清晰的 js.secret_label，读全局 KEY）；url 为订阅链接或同局域网地址（设 js.conn_mode=\'url\' 与 js.secret_label，读全局 KEY）。' +
     `生成应用的第三方 HTTP 仅限注册接口（${PUBLIC_ADAPTERS.map(a => a.id).join('、')}）。先调用 lookup_public_api(query) 获取 URL、认证、限速与响应形状，再设 js.conn_mode='public'；没有匹配接口时保留离线体验，不编造接口，不用其它模式绕过注册表。保留首屏示例兜底，用 mock_net_sample 调 check_work 核验。` +
-    'net.request({key,url,method,headers,body,keep}) 结果进 function on_net(key,status,body)。用 net.result(status) 读取 {ok,stale,error}，ok 为真时读取原始 body；stale 表示浏览器返回了上次的数据。真机 status=0 表示离线。长按下键是系统退出。' +
+    'net.request({key,url,method,headers,body,keep}) 结果进 on_net(key,status,body)。net.result(status) 返回 {ok,stale,error}；ok 才解析 body，stale 标「旧数据」且不更新时间。空、失败、离线仍可按键。远程文字限宽限行；用 net_mock 回放状态。' +
     '端侧语音+Agent标准组件（固件 2.1+ 原生内置，支持一键集成到任何自定义应用，严禁手写底层录音/灯效/ASR/TTS/HTTP循环）：' +
     '当用户需要语音交互、语音增删改查，或要求接入「语音+Agent组件」时，遵循以下零冲突标准组件规范：' +
     '① 默认按键零冲突共存：设置 js.voice={mode:\'both\', long_trigger:\'double_click\', tts:\'stella\', search:true}——固件底层仅接管「按住确认键>=260ms=短录说话/播报中途抢占插话」与「双击确认键=免提连续长录（单击结束）」，完全不打断原有的上下键(up/down)、单击确认键(ok)与隔空挥手(wave)日常交互！纯长录会议台可设 long_trigger:\'click\'。' +

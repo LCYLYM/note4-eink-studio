@@ -59,7 +59,7 @@ try {
   assert.equal((await json(call(older + '/publish', request()), 409)).code, 'UNSUPPORTED');
   const green = await json(call(wifi + '/publish/preflight', target()));
   assert.equal(green.ok, true);
-  assert.equal(green.artifact.sdk_abi, 3);
+  assert.equal(green.artifact.sdk_abi, work.spec.js.sdk_abi);
   assert.ok(green.artifact.byte_length <= green.artifact.max_bytes);
   const unregistered = platform.save('dev-user', {...work.spec, js: {...work.spec.js, conn_mode: 'public',
     source: work.spec.js.source.replace('ui.present();', "net.request({key:'data',url:'https://fixture.invalid/data',method:'GET'});ui.present();"),

@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import sdk from '../../web/note4-sdk.json';
 
 const expected = z.object({
   changed: z.boolean().optional(),
@@ -6,12 +7,15 @@ const expected = z.object({
 }).strict();
 const evidence = {expect: expected.optional(), sketch: z.boolean().optional()};
 const x = z.number().int().min(0).max(399), y = z.number().int().min(0).max(299);
+const mockStatus = z.number().int().refine(status =>
+  (status >= 100 && status <= 599) || Object.values(sdk.adapterStatuses).includes(status),
+  'Use an HTTP status (100–599) or a documented SDK adapter status.');
 const step = z.discriminatedUnion('type', [
   z.object({type: z.literal('key'), key: z.enum(['up', 'down', 'ok', 'back', 'long_ok']), ...evidence}).strict(),
   z.object({type: z.literal('touch'), gesture: z.enum(['tap', 'drag']), x, y, end_x: x.optional(), end_y: y.optional(), ...evidence}).strict(),
   z.object({type: z.literal('tick'), ms: z.number().int().min(1).max(86400000), ...evidence}).strict(),
   z.object({type: z.literal('net_mock'), online: z.boolean(),
-    responses: z.record(z.object({status: z.number().int().min(100).max(599), body: z.unknown().optional()}).strict()).optional(),
+    responses: z.record(z.object({status: mockStatus, body: z.unknown().optional()}).strict()).optional(),
     ...evidence}).strict(),
 ]).superRefine((s, ctx) => {
   if (s.type === 'touch') {

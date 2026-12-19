@@ -48,6 +48,9 @@ assert.deepEqual(readProjectFile(files, 'project.md', 1, 1), {path: 'project.md'
 assert.equal(readProjectFile({'project.md': ''}, 'project.md').text, '');
 assert.throws(() => readProjectFile(files, 'missing.js'), /Unknown/);
 assert.throws(() => readProjectFile(files, 'ui.js', 0, 1), /range/);
+assert.deepEqual(readProjectFile(files, 'project.md', 1, 200), readProjectFile(files, 'project.md'));
+assert.throws(() => readProjectFile(files, 'project.md', 3, 4), /range/);
+assert.throws(() => readProjectFile(files, 'project.md', 1, 201), /range/);
 const edited = editProjectFile(files, 'logic.js', 'data.multiplier', '3');
 assert.equal(edited['logic.js'], 'score = score * 3;');
 assert.equal(files['logic.js'], 'score = score * data.multiplier;');
@@ -233,10 +236,10 @@ try {
   now += 60000;
   status = 404;
   assert.equal((await removedRequest()).status, 404);
-  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'rate-limit'});
+  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'rate-limit', state: 'unavailable', adapter_id: 'tencent_stock_kline'});
   now += 60000;
   status = 0;
-  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'network'});
+  assert.deepEqual(await removedRequest(), {status: 0, body: '', error: 'network', state: 'unavailable', adapter_id: 'tencent_stock_kline'});
   console.log('ok review: rejected adapter resources are not served from cache on rate-limited or offline retries');
   for (const transient of [408, 429]) {
     status = 200;
@@ -244,7 +247,8 @@ try {
     const fresh = await removedRequest();
     status = transient;
     now += 60000;
-    const stale = {status: 200, body: fresh.body, stale: true, error: 'http'};
+    const stale = {status: 200, body: fresh.body, stale: true, error: 'http', state: 'stale',
+      adapter_id: 'tencent_stock_kline', last_success_at: fresh.last_success_at};
     assert.deepEqual(JSON.parse(fresh.body), stockBody(symbols[0]));
     assert.deepEqual(await removedRequest(), stale);
     assert.deepEqual(await removedRequest(), stale);
@@ -253,6 +257,51 @@ try {
     assert.deepEqual(await removedRequest(), {...stale, error: 'network'});
   }
   console.log('ok review: HTTP 408/429 preserve valid cached data and serve it as stale');
+  for (const [url, data, kind] of [
+    ['https://api.open-meteo.com/v1/forecast?latitude=40&longitude=-75&current=temperature_2m', {current: {}}, 'public'],
+    ['https://api.github.com/repos/a/b', {full_name: 'a/b', stargazers_count: 1}, 'public'],
+    ['https://open.er-api.com/v6/latest/CNY', {rates: {USD: 0.14}}, 'public'],
+    ['https://api.sunrise-sunset.org/json?lat=40&lng=-75&formatted=0', {results: {}}, 'custom'],
+  ]) {
+    const req = {url, method: 'GET', registered: true}, policy = publicAdapter(req);
+    assert.equal(policy.kind, kind);
+    let time = 0, code = 0;
+    const request = createApiAdapter({now: () => time, fetcher: async (_url, init) => {
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.redirect, 'error');
+      if (!code) throw Error('offline');
+      return Response.json(data, {status: code});
+    }});
+    assert.equal((await request(req)).state, 'unavailable');
+    time += policy.minIntervalMs;
+    code = 200;
+    const fresh = await request(req);
+    assert.equal(fresh.state, 'fresh');
+    for (const failure of [408, 429, 503, 0]) {
+      time += policy.minIntervalMs;
+      code = failure;
+      const stale = await request(req);
+      assert.equal(stale.state, 'stale');
+      assert.equal(stale.body, fresh.body);
+      assert.equal(stale.last_success_at, fresh.last_success_at);
+    }
+    time += policy.maxAgeMs;
+    const expired = await request(req);
+    assert.equal(expired.state, 'expired');
+    assert.equal(expired.body, '');
+    time += policy.minIntervalMs;
+    code = 200;
+    assert.equal((await request(req)).state, 'fresh');
+    time += policy.minIntervalMs;
+    code = 403;
+    assert.equal((await request(req)).state, 'denied');
+    time += policy.minIntervalMs;
+    code = 0;
+    assert.equal((await request(req)).state, 'unavailable');
+    const injected = {...req, url: url + (url.includes('?') ? '&' : '?') + 'token=not-a-real-key'};
+    assert.equal((await request(injected)).state, 'denied');
+  }
+  console.log('ok V3.5 adapter matrix: three public and one custom, fresh/stale/expiry, 408/429, denial and no cache');
   const auth = {id: 'dev-user', works: null};
   const relayHint = '// RELAY_JSON: {"boxes":3,"label":"仓库"}';
   const relayFiles = {...files, 'state.js': '// padding\n'.repeat(9) + files['state.js'],
@@ -332,7 +381,7 @@ try {
   assert.throws(() => validateSuggestions(['一', '二', '三', '四']), /at most 3/);
 
   const tool = (name, args) => ({name, args});
-  async function runRound(taskId, turns, parent_id, requirements, target = current()) {
+  async function runRound(taskId, turns, parent_id, requirements, target = current(), message = '继续复杂应用') {
     const inputs = [];
     platform.router.backends = () => [{context_tokens: 32768, max_output_tokens: 4096}];
     platform.router.complete = async (_id, input) => {
@@ -346,7 +395,7 @@ try {
       return {data: {choices: [{message}]}, route: {known_tokens: 0, request_attempts: 1}};
     };
     const task = {id: taskId, owner: auth.id, work_id: target.id, base_rev: target.rev, state: 'queued',
-      message: '继续复杂应用', parent_id, requirements, steps: [], context: parent_id ? platform.get('task', parent_id).context : undefined};
+      message, parent_id, requirements, steps: [], context: parent_id ? platform.get('task', parent_id).context : undefined};
     platform.put('task', task);
     await runAgent(platform, task, auth);
     assert.equal(turns.length, 0, platform.get('task', taskId).error);
@@ -422,8 +471,115 @@ try {
   assert.equal(splitWrite.task.http_requests, 5);
   assert.ok(splitWrite.inputs[2].tools.some(t => t.function.name === 'edit_source'));
   assert.ok(!splitWrite.inputs[2].tools.some(t => t.function.name === 'patch_fields'));
+  assert.ok(!splitWrite.inputs[2].tools.some(t => t.function.name === 'lookup_public_api'));
   assert.match(JSON.stringify(splitWrite.inputs[2].messages), /short replacement of the starter on_start/);
   console.log('ok Agent recovery: a truncated starter write is replaced by two small edits and passes WASM replay');
+
+  const relayStarter = platform.save(auth.id, defaults('js'));
+  const relayLayout = {screens: [{id: 'main', components: [{kind: 'board', region: 'main',
+    x: 16, y: 48, w: 368, h: 204, purpose: 'Relay'}], actions: [{input: 'ok', target: 'main', primary: true}]}]};
+  const relayWrite = await runRound('split-relay-project', [
+    tool('layout_spec', relayLayout),
+    Object.assign(Error('MODEL_TRUNCATED'), {code: 'MODEL_TRUNCATED'}),
+    tool('patch_fields', {work_id: relayStarter.id, base_rev: relayStarter.rev, changes: {
+      'js.conn_mode': 'relay', 'js.files': {'ui.js': [
+        'var n=0,status=-1;function on_start(){ui.clear(15);ui.rect(16+n,48,60,30,0);ui.present();',
+        'if(n===0)net.request({key:"feed",url:N4_RELAY});}',
+        'function on_key(k){if(k==="ok"){n++;on_start();}}',
+        'function on_net(k,s){status=s;}',
+        'function on_playtest_state(){return JSON.stringify({screen:"main",status:status});}',
+      ].join('\n')},
+    }}),
+    tool('apply_changeset', {work_id: relayStarter.id, base_rev: relayStarter.rev + 1, changes: [{
+      path: 'tests/playtest.json', action: 'add', new: JSON.stringify({cases: [{
+        id: 'network', regression: true, steps: [{type: 'net_mock', online: false, expect: {state: {status: 0}}}],
+      }]}),
+    }]}),
+    '完成。',
+  ], undefined, undefined, relayStarter, '做一个 relay 推送文档看板并保存锁定回归');
+  assert.equal(relayWrite.task.state, 'completed', relayWrite.task.error);
+  assert.ok(relayWrite.inputs[2].tools.some(t => t.function.name === 'patch_fields'));
+  assert.match(JSON.stringify(relayWrite.inputs[2].messages), /save only a short ES5 ui.js/i);
+  assert.match(JSON.stringify(relayWrite.inputs[3].messages), /Add only tests\/playtest.json/);
+  assert.deepEqual(relayWrite.task.check.js.verified_actions, ['main ok → main']);
+  assert.deepEqual(relayWrite.task.check.js.regression_cases, ['network']);
+  console.log('ok Agent recovery: relay runtime and locked replay can be written separately after truncation');
+
+  const publicStarter = platform.save(auth.id, defaults('js'));
+  const publicLookup = await runRound('recover-public-api-lookup', [
+    tool('layout_spec', relayLayout),
+    Object.assign(Error('MODEL_TRUNCATED'), {code: 'MODEL_TRUNCATED'}),
+    tool('lookup_public_api', {query: 'open_meteo_weather'}),
+    '已查到天气接口。',
+  ], undefined, undefined, publicStarter, '做一个成都天气看板');
+  const focusedLookup = publicLookup.inputs[2];
+  assert.match(JSON.stringify(focusedLookup.messages), /Call lookup_public_api once/);
+  assert.ok(focusedLookup.tools.some(t => t.function.name === 'lookup_public_api'));
+  assert.ok(!focusedLookup.tools.some(t => t.function.name === 'get_template'));
+  const lookupReceipt = publicLookup.inputs[3].messages.find(message =>
+    message.role === 'tool' && message.tool_call_id === 'recover-public-api-lookup-3');
+  assert.match(lookupReceipt?.content ?? '', /api\.open-meteo\.com/);
+  console.log('ok Agent recovery: focused public adapter lookup returns the requested contract after truncation');
+
+  function relayPreview(source) {
+    const lines = new Map(), measured = [];
+    const width = text => Array.from(text).reduce((sum, ch) => sum + (ch.codePointAt(0) < 128 ? 8 : 16), 0);
+    const app = vm.runInNewContext(source + '\n({on_net,on_key,on_playtest_state});', {
+      ui: {clear() { lines.clear(); }, font() {}, line() {}, present() {},
+        text(_x, y, text) { lines.set(y, text); },
+        measure(text) { measured.push(text.length); return width(text); }},
+      net: {result: status => ({ok: status === 200})},
+    });
+    return {lines, measured, width, app, receive(title) {
+      app.on_net('feed', 200, JSON.stringify({state: {title}}));
+    }};
+  }
+  for (const [adapter, request, conn_mode] of [
+    ['github_repo', '做一个 GitHub 仓库卡', 'public'],
+    ['relay', '做一个 relay 推送文档看板', 'relay'],
+  ]) {
+    const blank = platform.save(auth.id, defaults('js'));
+    const generated = await runRound('adapter-starter-' + adapter, [
+      tool('start_adapter', {adapter, ...(conn_mode === 'public' ? {repository: 'owner/project'} : {})}),
+      ...(conn_mode === 'relay' ? [Object.assign(Error('MODEL_TRUNCATED'), {code: 'MODEL_TRUNCATED'})] : []),
+      '完成。',
+    ], undefined, undefined, blank, request);
+    assert.equal(generated.task.state, 'completed', generated.task.error);
+    assert.match(JSON.stringify(generated.inputs[0].messages), /Call start_adapter/);
+    assert.match(JSON.stringify(generated.inputs[1].messages), /reply with a short confirmation now/);
+    if (conn_mode === 'relay') assert.match(generated.inputs[2].messages[0].content, /truncated response did not change the saved revision/);
+    assert.deepEqual(generated.task.check.js.verified_actions, ['main ok → detail', 'detail ok → main']);
+    assert.deepEqual(generated.task.check.js.regression_cases, ['adapter-states']);
+    const saved = platform.work(auth.id, blank.id);
+    assert.equal(saved.spec.js.conn_mode, conn_mode);
+    assert.ok(saved.spec.js.files['ui.js'].length < 2200);
+    if (conn_mode === 'public') assert.match(saved.spec.js.files['ui.js'], /api\.github\.com\/repos\/owner\/project/);
+    if (conn_mode === 'relay') {
+      const preview = relayPreview(saved.spec.js.files['ui.js']);
+      preview.app.on_key('ok');
+      preview.measured.length = 0;
+      preview.receive('文'.repeat(10000));
+      assert.equal(JSON.parse(preview.app.on_playtest_state()).status, 'fresh');
+      assert.match(preview.lines.get(174), /^文+\.\.$/);
+      assert.ok(preview.width(preview.lines.get(124)) <= 368);
+      assert.ok(preview.measured.length < 30 && Math.max(...preview.measured) < 1000,
+        'two detail lines require only a bounded number of short measurements');
+      console.log('ok Agent relay preview: 10,000 characters render with bounded text measurement');
+
+      const wideTitle = Array.from({length: 45}, (_, i) => String.fromCharCode(0x4e00 + i)).join('');
+      preview.receive(wideTitle);
+      const first = preview.lines.get(124), second = preview.lines.get(174);
+      assert.equal(first.length, 23);
+      assert.equal(first + second, wideTitle, 'detail text continues at the fitted first-line boundary');
+      assert.ok(preview.width(first) <= 368 && preview.width(second) <= 368);
+      preview.receive('短文');
+      assert.equal(preview.lines.get(124), '短文');
+      assert.equal(preview.lines.has(174), false);
+      console.log('ok Agent relay preview: wide CJK detail wraps onto the second line without losing text');
+    }
+    assert.equal(saved.last_green_rev, saved.rev);
+  }
+  console.log('ok Agent adapter starters: compact editable GitHub and relay projects pass navigation and locked state replay');
 
   const planned = platform.save(auth.id, sample);
   const savedRev = planned.rev + 1;

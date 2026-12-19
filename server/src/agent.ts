@@ -7,6 +7,7 @@ import {boundToolResult, buildAgentRound} from './agent-round';
 import {normalizeModelMessage} from './agent-message';
 import {prepareChangeset} from './agent-changeset';
 import {previewProjectRepair} from './agent-repair';
+import {agentProjectSdk, previewAgentSdkMigration, validateAgentSdkWrite} from './agent-sdk';
 import {ProjectContractError} from './agent-symbols';
 import {appendAgentRecovery, type AgentState} from './agent-state';
 import {newFollowUp} from './agent-follow-up';
@@ -17,8 +18,12 @@ import {finishError} from './finish-diagnostic';
 import {deriveSmartSuggestions, type EinkSuggestionBudget} from './playtest-eink';
 import {STARTER_JS} from './compiler';
 import {APP_LAYOUT_TOOL, validateAppLayout} from './app-layout';
+import {ADAPTER_STARTER_TOOL, adapterStarter} from './adapter-starter';
 
 const projectTools = [
+  {name: 'preview_sdk_migration', description: 'Inspect migration of the exact saved JS revision to the current NOTE4 SDK. Returns local evidence and compatibility guidance; never saves or grants approval.',
+    parameters: {type: 'object', properties: {work_id: {type: 'string'}, base_rev: {type: 'integer'}, to_abi: {type: 'integer'}},
+      required: ['work_id', 'base_rev', 'to_abi']}},
   {name: 'plan', description: 'Define at most six ordered steps. Set verify_case to a case ID in tests/playtest.json (the case can be added later). Only legacy single-file apps may use finish_gate instead. Maintain project.md with goals, invariants and verified milestones.',
     parameters: {type: 'object', properties: {steps: {type: 'array', maxItems: 6, items: {type: 'object',
       properties: {id: {type: 'string'}, title: {type: 'string'}, verify_case: {type: 'string'}, acceptance: {type: 'string', maxLength: 160}}, required: ['id', 'title', 'verify_case']}}}, required: ['steps']}},
@@ -118,9 +123,11 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
   let summary = task.context?.summary;
   let restart = !!initial.spec.js?.files && !!task.parent_id && !task.is_resume && !task.started_from_project_checkpoint;
   const agentState: AgentState = task.agent_state ??= {round: calls, recovery: []};
+  let pinnedSdk = (task.context?.sdk ?? agentState.sdk ?? agentState.project_wiki?.sdk) as AgentState['sdk'];
   const recovery = (kind: AgentState['recovery'][number]['kind'], code?: string) => appendAgentRecovery(agentState, kind, calls, code);
   const refreshWiki = async (work: any, round?: number) => {
     const wiki = await s.getProjectWiki(work, round);
+    if (agentState.sdk_migration?.target.revision !== work.rev) delete agentState.sdk_migration;
     agentState.project_wiki = wiki;
     agentState.wiki = wiki && {revision: wiki.revision, files: wiki.files.length,
       has_notes: wiki.documents.some((doc: {path: string}) => doc.path === 'project.md')};
@@ -136,6 +143,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
   let truncatedRetries = 0;
   let truncatedRev: number | undefined;
+  let verifiedStarterRev: number | undefined;
   let malformedRetries = 0;
   let lastNoProgress = '';
   let noProgressCount = 0;
@@ -197,7 +205,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       model_calls: calls,
       service_ids: serviceIds,
       changed_service_ids: [...touched],
-      context: {messages: sanitizeMessages(messages), summary},
+      context: {messages: sanitizeMessages(messages), summary, sdk: pinnedSdk},
       checkpoint: {
         canonical,
         work_rev: revision,
@@ -220,12 +228,19 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
     if (task.is_resume) recovery('resumed');
 
     const pureQ = isPureQuestion(task.message);
+    const publicApis = !pureQ && initial.spec.kind === 'js' ? suggestPublicApiHint(task.message) : undefined;
+    const wantsRelay = /\b(?:relay|push.doc)\b|推送(?:文档|通道|数据)/i.test(task.message);
+    const wantsReplay = /\b(?:playtest|regression)\b|锁定回归/i.test(task.message);
+    const starterAdapter = wantsRelay && /\b(?:title|document|push.doc)\b|文档/.test(task.message)
+      ? 'relay' : publicApis?.apis[0]?.id === 'github_repo' ? 'github_repo' : undefined;
+    const flashcards = pickTemplate(task.message) === 'flashcards';
+    const timer = /倒计时|计时器|专注|\btimer\b/i.test(task.message);
     const hints = {
       intent_hint: pureQ ? 'User appears to be asking about capabilities/usage rather than requesting code edits. Answer directly without calling tools.' : undefined,
       voice_component_enabled: task.voice_component && !pureQ
         ? '请围绕本应用独立设计专属界面（切勿套用待办列表样式），启用 js.voice={mode:"both",long_trigger:"double_click",tts:"stella",search:true} 并用内置无头组件 var V=voice({role,state,tools}) 定义本应用专属工具（保留上下/单击确认/挥手原交互）。'
         : undefined,
-      available_public_apis_hint: !pureQ && initial.spec.kind === 'js' ? suggestPublicApiHint(task.message) : undefined,
+      available_public_apis_hint: publicApis,
       reference_template: !pureQ && initial.spec.kind === 'js' && !initial.spec.js?.files && String(initial.spec.js?.source ?? '').length < 1500
         ? JS_TEMPLATES[pickTemplate(task.message)] : undefined,
     };
@@ -236,11 +251,20 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       .toolDefs()
       .filter((v: any) => v.name !== 'create_work')
       .map((v: any) => ({type: 'function', function: {name: v.name, description: v.description, parameters: v.inputSchema}}))
-      .concat([...projectTools, APP_LAYOUT_TOOL].map(tool => ({type: 'function', function: tool})));
+      .concat([...projectTools, APP_LAYOUT_TOOL, ...(starterAdapter ? [ADAPTER_STARTER_TOOL] : [])]
+        .map(tool => ({type: 'function', function: tool})));
 
     while (calls < AGENT_LIMITS.max_calls && tools < AGENT_LIMITS.max_tools) {
       live();
       const work = s.work(auth.id, task.work_id, auth.works);
+      const roundSdk = agentProjectSdk(work.spec);
+      if (pinnedSdk && JSON.stringify(pinnedSdk) !== JSON.stringify(roundSdk)) {
+        messages = [];
+        summary = undefined;
+        recovery('resumed', 'SDK_CONTEXT_REBUILT');
+        delete agentState.sdk_migration;
+      }
+      agentState.sdk = pinnedSdk = roundSdk;
       if (work.spec.kind !== promptKind) {
         promptKind = work.spec.kind;
         staticSystem = buildStaticSystemPrompt(promptKind);
@@ -256,26 +280,53 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       const remaining = Math.min(AGENT_LIMITS.total_tokens, task.token_budget ?? AGENT_LIMITS.total_tokens) - tokens;
       const budget = Math.min(threshold, remaining - 1);
       const recoveringOutput = truncatedRev === work.rev;
+      const verifiedStarter = verifiedStarterRev === work.rev;
+      const starterFinish = 'This saved revision already passed Finish Gate and locked replay. If the request is satisfied, reply with a short confirmation now. Do not read code or run checks again unless a specific requested feature is missing.';
       const focused = recoveringOutput || malformedRetries >= 2;
       const planningStarter = !pureQ && !task.layout_spec && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
+      const useAdapterStarter = planningStarter && starterAdapter;
       const splittingStarter = recoveringOutput && !planningStarter && work.spec.js?.source === STARTER_JS && !work.spec.js?.files;
+      const adapterWork = !pureQ && work.spec.kind === 'js' && (publicApis || wantsRelay ||
+        ['public', 'relay'].includes(work.spec.js?.conn_mode));
+      const buildingAdapter = adapterWork && !planningStarter && !work.spec.js?.files && work.spec.js?.source === STARTER_JS;
+      const adapterStage = buildingAdapter ? [
+        publicApis && 'Call lookup_public_api once with the exact adapter id from the hint. The matched card is sufficient; no template or SDK read is needed.',
+        wantsRelay && 'For relay GET use N4_RELAY guarded by typeof; read the requested field from JSON state. No public API lookup.',
+        'Draw the loading frame before requesting. Use net.result(status); measure and shorten remote text before drawing.',
+        wantsReplay && 'Save only the short runtime first: patch_fields changes {"js.conn_mode":"public or relay","js.files":{"ui.js":"<complete ES5>"}}. Do not include tests in that write.',
+      ].filter(Boolean).join(' ') : adapterWork && wantsReplay && work.spec.js?.files?.['tests/playtest.json'] === undefined && work.spec.js?.files
+        ? 'Add only tests/playtest.json with apply_changeset action:add and new containing {"cases":[{"id":"network","regression":true,"steps":[...]}]}. Start with a net_mock for the pending on_start request; after changing fixtures, trigger another request (e.g. tick) before asserting its response. Use the same request key; status -100 is stale. Do not rewrite ui.js unless replay identifies a defect.'
+        : undefined;
       const focusTools = work.spec.js?.files ? ['read_file', 'apply_changeset', 'check_work']
          : ['get_work', 'check_work', work.spec.kind === 'js' ? 'edit_source' : 'patch_fields',
+            ...(buildingAdapter && publicApis ? ['lookup_public_api'] : []),
+            ...(buildingAdapter && wantsReplay ? ['patch_fields'] : []),
+            ...(useAdapterStarter ? [ADAPTER_STARTER_TOOL.name] : []),
             ...(!task.layout_spec && work.spec.js?.source === STARTER_JS ? [APP_LAYOUT_TOOL.name] : [])];
       const unfinishedPlan = task.plan?.some((step: any) => step.status !== 'done');
       if (unfinishedPlan) focusTools.push('plan_step');
       const offered = focused ? toolPayload.filter((tool: any) => focusTools.includes(tool.function.name)) : toolPayload;
-      const correctionHint = splittingStarter
+      const correctionHint = recoveringOutput && verifiedStarter
+        ? starterFinish + ' The truncated response did not change the saved revision.'
+        : splittingStarter && buildingAdapter && wantsReplay
+        ? 'The truncated write was discarded. Save only a short ES5 ui.js with patch_fields; add the regression file in a separate turn. Do not read or copy a full template.'
+        : splittingStarter
         ? 'The truncated write was discarded. Use one edit_source with one short replacement of the starter on_start function. Write complete ES5 functions, only the essential UI. On the next turn, replace the empty on_key and add handlers in separate short edits. Do not paste a full template or SDK. Verify only after the handlers are in place.'
         : focused ? 'Use one tool per response. Make short exact replacements instead of rewriting files. Keep dependent virtual-file edits in one changeset.'
           : undefined;
       const round = buildAgentRound({system: staticSystem, work, wiki, transcript: messages, summary,
         requirements: canonical.requirements, originalRequest: task.original_request,
-        hints: {...hints, reference_template: calls || planningStarter ? undefined : hints.reference_template},
+        hints: {...hints, reference_template: calls || planningStarter || adapterWork ? undefined : hints.reference_template,
+          adapter_stage: adapterStage},
         layoutSpec: task.layout_spec,
-        generationStage: planningStarter ? 'Only submit layout_spec: one main board per screen and required actions; no code or optional taps.'
+        generationStage: useAdapterStarter
+          ? `Call start_adapter with adapter="${useAdapterStarter}" first. It saves a compact editable runtime, two-screen navigation and locked offline network replay; no template or capability reads are needed. Then customize only what the user still needs.`
+          : verifiedStarter ? starterFinish
+          : planningStarter ? 'Only submit layout_spec. Use the one-board example for each screen and omit separate title, icon and footer boxes.' +
+            (flashcards ? ' Use distinct front and answer screens: ok flips front → answer and back to front; up/down select previous/next from either side and show that card’s front. Declare each action on both screens. Wrap at deck ends so every action visibly changes the frame.' : ' Declare only keys that change the initial frame.')
+            + (timer ? ' For a start/pause-only timer declare only ok; reset at the starting value is a no-op.' : '')
           : work.spec.js?.source === STARTER_JS && !work.spec.js?.files && output <= 4096
-            ? 'Write the smallest complete app first. Keep each source write under 80 short lines; split longer code into edit_source calls. Reuse drawing helpers; never copy the whole template or SDK.'
+            ? 'Write the smallest complete app first. For icons copy and call the matching recipe: play/pause for timers, next/flip for cards, plus for scoring. Define any helper you call. Keep each write short; never copy the whole template or SDK.'
             : undefined,
         plan: task.plan, services: serviceIds, budget, tools: offered, restart, correctionHint});
       if (restart) {
@@ -329,7 +380,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             content: JSON.stringify({
               source: 'output-truncated-guard',
               error: 'Previous response hit max_tokens and was truncated before finishing.',
-              next_action: unfinishedPlan && work.rev !== initial.rev
+              next_action: verifiedStarter ? starterFinish : unfinishedPlan && work.rev !== initial.rev
                 ? 'If the saved edit is complete, use plan_step to verify it at the current revision; do not rewrite it just to retry.'
                 : work.spec.js?.files ? 'Use apply_changeset with short exact replacements, including any dependent edits.'
                 : 'Use edit_source for one small complete function at a time. Never resend the full source.',
@@ -352,6 +403,9 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       task.live_reply = '';
       task.live_tool = '';
       task.live_bytes = 0;
+      if (JSON.stringify(roundSdk) !== JSON.stringify(agentProjectSdk(s.work(auth.id, task.work_id, auth.works).spec))) {
+        continue;
+      }
       let msg: ReturnType<typeof normalizeModelMessage>;
       try {
         msg = normalizeModelMessage(data?.choices?.[0]?.message, offered, focused ? 1 : AGENT_LIMITS.tools_per_reply);
@@ -410,7 +464,6 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             if (checked?.js && checked.js.finish_gate_passed === false) {
               throw finishError('Finish Gate layout check failed: ' + (checked.js.layout_errors ?? []).slice(0, 4).join(' | '), ...(checked.js.fix_hints ?? []));
             }
-            if (checked?.js?.fix_hints?.length) throw finishError('Replace deprecated SDK APIs before finishing.', ...checked.js.fix_hints);
             checkingJsEdit = false;
           } else {
             checked = await s.checkWork(auth.id, latest.id, latest.rev, auth.works, undefined, task.layout_spec).catch(() => null);
@@ -480,7 +533,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
       messages.push(msg);
       const pendingToolIds = new Set<string>(msg.tool_calls.map(c => c.id));
       const repeatedRead = msg.tool_calls.every(call =>
-        ['get_work', 'read_file', 'get_template', 'lookup_public_api', 'discover_capabilities', 'check_work', 'run_playtest', 'get_service'].includes(call.function.name));
+        ['get_work', 'read_file', 'get_template', 'get_ui_kit', 'lookup_public_api', 'discover_capabilities', 'check_work', 'run_playtest', 'get_service'].includes(call.function.name));
       const readSignature = repeatedRead ? JSON.stringify([work.rev, msg.tool_calls.map(call => call.function)]) : '';
       noProgressCount = readSignature && readSignature === lastNoProgress ? noProgressCount + 1 : 1;
       lastNoProgress = readSignature;
@@ -497,12 +550,40 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
             const args = JSON.parse(call.function.arguments);
             callSig = call.function.name + ':' + JSON.stringify(args);
             if (args.work_id && args.work_id !== task.work_id) throw Error('TASK_SCOPE');
+            const liveSdk = agentProjectSdk(s.work(auth.id, task.work_id, auth.works).spec);
+            if (roundSdk && JSON.stringify(roundSdk) !== JSON.stringify(liveSdk)) {
+              throw Object.assign(Error('SDK target changed during this round; rebuild context and retry.'), {code: 'SDK_CONTEXT_STALE'});
+            }
             if (args.service_id && !serviceIds.includes(args.service_id)) {
               throw Error('To create a new service OMIT service_id and base_rev; the server generates the ID. Updates require a returned service_id.');
             }
-            if (call.function.name === APP_LAYOUT_TOOL.name) {
+            if (call.function.name === ADAPTER_STARTER_TOOL.name) {
+              const current = s.work(auth.id, task.work_id, auth.works);
+              if (pureQ || current.spec.js?.source !== STARTER_JS || current.spec.js?.files) {
+                throw Error('Adapter starter only applies to an untouched JS starter');
+              }
+              const {layout, title, files, conn_mode} = adapterStarter(args.adapter, args.repository);
+              const spec = {...current.spec, title, js: {...current.spec.js, conn_mode, files}};
+              const report = await s.checkWorkCandidate(current, spec, undefined, layout);
+              if (!report.ok) throw finishError('Adapter starter failed: ' + report.js?.layout_errors?.join(' | '), ...(report.js?.fix_hints ?? []));
+              live();
+              const updated = s.save(auth.id, spec, current.id, current.rev, auth.works);
+              task.layout_spec = layout;
+              verifiedStarterRev = updated.rev;
+              result = {ok: true, rev: updated.rev, finish_gate_passed: true, verified_actions: report.js?.verified_actions,
+                regression_cases: report.js?.regression_cases,
+                next_action: starterFinish};
+            } else if (call.function.name === APP_LAYOUT_TOOL.name) {
               task.layout_spec = validateAppLayout(args);
-              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write minimal ES5 now. Copy only the relevant n4Icon example, not the whole SDK. Each declared key must visibly change its starting frame immediately. Return the actual screen ID in on_playtest_state. Check once; hints do not block finishing.'};
+              result = {ok: true, layout_spec: task.layout_spec, next_action: 'Write minimal ES5 now. Copy just the matching pictogram helper; no duplicate key legend. Each declared key must change its initial frame immediately. Return the actual screen ID in on_playtest_state. Check once; hints do not block finishing.'};
+            } else if (call.function.name === 'preview_sdk_migration') {
+              const current = s.work(auth.id, task.work_id, auth.works);
+              if (args.work_id !== current.id || args.base_rev !== current.rev) throw Error('Revision conflict (current_rev=' + current.rev + ')');
+              const proposal = await previewAgentSdkMigration(current, args.to_abi, s.inspectSdkMigration);
+              live();
+              if (s.work(auth.id, task.work_id, auth.works).rev !== current.rev) throw Error('SDK migration target changed; preview again at the new revision');
+              agentState.sdk_migration = proposal;
+              result = {ok: true, sdk_migration: proposal};
             } else if (projectTools.some(tool => tool.name === call.function.name)) {
               if (initial.spec.kind !== 'js') throw Error('Project tools require a JS work');
               if (call.function.name === 'apply_changeset' || call.function.name === 'rollback_changeset') {
@@ -537,6 +618,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
                   spec.js.files = candidate.files;
                   agentState.changeset = candidate.manifest;
                 }
+                validateAgentSdkWrite(current.spec, spec);
                 checkpoint();
                 if (rollback) {
                   const locked = s.lockedPlaytest(current);
@@ -678,7 +760,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
 
       // Smarter, gentle loop guard: pause cleanly instead of crashing on 2nd retry
       if (noProgressCount === 2 && repeatedRead) {
-        messages.push({role: 'user', content: 'The last read/check repeated without new evidence. Change approach, or answer if no more work is needed.'});
+        messages.push({role: 'user', content: 'The last read/check repeated without new evidence. Use the result already in context and make the requested edit now, or answer if no more work is needed.'});
       }
       if (sameSigCount >= 3 || sameErrCount >= 4 || projectFailure?.count >= 3 || (repeatedRead && noProgressCount >= 4)) {
         throw Object.assign(Error('LOOP_GUARD_PAUSED: ' + (lastFailErr || 'Repeated identical reads without progress')),
@@ -760,6 +842,7 @@ export async function runAgent(s: any, task: any, auth: any, userRuntime?: UserM
         canonical: saved.checkpoint.canonical,
         messages: cleanMessages,
         summary: saved.context?.summary ?? summary,
+        sdk: saved.context?.sdk,
         ...(virtual ? {project_receipts: projectReceipts(task.steps).history} : {}),
         ...(acceptedLayout ? {layout_spec: acceptedLayout, layout_rev: saved.check.revision}
           : prior?.layout_spec ? {layout_spec: prior.layout_spec, layout_rev: prior.layout_rev} : {}),
